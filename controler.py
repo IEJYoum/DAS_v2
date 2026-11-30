@@ -1785,7 +1785,7 @@ def _classifier_inference_prompt(mode, sources):
 
 
 def startup_cell_classifier(state: SessionState, mode=None, sources=None, checkpoint=None,
-                            output_root=None, training=None, inference=None, run_name=None):
+                            output_root=None, training=None, inference=None, run_name=None, tree_model=None):
     """Recipe and GUI bind the same six answers, then call the central launcher."""
     def pick_mode():
         modes = ['predict','prepare','train_test','tune_test']
@@ -1819,6 +1819,8 @@ def startup_cell_classifier(state: SessionState, mode=None, sources=None, checkp
     inference = recipe.ask('inference', inference, lambda: _classifier_inference_prompt(mode, sources))
     if run_name is not None:  # recipe-only; the GUI keeps <dataset>_<mode> folder names
         run_name = recipe.ask('run_name', run_name)
+    if tree_model is not None:  # recipe-only: one model of a classifier tree (CLASSIFIER/tree)
+        tree_model = recipe.ask('tree_model', tree_model)
     if recipe.collecting():
         return state
     if mode in {'predict','tune_test'} and not checkpoint:
@@ -1826,7 +1828,7 @@ def startup_cell_classifier(state: SessionState, mode=None, sources=None, checkp
     project = importlib.import_module('CLASSIFIER.run_project')
     out = project.main(mode=mode, sources=sources, checkpoint=checkpoint,
         output_root=output_root, training=training, inference=inference, run_name=run_name,
-        project_root=state.data_folder, base_dir=state.data_folder, interactive=False,
+        tree_model=tree_model, project_root=state.data_folder, base_dir=state.data_folder, interactive=False,
         config_changed=invalidate_project_config, input_fn=io.iget, print_fn=io.iprint)
     product = Path(out)/'result.json'
     if not product.is_file():

@@ -12,7 +12,7 @@ print = io.legacy_print
 from PIL import Image, ImageDraw, ImageFont
 
 from support.cell_reporting import COLORS, CORRECTNESS_COLORS, score_cells, metrics_from_confusion, overlay, preview_overlay, cell_boxes, write_classification_images, write_confusion_matrix, report_subdirectory
-from support.cell_reporting import display_stain
+from support.cell_reporting import display_stain, class_legend
 
 
 def reporting_metrics(metrics, class_names):
@@ -40,21 +40,49 @@ def reporting_metrics(metrics, class_names):
                        'as errors against nonartifact truth; no rows are discarded or reassigned.')
 
 
+STAIN_HUES = [("red", (1, 0, 0)), ("blue", (0, 0, 1)), ("green", (0, 1, 0)),
+              ("yellow", (1, 1, 0)), ("magenta", (1, 0, 1)), ("cyan", (0, 1, 1))]
+
+
 def class_rgb(targets):
+    if targets.size and targets.max() >= len(COLORS):
+        raise ValueError(f"Class index {targets.max()} exceeds the {len(COLORS)}-colour palette")
     rgb = np.full((*targets.shape, 3), 32, np.uint8)
     valid = targets >= 0
     rgb[valid] = COLORS[targets[valid]]
     return rgb
 
 
-def composite(x, nuclear=True):
+def stain_hues(channels):
+    """NUC white; other superstains red, blue, green, ... in input order (display only)."""
+    others = [c for c in channels if c != "NUC"]
+    if len(others) > len(STAIN_HUES):
+        raise ValueError(f"{len(others)} non-NUC superstains exceed the {len(STAIN_HUES)} display hues")
+    return {c: STAIN_HUES[i] for i, c in enumerate(others)}
+
+
+def stain_legend(channels):
+    hues = stain_hues(channels)
+    return " / ".join([f"{c} {hues[c][0]}" for c in channels if c != "NUC"]
+                      + (["NUC white"] if "NUC" in channels else []))
+
+
+def composite(x, channels, nuclear=True):
     # Display only: stretch each available plane independently, using all pixels.
     # Disk-backed scenes supply normalized cached planes; no model arrays change.
     # nuclear=False drops NUC: every mask already holds a nucleus, so behind
     # outlines it only adds white haze.
-    nuc,immune,epi=(display_stain(plane) for plane in x)
-    rgb = np.stack([immune, np.zeros_like(nuc), epi], axis=-1)
-    return np.clip(rgb + nuc[..., None], 0, 1) if nuclear else rgb
+    if len(channels) != len(x):
+        raise ValueError(f"{len(x)} planes but channel names {channels}")
+    hues = stain_hues(channels)
+    rgb = np.zeros((*np.asarray(x[0]).shape, 3), np.float32)
+    for name, plane in zip(channels, x):
+        if name == "NUC":
+            if nuclear:
+                rgb += display_stain(plane)[..., None]
+        else:
+            rgb += display_stain(plane)[..., None] * np.asarray(hues[name][1], np.float32)
+    return np.clip(rgb, 0, 1)
 
 
 def cell_map(probabilities, mask, class_names):
@@ -65,7 +93,7 @@ def cell_map(probabilities, mask, class_names):
     return lut[mask]
 
 
-def write_channels(planes, x, path, title="", max_panel_px=None, lineages=("NUC", "IMMUNE", "EPI")):
+def write_channels(planes, x, path, title="", max_panel_px=None, lineages=None):
     """Stain only, no labels: scaled input markers, then the model's superstains and composite.
 
     Truth and calls live in the numbered 1_*..5_* ROI PNGs (tiles: *__predictions.png), so no
@@ -73,7 +101,7 @@ def write_channels(planes, x, path, title="", max_panel_px=None, lineages=("NUC"
     """
     rows = [(f"{name} (scaled marker)", display_stain(plane)) for name, plane in planes.items()]
     model_row = [(f"{name} superstain (model input)", display_stain(plane)) for name, plane in zip(lineages, x)]
-    model_row.append(("RGB composite", composite(x)))
+    model_row.append(("RGB composite", composite(x, lineages)))
     grid = ([rows] if rows else []) + [model_row]
     height, width = np.asarray(x[0]).shape
     scale = min(1, max_panel_px / max(height, width)) if max_panel_px else 1
@@ -97,7 +125,7 @@ def write_channels(planes, x, path, title="", max_panel_px=None, lineages=("NUC"
     draw = ImageDraw.Draw(canvas)
     for i, text in enumerate(lines):
         draw.text((8, 4 + 20*i), text, font=font, fill="white")
-    draw.text((8, header - 24), "Stain only. RGB: EPI blue / IMMUNE red / NUC white", font=font, fill="white")
+    draw.text((8, header - 24), "Stain only. RGB: " + stain_legend(lineages), font=font, fill="white")
     for r, row in enumerate(grid):
         top = header + r * (size[1] + 24)
         for c, (name, image) in enumerate(row):
@@ -137,10 +165,11 @@ def write_native_roi(scene, probabilities, output_dir, class_names, title, prefi
     calls = cell_map(probabilities, scene['mask'], class_names) if cell_targets is None else cell_targets
     truth_name = scene['metadata'].get('label_column', 'provided cell labels')
     pixels = class_rgb(np.where(scene['mask'] > 0, probabilities.argmax(axis=0), -1))
-    return write_classification_images(composite(scene['x']), scene['mask'], calls, scene['targets'], output_dir,
+    return write_classification_images(composite(scene['x'], scene['channels']), scene['mask'], calls, scene['targets'], output_dir,
         scene_id=sid, truth_name=truth_name, prediction_name='DAS CNN', prefix=prefix,
+        colors=COLORS, legend=class_legend(class_names),
         zoom_panels=[('PIXEL ARGMAX (outside cells dark)', pixels)],
-        outline_image=composite(scene['x'], nuclear=False))
+        outline_image=composite(scene['x'], scene['channels'], nuclear=False))
 
 
 def write_debug(scene, prepared, predictions, output_dir, class_names, title=None, prefix="", max_panel_px=None):
@@ -175,8 +204,8 @@ def write_debug(scene, prepared, predictions, output_dir, class_names, title=Non
     else:
         columns = 5 if predictions is not None else 3
         fig, axes = plt.subplots(1, columns, figsize=(3*columns, 3.5))
-        axes[0].imshow(composite(prepared["x"]))
-        axes[0].set_title("EPI blue / IMM red / NUC white")
+        axes[0].imshow(composite(prepared["x"], prepared["channels"]))
+        axes[0].set_title(stain_legend(prepared["channels"]), fontsize=7)
         axes[1].imshow(class_rgb(prepared["targets"]))
         axes[1].set_title("truth (outside/unlabelled dark)")
         if predictions is not None:
@@ -197,7 +226,7 @@ def write_debug(scene, prepared, predictions, output_dir, class_names, title=Non
             h, w = scene["mask"].shape
             scale = min(1, 256 / max(h, w))
             size = (max(1, round(w * scale)), max(1, round(h * scale)))
-            axes[2].imshow(preview_overlay(composite(prepared["x"]), scene["mask"], prepared["targets"], size),
+            axes[2].imshow(preview_overlay(composite(prepared["x"], prepared["channels"]), scene["mask"], prepared["targets"], size),
                            interpolation="nearest")
             axes[2].set_title("input + labelled outlines")
         for ax in axes:
@@ -205,11 +234,11 @@ def write_debug(scene, prepared, predictions, output_dir, class_names, title=Non
         fig.suptitle(title + " | " + " / ".join(class_names))
         paths.append(_save(fig, out / f"{prefix}{sid}__{'predictions' if predictions is not None else 'inputs'}.png"))
     paths.append(write_channels(prepared["scaled"], prepared["x"], out / f"{prefix}{sid}__channels.png",
-                                title, max_panel_px))
+                                title, max_panel_px, prepared["channels"]))
     return paths
 
 
-def write_batch(batch, output_path, class_names, probabilities=None, class_weights=None):
+def write_batch(batch, output_path, class_names, channels, probabilities=None, class_weights=None):
     x, targets, weights, masks = batch
     display_weights = weights * (targets != -1)
     if class_weights is not None:
@@ -220,7 +249,7 @@ def write_batch(batch, output_path, class_names, probabilities=None, class_weigh
         h, w = masks[i].shape
         scale = min(1, 256 / max(h, w))
         size = (max(1, round(w * scale)), max(1, round(h * scale)))
-        axes[i, 0].imshow(preview_overlay(composite(x[i]), masks[i], targets[i], size), interpolation="nearest")
+        axes[i, 0].imshow(preview_overlay(composite(x[i], channels), masks[i], targets[i], size), interpolation="nearest")
         axes[i, 0].set_title("augmented input + truth")
         axes[i, 1].imshow(class_rgb(targets[i])); axes[i, 1].set_title("targets")
         axes[i, 2].imshow(display_weights[i], cmap="magma"); axes[i, 2].set_title("effective loss weights")
@@ -231,7 +260,7 @@ def write_batch(batch, output_path, class_names, probabilities=None, class_weigh
             ax.axis("off")
     path = _save(fig, Path(output_path))
     write_channels({}, x[0], Path(output_path).with_name("train_channels.png"),
-                   "Actual first augmented sample (stain only)")
+                   "Actual first augmented sample (stain only)", lineages=channels)
     counts = {cls: int((targets == i).sum()) for i, cls in enumerate(class_names)}
     stats = {"channels": [{"min": float(x[:, i].min()), "mean": float(x[:, i].mean()),
                             "max": float(x[:, i].max()), "nonzero_fraction": float((x[:, i] > 0).mean())}
@@ -259,7 +288,7 @@ def write_prediction_report(scenes, predictions, output_dir, class_names, page_s
     lookup = {s["metadata"]["scene_id"]: s for s in scenes}
     # Whole-ROI scans and RGB construction happen once per scene, not per error.
     cache = {sid: {"boxes": cell_boxes(lookup[sid]["mask"]),
-                   "rgb": (composite(lookup[sid]["x"]) * 255).astype(np.uint8)}
+                   "rgb": (composite(lookup[sid]["x"], lookup[sid]["channels"]) * 255).astype(np.uint8)}
              for sid in errors.scene_id.unique()}
     page_count = max(1, int(np.ceil(len(errors) / page_size)))
     print(f"Error gallery: {len(errors):,} labelled errors across {page_count} pages", flush=True)

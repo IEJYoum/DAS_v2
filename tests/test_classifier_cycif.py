@@ -82,7 +82,8 @@ class CycifRecipeTests(unittest.TestCase):
         self.assertEqual(selected['artifact_calls_on_labelled_cells'], 1)
         self.assertEqual(selected['artifact_call_rate_on_labelled_cells'], .25)
         self.assertEqual(raw['confusion_matrix'], confusion.tolist())
-        for invalid in ([], ['ARTIFACT','ARTIFACT'], ['Other']):
+        # Membership in the run's class_names is checked by run_project, not here.
+        for invalid in ([], ['ARTIFACT','ARTIFACT'], ['bad name']):
             with self.assertRaises(ValueError):
                 project_controls.controls({}, {'report_classes':invalid})
 

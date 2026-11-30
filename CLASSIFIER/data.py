@@ -134,8 +134,8 @@ def crop_scene(scene, window, full_counts):
                        "scaling_scope": "whole source scene"} for s in scene["stats"]]}
 
 
-def prepare_scene(scene_json, cfg):
-    """Normalize a full scene and build x/targets/weights before optional tiling."""
+def normalize_scene(scene_json, cfg):
+    """Read one full scene and normalize every supplied marker plane (no superstains yet)."""
     markers, mask, labels, meta = read_scene(scene_json)
     if not np.isclose(meta["um_per_px"], cfg["target_um_per_px"], rtol=0, atol=1e-8):
         raise ValueError(f"{meta['scene_id']}: physical resolution differs; resample before input")
@@ -147,6 +147,12 @@ def prepare_scene(scene_json, cfg):
         except ValueError as exc:
             raise ValueError(f"{meta['scene_id']}/{name}: {exc}") from exc
         stats.append({"scene_id": meta["scene_id"], "marker": name, **stat})
+    return markers, scaled, mask, labels, meta, stats
+
+
+def prepare_scene(scene_json, cfg):
+    """Normalize a full scene and build x/targets/weights before optional tiling."""
+    markers, scaled, mask, labels, meta, stats = normalize_scene(scene_json, cfg)
     x, channels = build_superstains(scaled, cfg["marker_groups"])
     targets, weights = paint_targets(mask, labels, cfg["class_names"])
     return {"markers": markers, "scaled": scaled, "mask": mask, "labels": labels,

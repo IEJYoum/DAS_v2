@@ -454,3 +454,34 @@ Standalone scripts can also call the same main with sources/training/inference
 kwargs, or `python CLASSIFIER/run_project.py --project PROJECT --base-dir PROJECT
 --request request.json`. The request is the classifier's `with` object from a
 recipe. The ordinary run_recipe.py command is the preferred repeatable interface.
+
+## Classifier trees (one model per branch)
+
+Spec: `CLASSIFIER/tree_model_overhaul_plan_v0.2.txt`. Code: `CLASSIFIER/tree/`.
+A *model* is one CNN trained on one set; the *tree* is assembled at forward time
+from a catalogue of models, a project panel (superstain -> markers) and pins.
+
+Train one model: a `home.classifier` step with mode `train_test`, one
+`classified_csv` source whose `label_column` holds the store's source labels
+(e.g. `source_label`), a `split_file` (store splits), and `tree_model`:
+`{id, task, applies_to, outputs, label_map, exclude?, catalogue?}`. Labels are
+projected through `CLASSIFIER/tree/populations_v1.json`: a label outside
+`applies_to` gets zero weight; a label inside must fall in exactly one output or be
+listed in `exclude` with a reason, otherwise the run stops before staging.
+`label_projection.txt` shows what each output (including a residual such as
+`NOT_CD4_NOT_CD8`) contains. `training.warm_start` (path or `run:NAME`) copies the
+base's tensors (first-conv channels by superstain name, head fresh; logged in
+`results/warm_start_transfer.json`) and stops on split overlap with the base's
+lineage. `training.cache_dir` puts the normalized cache on a local disk and deletes it
+after success. A finished run writes `model_manifest.json` and registers it as a
+candidate in `catalogue` (an existing id stops; bump the version).
+
+Forward a tree: a `home.classifier_tree` step (`--action home.classifier_tree`) with
+`sources`, `catalogue`, `panel` (`superstains`, `pin`, `exclude_models`),
+`label_map` (for scoring), `use_status`. Outputs: `dry_run.txt` + `tree.png`
+(resolution, rejected models, UNVALIDATED compositions), `run_lock.json`,
+`predictions.csv` (population, path, path_score, path_length, one column per task,
+`p|model|class` per node, stop_reason), and when labelled `report.txt`,
+`metrics.json`, the tree and per-node confusion matrices, and per-task numbered
+debug images under `debug/<task>/`. `"dry_run": true` stops after resolution.
+Example: CLASSIFIER_PROJECT/recipes/tree_panm_v1.json.

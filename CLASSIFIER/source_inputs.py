@@ -18,7 +18,7 @@ from CLASSIFIER.project_controls import CLASSES
 
 def resolve_settings(settings, base_dir=None):
     settings = deepcopy(settings)
-    for key in ('image_root','mask_root','csv_root','triplet_folder','labels_csv','scene_table','manifest'):
+    for key in ('image_root','mask_root','csv_root','triplet_folder','labels_csv','scene_table','manifest','split_file'):
         if settings.get(key):
             settings[key] = str(resolve_native_path(settings[key], base_dir=base_dir,
                 must_exist=True, kind='directory' if key.endswith('_root') or key=='triplet_folder' else 'file'))
@@ -87,6 +87,8 @@ class LabelTable:
         object_column = settings.get('object_column','ObjectNumber')
         if object_column not in table:
             raise ValueError(f'Label table requires {object_column!r}')
+        if settings.get('label_mode') == 'literal':
+            return self.read_literal(table, object_column, source)
         from support.label_conventions import resolve_unet_labels
         resolved = resolve_unet_labels(table, label_column=settings.get('label_column'),
                                        overrides=settings.get('label_mapping'))
@@ -99,9 +101,44 @@ class LabelTable:
         return standard, mapping, source
 
 
+    def read_literal(self, table, object_column, source):
+        """label_mapping applied as given: every source label must be a key (value: class or null)."""
+        column, mapping = self.settings['label_column'], self.settings['label_mapping']
+        if column not in table:
+            raise ValueError(f'Missing label column: {column}')
+        values = table[column]
+        if values.isna().any():
+            raise ValueError(f'{int(values.isna().sum())} blank {column} rows; literal labels need a value per row')
+        values = values.astype(str)
+        unmapped = sorted(set(values) - set(mapping))
+        if unmapped:
+            raise ValueError(f'Source labels missing from literal label_mapping: {unmapped}')
+        classes = values.map(mapping)
+        self.label_resolution = dict(policy='literal', selected_columns=[column], artifact_columns=[],
+            total_rows=len(table), supervised_rows=int(classes.notna().sum()),
+            ignored_rows=int(classes.isna().sum()), disagreements=0, artifact_rows=0,
+            class_counts=classes.value_counts().to_dict(), registry='recipe label_mapping (literal)',
+            resolved_mapping=dict(mapping))
+        self.label_audit = pd.DataFrame({'cell_id': pd.to_numeric(table[object_column], errors='raise').to_numpy(),
+            'source_class': values.to_numpy(),
+            'label_reason': classes.notna().map({True: 'selected', False: 'mapped_to_null'}).to_numpy()})
+        standard = pd.DataFrame({'ObjectNumber': table[object_column], 'class': values})
+        return standard, dict(mapping), source
+
+
+def read_split_file(path):
+    """Store split file (scene_id, split): the only scene list when a source names one."""
+    table = pd.read_csv(path, dtype={'scene_id': str})
+    if not {'scene_id','split'} <= set(table) or table.scene_id.duplicated().any():
+        raise ValueError(f'{path}: split file needs unique scene_id and a split column')
+    return [{'scene_id': row.scene_id, 'split': row.split} for row in table.itertuples(index=False)]
+
+
 def scene_specs(settings):
     """Explicit scenes/table, or filename regex with named scene/slide/roi groups."""
-    if settings.get('scene_table'):
+    if settings.get('split_file'):
+        specs = read_split_file(settings['split_file'])
+    elif settings.get('scene_table'):
         specs = pd.read_csv(settings['scene_table'], dtype={'scene_id':str,'slide':str,'roi':str}).to_dict('records')
     elif settings.get('discover'):
         discovery = settings['discover']

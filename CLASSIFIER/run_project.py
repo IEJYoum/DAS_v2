@@ -9,7 +9,6 @@ import json
 import re
 from pathlib import Path
 import sys
-import shutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pandas as pd
@@ -116,8 +115,13 @@ def completed_run_checkpoint(output_root, name):
 
 def main(mode=None, dataset=None, *, project_root=None, interactive=None, settings=None,
          output_root=None, checkpoint=None, base_dir=None, config_changed=None,
-         input_fn=None, print_fn=None, sources=None, training=None, inference=None, run_name=None):
-    """Same standalone/DAS entry; explicit settings override project path defaults."""
+         input_fn=None, print_fn=None, sources=None, training=None, inference=None, run_name=None,
+         tree_model=None):
+    """Same standalone/DAS entry; explicit settings override project path defaults.
+
+    tree_model (train_test, one classified_csv source): project store source labels onto
+    the model's outputs, then write model_manifest.json and register it (CLASSIFIER/tree).
+    """
     input_fn, print_fn = input_fn or io.iget, print_fn or io.iprint
     # Only an explicitly supplied project remembers this run's choices; the default
     # PROJECT_ROOT location files are hand-edited and read-only here.
@@ -138,6 +142,14 @@ def main(mode=None, dataset=None, *, project_root=None, interactive=None, settin
     if export_triplet and (mode=='prepare' or mode in {'train_test','tune_test'} and not predict_all_after):
         raise ValueError('export_triplet requires predict, or training with predict_all_after_training')
     include_reserved = predict_all_after or mode=='predict' and inference.get('prediction_split')=='all'
+    tree_spec = tree_info = None
+    if tree_model is not None:
+        if mode != 'train_test' or not explicit_sources:
+            raise ValueError('tree_model trains with mode train_test and explicit sources')
+        from CLASSIFIER.tree import training as tree_training
+        tree_spec = tree_training.check_spec(tree_model, base_dir)
+    if training.get('warm_start') and (mode != 'train_test' or not explicit_sources):
+        raise ValueError('warm_start is for train_test with explicit sources (tune_test uses checkpoint)')
     if explicit_sources and settings is not None:
         raise ValueError('Supply sources or legacy settings, not both')
     inventory = []
@@ -157,6 +169,8 @@ def main(mode=None, dataset=None, *, project_root=None, interactive=None, settin
             sources = selected_sources
             if not sources:
                 raise ValueError('No source ROIs in the requested prediction split')
+        if tree_spec is not None:
+            sources, training, tree_info = tree_training.prepare(tree_spec, sources, training, emit)
         if dataset=='recipe':
             dataset = sources[0]['id'] if len(sources)==1 else 'mixed'
         settings = sources[0]
@@ -188,6 +202,16 @@ def main(mode=None, dataset=None, *, project_root=None, interactive=None, settin
     if mode in {'predict', 'tune_test'} and isinstance(checkpoint, str) and checkpoint.startswith('run:'):
         checkpoint = completed_run_checkpoint(output_root, checkpoint[4:])
         emit(f'Checkpoint from completed run {checkpoint}')
+    ancestors = None
+    if training.get('warm_start'):
+        if training['warm_start'].startswith('run:'):
+            training['warm_start'] = completed_run_checkpoint(output_root, training['warm_start'][4:])
+        training['warm_start'] = str(select_project_path(training['warm_start'], 'warm-start checkpoint',
+            base_dir=base_dir, must_exist=True, kind='file', interactive=False, input_fn=input_fn, print_fn=print_fn))
+        from CLASSIFIER.tree import catalogue as tree_catalogue
+        from CLASSIFIER.tree.training import scenes_by_split
+        ancestors = tree_catalogue.check_lineage(scenes_by_split(sources), training['warm_start'])
+        emit(f"Warm start {training['warm_start']}: no split overlap with its lineage")
     if mode in {'predict', 'tune_test'}:
         checkpoint = str(select_project_path(checkpoint if checkpoint is not None else values.get('classifier_checkpoint', CHECKPOINT),
             'classifier checkpoint', base_dir=base_dir, must_exist=True, kind='file',
@@ -239,11 +263,20 @@ def main(mode=None, dataset=None, *, project_root=None, interactive=None, settin
             groups = {key:list(dict.fromkeys(groups[key]+source.get('marker_groups',groups)[key])) for key in groups}
     cfg.update(marker_groups=groups, device=training.get('device', DEVICE), output_root=output_root,
                evaluation_scope='source', bounded_memory=True)
+    if mode == 'train_test':
+        cfg['model'].update(input_channels=len(groups), class_count=len(cfg['class_names']))
+    if tree_spec is not None:
+        cfg['tree_model'] = tree_spec
     tile, overlap = cfg['inference_tile_px'], cfg['inference_overlap']
     if tile % 2**cfg['model']['depth'] or not 0 <= overlap < tile:
         raise ValueError('Inference tile must match model divisor; overlap must be smaller than tile')
-    if cfg['class_names'] != ['IMMUNE', 'EPI', 'UNCLASSIFIED', 'ARTIFACT']:
-        raise ValueError('Class order must match shared report palette')
+    if not set(cfg.get('report_classes') or []) <= set(cfg['class_names']):
+        raise ValueError(f"report_classes {cfg['report_classes']} are not all model classes {cfg['class_names']}")
+    for source in (sources if explicit_sources else []):
+        if source.get('label_mode') == 'literal':
+            stray = {v for v in source['label_mapping'].values() if v is not None} - set(cfg['class_names'])
+            if stray:
+                raise ValueError(f"Source {source['id']} maps labels to non-model classes: {sorted(stray)}")
     if not explicit_sources and mode in {'train_test', 'tune_test'} and settings['adapter'] != 'manifest' and not settings.get('discover_for_training'):
         if {s['split'] for s in settings['scenes']} != {'train', 'val', 'test'}:
             raise ValueError('train_test requires separate train, val, and test source ROIs')
@@ -260,6 +293,8 @@ def main(mode=None, dataset=None, *, project_root=None, interactive=None, settin
     (out / 'launch_context.json').write_text(json.dumps(launch, indent=2), encoding='utf-8')
     write_json(out/'workflow_settings.json', inference)
     (out / 'input_settings.json').write_text(json.dumps(settings, indent=2), encoding='utf-8')
+    if tree_spec is not None:
+        tree_training.write_projection(tree_spec, tree_info, out)
     if explicit_sources:
         (out / 'source_settings.json').write_text(json.dumps(sources, indent=2), encoding='utf-8')
         pd.DataFrame(inventory).to_csv(out/'source_inventory.csv',index=False)
@@ -376,13 +411,23 @@ def main(mode=None, dataset=None, *, project_root=None, interactive=None, settin
             extra_products = {}
             if predict_all_after:
                 summary.write_debug_summary(out, status='running', phase='whole-dataset deployment from selected checkpoint')
-                extra_products = deployment.predict_all_from_cache(out/'results'/'normalized_cache',
+                engine = json.loads((out/'results'/'config.json').read_text(encoding='utf-8'))
+                extra_products = deployment.predict_all_from_cache(Path(engine['normalized_cache']),
                     out/'results'/'best.pt', cfg, out/'deployment',
                     reports=inference.get('deployment_reports',False), log=emit)
                 if export_triplet:
                     extra_products['triplet_exports'] = deployment.export_triplets(
                         extra_products['deployment_predictions'], sources, out/'das_exports',
                         checkpoint=out/'results'/'best.pt', log=emit)
+            if tree_spec is not None:
+                engine = json.loads((out/'results'/'config.json').read_text(encoding='utf-8'))
+                extra_products['model_manifest'] = str(tree_training.finish(
+                    tree_spec, tree_info, out, engine, sources, ancestors or {'train': [], 'val': [], 'test': []}, emit))
+            if cfg.get('cache_dir'):
+                cache = Path(json.loads((out/'results'/'config.json').read_text(encoding='utf-8'))['normalized_cache'])
+                import shutil
+                shutil.rmtree(cache.parent)
+                emit(f'Removed local normalized cache {cache.parent} (derived data; the run succeeded)')
             summary.write_debug_summary(out, status='complete', phase='training/test complete; see results/debug_summary.txt')
             return complete(checkpoint=str(out/'results'/'best.pt'),
                 predictions=str(out/'results'/'test'/'predictions.csv'), metrics=str(out/'results'/'test_metrics.json'),
@@ -414,7 +459,7 @@ def main(mode=None, dataset=None, *, project_root=None, interactive=None, settin
             scenes = streaming.Scenes(records, cfg, selected_split, whole_sources=True)
             reports = inference.get('deployment_reports', prediction_split!='all')
             metrics = streaming.evaluate(model, scenes, cfg, out / 'test', render=reports, galleries=reports, log=emit)
-            shutil.copyfile(out / 'test' / 'predictions.csv', out / 'predictions.csv')
+            run.copy_bytes(out / 'test' / 'predictions.csv', out / 'predictions.csv')
             if settings['adapter'] == 'bcc':
                 metrics['proxy_macro_f1'] = sum(metrics['per_class'][c]['f1'] for c in ['IMMUNE', 'EPI']) / 2
                 metrics['interpretation'] = 'Agreement with workflow proxy labels including other cells; not independently verified truth.'

@@ -5,7 +5,8 @@ import re
 
 TRAINING_KEYS = {'epochs', 'steps', 'lr', 'batch_size', 'device', 'threads', 'seed',
                  'class_weighting', 'class_weight_cap', 'marker_drop', 'gain_jitter',
-                 'replay_fraction', 'log_every', 'validate_every', 'model'}
+                 'replay_fraction', 'log_every', 'validate_every', 'model',
+                 'class_names', 'warm_start', 'cache_dir'}
 INFERENCE_KEYS = {'prediction_split', 'inference_tile_px', 'inference_overlap',
                   'target_um_per_px', 'preview_max_px', 'error_gallery_limit', 'debug_scenes', 'render_per_dataset', 'report_classes',
                   'predict_all_after_training', 'export_triplet', 'deployment_reports'}
@@ -15,9 +16,12 @@ SOURCE_KEYS = {'id', 'preset', 'adapter', 'image_root', 'mask_root', 'csv_root',
                'source_um_per_px', 'resolution_note', 'scenes', 'scene_table', 'discover',
                'discover_for_training', 'label_column', 'object_column', 'scene_column',
                'label_mapping', 'labels_csv', 'triplet_folder', 'triplet_stem',
-               'object_table', 'dataset_role', 'target_um_per_px', 'source_convention'}
-GROUPS = ['NUC', 'IMMUNE', 'EPI']
+               'object_table', 'dataset_role', 'target_um_per_px', 'source_convention',
+               'label_mode', 'split_file'}
+# Agreement vocabulary of support/label_conventions (label_mode 'conventions', the default).
+# label_mode 'literal' takes label_mapping as given: source label -> any model class or null.
 CLASSES = ['IMMUNE', 'EPI', 'UNCLASSIFIED', 'ARTIFACT']
+NAME = r'[A-Za-z0-9][A-Za-z0-9_.-]*'
 
 
 def controls(training=None, inference=None):
@@ -32,10 +36,20 @@ def controls(training=None, inference=None):
         if unknown:
             raise ValueError(f'Unknown {label} keys: {sorted(unknown)}')
         for key, value in values.items():
-            if key == 'report_classes':
-                if (not isinstance(value,list) or not value or len(set(value))!=len(value)
-                        or any(c not in CLASSES for c in value)):
-                    raise ValueError('report_classes needs distinct canonical class names')
+            if key in {'report_classes', 'class_names'}:
+                # Membership of report_classes is checked against the run's class_names later.
+                if (not isinstance(value,list) or len(value) < (2 if key=='class_names' else 1)
+                        or len(set(value))!=len(value)
+                        or any(not isinstance(c,str) or not re.fullmatch(NAME,c) for c in value)):
+                    raise ValueError(f'{key} needs distinct plain class names')
+                continue
+            if key == 'cache_dir':
+                if not isinstance(value,str) or not value.strip():
+                    raise ValueError('cache_dir must be a local folder path')
+                continue
+            if key == 'warm_start':
+                if not isinstance(value,str) or not value.strip():
+                    raise ValueError('warm_start must be a checkpoint path or run:NAME')
                 continue
             if key == 'epochs' and value is None:
                 continue
@@ -120,8 +134,9 @@ def source_settings(sources, presets):
                 if key not in resolved:
                     raise ValueError(f'Source {sid} needs {key}')
             groups = resolved['marker_groups']
-            if not isinstance(groups,dict) or list(groups) != GROUPS:
-                raise ValueError('marker_groups must be ordered NUC, IMMUNE, EPI')
+            if (not isinstance(groups,dict) or not groups or 'NUC' not in groups
+                    or any(not isinstance(g,str) or not re.fullmatch(NAME,g) for g in groups)):
+                raise ValueError('marker_groups must map plain superstain names (including NUC) to marker lists')
             if len(groups['NUC'])!=1:
                 raise ValueError('Each source must select exactly one nuclear marker')
             convention = resolved.get('source_convention')
@@ -147,12 +162,22 @@ def source_settings(sources, presets):
             scale = resolved['source_um_per_px']
             if isinstance(scale,bool) or not isinstance(scale,(float,int)) or not math.isfinite(scale) or scale <= 0:
                 raise ValueError('source_um_per_px must be finite and positive')
-            if not any(key in resolved for key in ('scenes','scene_table','discover')) and not resolved.get('discover_for_training'):
+            if not any(key in resolved for key in ('scenes','scene_table','discover','split_file')) and not resolved.get('discover_for_training'):
                 raise ValueError(f'Source {sid} needs scenes, scene_table or discover')
             if 'scenes' in resolved and (not isinstance(resolved['scenes'],list) or not resolved['scenes']):
                 raise ValueError('scenes must be a nonempty list')
             mapping = resolved.get('label_mapping', {})
-            if not isinstance(mapping,dict) or any(v is not None and v not in CLASSES for v in mapping.values()):
+            mode = resolved.get('label_mode', 'conventions')
+            if mode not in {'conventions','literal'}:
+                raise ValueError('label_mode must be conventions or literal')
+            if mode == 'literal':
+                if adapter != 'classified_csv' or not resolved.get('labels_csv') or not resolved.get('label_column'):
+                    raise ValueError('label_mode literal needs a classified_csv source with labels_csv and label_column')
+                if not isinstance(mapping,dict) or not mapping or any(v is not None and not isinstance(v,str) for v in mapping.values()):
+                    raise ValueError('literal label_mapping maps every source label to a class or null')
+            elif not isinstance(mapping,dict) or any(v is not None and v not in CLASSES for v in mapping.values()):
                 raise ValueError('label_mapping values must be canonical classes or null (ignored)')
+            if 'split_file' in resolved and any(k in resolved for k in ('scenes','scene_table','discover')):
+                raise ValueError('split_file supplies the scenes; drop scenes/scene_table/discover')
         result.append(resolved)
     return result

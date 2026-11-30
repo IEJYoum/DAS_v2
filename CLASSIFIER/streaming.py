@@ -28,6 +28,7 @@ class Scenes(Sequence):
         self.records = [r for r in records if split is None or r['meta']['split'] == split]
         self.cfg = cfg
         self.items = []
+        self._small = {}  # record index -> (labels, counts): read once, not per training tile
         for i, record in enumerate(self.records):
             windows = record['meta'].get('windows') if record['meta']['split'] == 'train' and not whole_sources else None
             self.items.extend((i, window) for window in windows) if windows is not None else self.items.append((i, None))
@@ -52,13 +53,14 @@ class Scenes(Sequence):
         folder, meta = record['folder'], record['meta']
         mask = np.load(folder / 'mask.npy', mmap_mode='r')
         scaled = {name: np.load(folder / f'{name}.npy', mmap_mode='r') for name in record['markers']}
-        labels = pd.read_csv(folder / 'cells.csv')
+        if record_index not in self._small:
+            self._small[record_index] = (pd.read_csv(folder / 'cells.csv'), np.load(folder / 'counts.npy'))
+        labels, full_counts = self._small[record_index]
         if window is not None:
             y, x, h, w = window
             region = np.s_[y:y+h, x:x+w]
             mask = np.array(mask[region])
             scaled = {name: np.array(plane[region]) for name, plane in scaled.items()}
-            full_counts = np.load(folder / 'counts.npy')
             counts = np.bincount(mask.ravel(), minlength=len(full_counts))
             complete = np.flatnonzero((counts == full_counts) & (counts > 0))
             labels = labels.loc[labels.cell_id.isin(complete)].copy()
@@ -152,7 +154,7 @@ def verify_run(directory):
     directory = Path(directory)
     cfg = json.loads((directory / 'config.json').read_text(encoding='utf-8'))
     data.read_manifest(directory / 'manifest.csv')
-    scenes = open_cache(directory / 'normalized_cache', cfg, 'test')
+    scenes = open_cache(cfg.get('normalized_cache') or directory / 'normalized_cache', cfg, 'test')
     model, cfg = infer.load_checkpoint(directory / 'best.pt', cfg['device'])
     confusion = np.zeros((len(cfg['class_names']), len(cfg['class_names'])), np.int64)
     for index in range(len(scenes)):

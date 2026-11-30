@@ -1,0 +1,336 @@
+"""Tree forward pass: resolve -> lock -> stage -> per-scene routed inference -> scores + debug.
+
+Per scene, markers are normalized once; each chosen model builds its own superstains from
+the panel, predicts the whole scene (tiled), aggregates to cells, and keeps its call only
+for cells routed to its applies_to population. Hard argmax at every node, no floor.
+Truth (when supplied) is joined after prediction and never affects routing.
+"""
+from copy import deepcopy
+import json
+from pathlib import Path
+import re
+
+import numpy as np
+import pandas as pd
+
+from CLASSIFIER import adapters, data, infer, project_controls, report, source_inputs
+from CLASSIFIER.outputs import new_run_folder
+from CLASSIFIER.tree import catalogue as cat
+from CLASSIFIER.tree.populations import IN, OUT, UNKNOWN, Populations, read_label_map
+from CLASSIFIER.tree.training import DEFAULT_POPULATIONS
+from support.cell_reporting import COLORS, class_legend, metrics_from_confusion, write_classification_images, write_confusion_matrix
+from support.path_compat import resolve_native_path
+
+REQUEST_KEYS = {'sources', 'label_map', 'populations', 'catalogue', 'use_status', 'panel', 'output_root',
+                'run_name', 'inference', 'dry_run'}
+INFERENCE_KEYS = {'prediction_split', 'device', 'threads', 'inference_tile_px', 'inference_overlap', 'debug_scenes'}
+
+
+def main(request, *, base_dir=None, print_fn=print):
+    request = deepcopy(request)
+    unknown = set(request) - REQUEST_KEYS
+    if unknown or not {'sources', 'catalogue', 'panel', 'output_root'} <= set(request):
+        raise ValueError(f'Tree request keys: sources, catalogue, panel, output_root required; optional '
+                         f'{sorted(REQUEST_KEYS)}; unknown {sorted(unknown)}')
+    inference = {'prediction_split': 'test', 'device': 'cpu', 'threads': 2, 'inference_tile_px': 256,
+                 'inference_overlap': 64, 'debug_scenes': 2, **request.get('inference', {})}
+    if set(inference) - INFERENCE_KEYS:
+        raise ValueError(f'Unknown tree inference keys: {sorted(set(inference) - INFERENCE_KEYS)}')
+    panel = request['panel']
+    if set(panel) - {'superstains', 'pin', 'exclude_models'} or 'NUC' not in panel.get('superstains', {}):
+        raise ValueError('panel keys: superstains (with NUC), pin, exclude_models')
+    populations = Populations(resolve_native_path(request.get('populations', DEFAULT_POPULATIONS),
+                                                  base_dir=base_dir, must_exist=True, kind='file'))
+    catalogue = resolve_native_path(request['catalogue'], base_dir=base_dir, must_exist=True, kind='directory')
+    statuses = request.get('use_status', ['active'])
+    models = cat.load_catalogue(catalogue, set(statuses))
+    if len(request['sources']) != 1:
+        raise ValueError('Tree forward takes exactly one source per run (one graph per run)')
+    source = deepcopy(request['sources'][0])
+    graph = cat.resolve(models, panel, list(source.get('marker_patterns', {})), populations)
+    if not graph['nodes']:
+        raise ValueError(f'No applicable model for CELL; considered: {graph["rejected"]}')
+    labelled = source.get('adapter') == 'classified_csv'
+    label_map = None
+    if labelled:
+        if not request.get('label_map'):
+            raise ValueError('A labelled source needs label_map (source_label -> population) for scoring')
+        request['label_map'] = str(resolve_native_path(request['label_map'], base_dir=base_dir, must_exist=True, kind='file'))
+        label_map = read_label_map(request['label_map'], populations)
+        source.update(label_mode='literal', label_mapping=label_map)
+    elif source.get('adapter') != 'images':
+        raise ValueError('Tree forward sources: classified_csv (scored) or images (unscored)')
+    if source.get('marker_groups') not in (None, panel['superstains']):
+        raise ValueError('Source marker_groups differ from the panel; the panel defines the superstains')
+    source['marker_groups'] = {s: m for s, m in panel['superstains'].items()
+                               if s == 'NUC' or s not in graph['superstains_unused']}
+    source['marker_patterns'] = {m: source['marker_patterns'][m] for m in graph['markers_used']}
+
+    run_name = request.get('run_name', 'tree')
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', run_name):
+        raise ValueError('run_name must be a plain name')
+    out = new_run_folder(request['output_root'], prefix=f'{run_name}_')
+    print_fn(f'Tree output: {out}')
+    (out / 'request.json').write_text(json.dumps(request, indent=2), encoding='utf-8')
+    (out / 'dry_run.txt').write_text(cat.dry_run_text(graph, panel), encoding='utf-8')
+    cat.write_tree_png(graph, out / 'tree.png')
+    print_fn(cat.dry_run_text(graph, panel))
+    sources = project_controls.source_settings([source], {})
+    sources, inventory = source_inputs.preflight(sources, 'predict', base_dir)
+    source = sources[0]
+    split = inference['prediction_split']
+    source['scenes'] = [s for s in source['scenes'] if split == 'all' or s['split'] == split]
+    if not source['scenes']:
+        raise ValueError(f'No {split} scenes in the source')
+    lock = {'graph': graph, 'panel': panel, 'catalogue': str(catalogue), 'use_status': statuses,
+            'populations': {'path': str(populations.path), 'version': populations.version, 'sha256': populations.sha256},
+            'label_map': ({'path': request['label_map'], 'sha256': cat.sha256(request['label_map'])} if labelled else None),
+            'labels_csv': ({'path': source['labels_csv'], 'sha256': cat.sha256(source['labels_csv'])} if labelled else None),
+            'split_file': ({'path': source['split_file'], 'sha256': cat.sha256(source['split_file'])}
+                           if source.get('split_file') else None),
+            'scenes': [{'scene_id': s['scene_id'], 'split': s['split']} for s in source['scenes']],
+            'inference': inference, **cat.code_commit()}
+    (out / 'run_lock.json').write_text(json.dumps(lock, indent=2), encoding='utf-8')
+    if request.get('dry_run'):
+        return out
+    pre = graph['preprocessing']
+    manifest = adapters.stage(source, out / 'dataset', pre['target_um_per_px'], training=False,
+                              tile_px=inference['inference_tile_px'], overlap=inference['inference_overlap'],
+                              print_fn=print_fn, namespace=source['id'])
+    import torch
+    torch.set_num_threads(inference['threads'])
+    loaded = {}
+    for node in graph['nodes']:
+        model, cfg = infer.load_checkpoint(node['checkpoint'], inference['device'])
+        loaded[node['model_id']] = model
+    torch.set_num_threads(inference['threads'])
+    table = data.read_manifest(manifest)
+    tables = []
+    for ordinal, row in enumerate(table.itertuples(index=False)):
+        print_fn(f'Tree forward ROI {ordinal + 1}/{len(table)}: {row.scene_id}')
+        draw = ordinal < inference['debug_scenes']
+        tables.append(forward_scene(Path(manifest).parent / row.scene_json, graph, loaded, pre, inference,
+                                    populations, out / 'debug' if draw else None, print_fn))
+    cells = pd.concat(tables, ignore_index=True)
+    cells.to_csv(out / 'predictions.csv', index=False, encoding='utf-8-sig')
+    if labelled:
+        metrics = score(cells, graph, populations, models, out)
+        (out / 'metrics.json').write_text(json.dumps(metrics, indent=2), encoding='utf-8')
+        (out / 'report.txt').write_text(report_text(metrics, graph), encoding='utf-8')
+        print_fn(report_text(metrics, graph))
+    print_fn(f'Tree forward complete: {out}')
+    return out
+
+
+def truth_outputs(concepts, outputs, populations):
+    """Index of the single output each truth concept falls in; -1 when not exactly one."""
+    result = np.full(len(concepts), -1, np.int64)
+    for i, concept in enumerate(concepts):
+        if isinstance(concept, str):
+            hits = [j for j, o in enumerate(outputs) if populations.relation(concept, o) == IN]
+            if len(hits) > 1:
+                raise ValueError(f'Outputs {outputs} overlap for truth {concept}')
+            if hits:
+                result[i] = hits[0]
+    return result
+
+
+def forward_scene(scene_json, graph, loaded, pre, inference, populations, debug_dir, print_fn):
+    markers, scaled, mask, labels, meta, stats = data.normalize_scene(scene_json, pre)
+    del markers
+    ids = np.unique(mask)
+    ids = ids[ids > 0]
+    cells = pd.DataFrame({'cell_id': ids, 'population': 'CELL', 'path': '', 'path_length': 0, 'path_score': 1.0})
+    cells = cells.set_index('cell_id')
+    for node in graph['nodes']:
+        routed = cells.index[cells.population.eq(node['applies_to'])]
+        if not len(routed):
+            print_fn(f"  {node['model_id']}: no cells routed to {node['applies_to']}; skipped")
+            continue
+        x, channels = data.build_superstains(scaled, node['composition'])
+        probabilities = infer.predict_scene(loaded[node['model_id']], x, inference['device'],
+                                            inference['inference_tile_px'], inference['inference_overlap'])
+        calls = infer.aggregate_cells(probabilities, mask, node['class_names']).set_index('cell_id').loc[routed]
+        outputs = np.asarray(node['outputs'])
+        winners = np.asarray([node['class_names'].index(c) for c in calls.predicted_class])
+        chosen = outputs[winners]
+        probs = calls[[f'prob_{c}' for c in node['class_names']]].to_numpy()
+        for j, output in enumerate(node['outputs']):
+            cells.loc[routed, f"p|{node['model_id']}|{output}"] = probs[:, j]
+        cells.loc[routed, node['task']] = chosen
+        cells.loc[routed, 'population'] = chosen
+        cells.loc[routed, 'path'] = cells.loc[routed, 'path'] + [f" > {node['model_id']}:{c}" for c in chosen]
+        cells.loc[routed, 'path_length'] += 1
+        cells.loc[routed, 'path_score'] *= probs[np.arange(len(routed)), winners]
+        print_fn(f"  {node['model_id']} ({node['applies_to']}, {len(routed):,} cells): "
+                 + ', '.join(f'{o} {int((chosen == o).sum()):,}' for o in node['outputs']))
+        if debug_dir is not None:
+            draw_node(node, x, channels, mask, routed, winners, labels, meta, populations, debug_dir)
+        del probabilities, x
+    stops = {leaf['population']: leaf['stop_reason'] for leaf in graph['leaves']}
+    final = set(cells.population)
+    if final - set(stops):
+        raise AssertionError(f'Cells ended on non-leaf populations {sorted(final - set(stops))}')
+    cells['stop_reason'] = cells.population.map(stops)
+    cells['status'] = 'predicted'
+    cells['artifact_qc'] = 'not_run'
+    cells['path'] = cells.path.str.removeprefix(' > ')
+    unvalidated = {n['model_id'] for n in graph['nodes'] if not n['validated_composition']}
+    cells['unvalidated_on_path'] = [';'.join(s.split(':')[0] for s in path.split(' > ') if s.split(':')[0] in unvalidated)
+                                    for path in cells.path]
+    cells = cells.reset_index()
+    truth = labels.rename(columns={'class': 'truth_population'})[['cell_id', 'truth_population']]
+    cells = cells.merge(truth, on='cell_id', how='left', validate='one_to_one')
+    cells.insert(0, 'scene_id', meta['scene_id'])
+    cells.insert(1, 'original_scene_id', meta.get('original_scene_id', meta['scene_id']))
+    cells.insert(2, 'split', meta['split'])
+    return cells
+
+
+def draw_node(node, x, channels, mask, routed, winners, labels, meta, populations, debug_dir):
+    """Numbered DAS images for one node: cells routed here only (parent errors not shown)."""
+    lut_pred = np.full(int(mask.max()) + 1, -1, np.int64)
+    lut_pred[np.asarray(routed)] = winners
+    truth = labels.set_index('cell_id').reindex(np.asarray(routed))['class'].to_numpy()
+    in_scope = np.asarray([isinstance(t, str) and populations.relation(t, node['applies_to']) == IN for t in truth])
+    lut_truth = np.full(int(mask.max()) + 1, -1, np.int64)
+    lut_truth[np.asarray(routed)[in_scope]] = truth_outputs(truth[in_scope], node['outputs'], populations)
+    from CLASSIFIER.report import composite
+    write_classification_images(composite(x, channels), mask, lut_pred[mask], lut_truth[mask],
+        debug_dir / node['task'], scene_id=meta['scene_id'], truth_name=f"labels projected to {node['task']}",
+        prediction_name=f"{node['model_id']} (cells routed to {node['applies_to']})",
+        colors=COLORS, legend=class_legend(node['outputs']),
+        outline_image=composite(x, channels, nuclear=False))
+
+
+def supported_metrics(confusion, names, predicted):
+    """Macro-F1 over classes with truth support; calls into unsupported classes listed apart."""
+    metrics = metrics_from_confusion(confusion, names, predicted)
+    supported = [n for n in names if metrics['per_class'][n]['support']]
+    metrics['macro_f1'] = float(np.mean([metrics['per_class'][n]['f1'] for n in supported])) if supported else None
+    metrics['macro_over'] = supported
+    metrics['calls_into_classes_without_truth'] = {n: int(np.asarray(confusion)[:, names.index(n)].sum())
+                                                   for n in names if n not in supported}
+    return metrics
+
+
+def score(cells, graph, populations, models, out):
+    """Tree benchmark on final populations, per-node diagnostics, first-error attribution."""
+    leaves = [l['population'] for l in graph['leaves']]
+    labelled = cells.loc[cells.truth_population.notna()].copy()
+    truth_leaf, kind = [], []
+    for concept in labelled.truth_population:
+        relations = [populations.relation(concept, leaf) for leaf in leaves]
+        hits = [leaf for leaf, r in zip(leaves, relations) if r == IN]
+        if len(hits) > 1:
+            raise AssertionError(f'Leaves overlap for truth {concept}: {hits}')
+        truth_leaf.append(hits[0] if hits else None)
+        kind.append('scored' if hits else 'truth coarser than the tree' if UNKNOWN in relations
+                    else 'truth outside every leaf')
+    labelled['truth_leaf'], labelled['scoring'] = truth_leaf, kind
+    scored = labelled.loc[labelled.scoring.eq('scored')]
+    confusion = np.zeros((len(leaves), len(leaves)), np.int64)
+    np.add.at(confusion, (scored.truth_leaf.map(leaves.index).to_numpy(), scored.population.map(leaves.index).to_numpy()), 1)
+    tree = supported_metrics(confusion, leaves, len(cells))
+    tree['not_scored'] = labelled.scoring.value_counts().drop('scored', errors='ignore').to_dict()
+    tree['not_scored_by_truth'] = labelled.loc[~labelled.scoring.eq('scored')].groupby(
+        ['scoring', 'truth_population']).size().rename('cells').reset_index().to_dict('records')
+    write_confusion_matrix(tree, out / 'tree_confusion_matrix.png', truth_name='label projected to tree leaves',
+                           prediction_name='tree final population', title='Tree benchmark: final population vs label')
+    nodes = {}
+    for node in graph['nodes']:
+        routed = labelled.loc[labelled[node['task']].notna()] if node['task'] in labelled else labelled.iloc[:0]
+        scope = np.asarray([populations.relation(t, node['applies_to']) for t in routed.truth_population])
+        target = truth_outputs(routed.truth_population.to_numpy(), node['outputs'], populations)
+        usable = (scope == IN) & (target >= 0)
+        matrix = np.zeros((len(node['outputs']),) * 2, np.int64)
+        np.add.at(matrix, (target[usable], routed.loc[usable, node['task']].map(node['outputs'].index).to_numpy()), 1)
+        entry = supported_metrics(matrix, node['outputs'], int(len(routed)))
+        entry.update(routed_labelled_cells=int(len(routed)), parent_errors_routed_here=int((scope == OUT).sum()),
+                     truth_too_coarse_here=int(((scope == IN) & (target < 0)).sum() + (scope == UNKNOWN).sum()),
+                     model_benchmark=models[node['model_id']]['metrics'],
+                     validated_composition=node['validated_composition'])
+        write_confusion_matrix(entry, out / f"node_{node['model_id']}_confusion_matrix.png",
+                               truth_name=f"label projected to {node['task']}",
+                               prediction_name=node['model_id'],
+                               title=f"{node['model_id']}: cells routed to {node['applies_to']} whose label is in it")
+        nodes[node['model_id']] = entry
+    first_error = {}
+    for concept, path in scored.loc[scored.truth_leaf.ne(scored.population), ['truth_population', 'path']].itertuples(index=False):
+        blame = 'undetermined'
+        for step in path.split(' > '):
+            model_id, output = step.rsplit(':', 1)
+            if populations.relation(concept, output) == OUT:
+                blame = model_id
+                break
+        first_error[blame] = first_error.get(blame, 0) + 1
+    labelled[['scene_id', 'cell_id', 'truth_population', 'truth_leaf', 'scoring', 'population', 'path']].to_csv(
+        out / 'scored_cells.csv', index=False)
+    return {'tree': tree, 'nodes': nodes, 'first_error_by_node': first_error,
+            'path_score_quantiles': cells.path_score.quantile([.05, .25, .5, .75, .95]).round(4).to_dict()}
+
+
+def fmt(value):
+    return 'n/a' if value is None else f'{value:.3f}'
+
+
+def report_text(metrics, graph):
+    tree = metrics['tree']
+    lines = ['TREE BENCHMARK (final population vs label projected to the tree leaves)',
+             f"cells predicted={tree['predicted_cells']:,}; scored={tree['labelled_cells']:,}; "
+             f"accuracy={tree['accuracy']:.4f}; macro-F1={tree['macro_f1']:.4f} over {len(tree['macro_over'])} leaves with labels",
+             f"calls into leaves without labels: {tree['calls_into_classes_without_truth'] or 'none'}",
+             f"labelled cells not scored: {tree['not_scored'] or 'none'}"]
+    for leaf, values in tree['per_class'].items():
+        lines.append(f"  {leaf}: support={values['support']:,}; precision={values['precision']:.3f}; "
+                     f"recall={values['recall']:.3f}; F1={values['f1']:.3f}")
+    lines += ['', 'FIRST NODE THAT WENT WRONG (wrong final populations):',
+              *[f'  {k}: {v:,}' for k, v in sorted(metrics['first_error_by_node'].items(), key=lambda kv: -kv[1])], '',
+              'PER NODE (cells routed here whose label lies in applies_to; parent errors excluded)']
+    for node in graph['nodes']:
+        entry = metrics['nodes'][node['model_id']]
+        bench = entry['model_benchmark']
+        lines.append(f"  {node['model_id']} [{node['applies_to']} -> {' | '.join(node['outputs'])}]"
+                     f"{'' if entry['validated_composition'] else ' UNVALIDATED composition'}: "
+                     f"in-tree macro-F1={fmt(entry['macro_f1'])} on {entry['labelled_cells']:,} cells; "
+                     f"parent errors routed here={entry['parent_errors_routed_here']:,}; "
+                     f"too coarse={entry['truth_too_coarse_here']:,}; "
+                     f"model benchmark macro-F1={fmt(bench['macro_f1'])}")
+    lines += ['', f"path_score quantiles: {metrics['path_score_quantiles']}"]
+    return '\n'.join(lines) + '\n'
+
+
+def recipe_step(state, sources=None, catalogue=None, panel=None, output_root=None, run_name=None,
+                label_map=None, populations=None, use_status=None, inference=None, dry_run=None):
+    """home.classifier_tree: the same request as --request, bound from a recipe row."""
+    from support import io_adapter as io
+    from support import recipe_v0 as recipe
+    request = {}
+    for name, value in [('sources', sources), ('catalogue', catalogue), ('panel', panel), ('output_root', output_root),
+                        ('run_name', run_name), ('label_map', label_map), ('populations', populations),
+                        ('use_status', use_status), ('inference', inference), ('dry_run', dry_run)]:
+        if value is not None or name in {'sources', 'catalogue', 'panel', 'output_root'}:
+            request[name] = recipe.ask(name, value)
+    if recipe.collecting():
+        return state
+    out = main(request, base_dir=state.data_folder, print_fn=io.iprint)
+    owner = recipe.current_step()
+    if owner is not None:
+        owner.outputs.extend(str(out / name) for name in ('run_lock.json', 'predictions.csv', 'report.txt')
+                             if (out / name).is_file())
+    return out
+
+
+def cli():
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--request', required=True, help='JSON tree request (see REQUEST_KEYS)')
+    parser.add_argument('--base-dir')
+    args = parser.parse_args()
+    main(json.loads(Path(args.request).read_text(encoding='utf-8-sig')), base_dir=args.base_dir)
+
+
+if __name__ == '__main__':
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    cli()

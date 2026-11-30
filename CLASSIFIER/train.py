@@ -13,11 +13,67 @@ from CLASSIFIER import data, infer, report
 from CLASSIFIER.model import build_model
 
 
+FIRST_CONV, HEAD = 'down.0.0', 'head'
+
+
+def warm_start_transfer(model, cfg, path):
+    """Copy a base checkpoint's tensors into a model with other inputs/outputs; return the log.
+
+    First conv: input channels copied where the superstain NAME matches the base's,
+    other channels keep their fresh initialization. Head: always fresh (outputs
+    differ per model). Every other tensor must match in shape and is copied.
+    """
+    base = torch.load(path, map_location=cfg['device'], weights_only=True)
+    old = base['config']
+    for key in ('base_width', 'depth', 'head'):
+        if old['model'][key] != cfg['model'][key]:
+            raise ValueError(f"Warm start base differs in model.{key}: {old['model'][key]} vs {cfg['model'][key]}")
+    for key in ('target_um_per_px', 'upper_percentile', 'background'):
+        if old[key] != cfg[key]:
+            raise ValueError(f'Warm start base differs in preprocessing {key}: {old[key]} vs {cfg[key]}')
+    old_channels, new_channels = list(old['marker_groups']), list(cfg['marker_groups'])
+    state, source = model.state_dict(), base['state_dict']
+    if set(state) != set(source):
+        raise ValueError(f'Warm start tensor names differ: {sorted(set(state) ^ set(source))}')
+    log = {'base_checkpoint': str(path), 'base_sha256': hashlib.sha256(Path(path).read_bytes()).hexdigest(),
+           'base_marker_groups': old['marker_groups'], 'base_class_names': old['class_names'],
+           'marker_groups': cfg['marker_groups'], 'class_names': cfg['class_names'],
+           'first_conv_channels': {}, 'tensors': {}}
+    for name, tensor in state.items():
+        if name.startswith(HEAD + '.'):
+            log['tensors'][name] = 'fresh (head re-initialized)'
+        elif name == FIRST_CONV + '.weight':
+            for i, channel in enumerate(new_channels):
+                if channel in old_channels:
+                    tensor[:, i] = source[name][:, old_channels.index(channel)]
+                    log['first_conv_channels'][channel] = f'copied from base channel {old_channels.index(channel)}'
+                else:
+                    log['first_conv_channels'][channel] = 'fresh (no base channel of this name)'
+            log['tensors'][name] = 'per channel, see first_conv_channels'
+        else:
+            if source[name].shape != tensor.shape:
+                raise ValueError(f'Warm start tensor {name} shape {tuple(source[name].shape)} vs {tuple(tensor.shape)}')
+            state[name] = source[name].clone()
+            log['tensors'][name] = 'copied'
+    log['unused_base_channels'] = [c for c in old_channels if c not in new_channels]
+    model.load_state_dict(state, strict=True)
+    return log
+
+
 def initialize_model(cfg):
-    """Fresh model or explicit parent weights; never restore optimizer state."""
-    # Deferred: expanded lineage inputs/classes and MLP/CoE experiments need an
-    # explicit, reported feature-transfer path. Keep this exact warm-start guard.
+    """Fresh model, warm start by superstain name, or exact parent weights; never optimizer state."""
     model = build_model(cfg['model']).to(cfg['device'])
+    if cfg.get('warm_start') and cfg.get('initial_checkpoint'):
+        raise ValueError('Choose warm_start (train_test) or initial_checkpoint (tune_test), not both')
+    if cfg.get('warm_start'):
+        from support.path_compat import resolve_native_path
+        path = resolve_native_path(cfg['warm_start'], must_exist=True, kind='file')
+        log = warm_start_transfer(model, cfg, path)
+        cfg['warm_start'] = str(path)
+        cfg['warm_start_sha256'] = log['base_sha256']
+        out = Path(cfg['output_dir'])
+        out.mkdir(parents=True, exist_ok=True)
+        (out / 'warm_start_transfer.json').write_text(json.dumps(log, indent=2), encoding='utf-8')
     if cfg.get('initial_checkpoint'):
         from support.path_compat import resolve_native_path
         path = resolve_native_path(cfg['initial_checkpoint'], must_exist=True, kind='file')
@@ -151,6 +207,10 @@ def main(cfg, scenes=None, log_fn=print):
     log_fn(f"Training: {parameter_count:,} parameters, {cfg['steps']} steps, {cfg.get('epochs') or 'step-budget'} epochs; {cfg['device']}, {cfg['threads']} threads")
     if cfg.get('initial_checkpoint'):
         log_fn(f"Fine-tuning parent weights: {cfg['initial_checkpoint']} | fresh optimizer | lr={cfg['lr']}")
+    if cfg.get('warm_start'):
+        transfer = json.loads((out / 'warm_start_transfer.json').read_text(encoding='utf-8'))
+        log_fn(f"Warm start from {cfg['warm_start']}: first-conv channels {transfer['first_conv_channels']}; "
+               f"head fresh; unused base channels {transfer['unused_base_channels']} | fresh optimizer | lr={cfg['lr']}")
     best_score = -1.0
     cursor, seen_tiles = 0, set()
     training_seconds = validation_seconds = render_seconds = 0.0
@@ -192,7 +252,7 @@ def main(cfg, scenes=None, log_fn=print):
                 event['epoch'] = (step-1) // cfg['steps_per_epoch'] + 1
             if step == 1:
                 start = time.perf_counter()
-                _, stats = report.write_batch(arrays, out / "debug" / "train_batch.png", cfg["class_names"],
+                _, stats = report.write_batch(arrays, out / "debug" / "train_batch.png", cfg["class_names"], list(cfg["marker_groups"]),
                                               logits.detach().softmax(dim=1).cpu().numpy(), weight_values)
                 (out / "debug" / "train_batch.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
                 render_seconds += time.perf_counter() - start

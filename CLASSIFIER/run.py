@@ -1,6 +1,7 @@
 """IDE-first launcher: edit CONFIG, or call main(steps=..., output_dir=...)."""
 import json
 import math
+import shutil
 import sys
 import time
 import traceback
@@ -53,8 +54,11 @@ def main(cfg=None, *, print_fn=None, **overrides):
         raise ValueError("scene_px must be divisible by 2**model.depth (4 for the current model)")
     if settings["model"]["input_channels"] != len(settings["marker_groups"]):
         raise ValueError("Model input_channels differs from marker_groups")
-    if list(settings["marker_groups"]) != ["NUC", "IMMUNE", "EPI"]:
-        raise ValueError("First-pass channel order must be NUC, IMMUNE, EPI")
+    if not settings["marker_groups"] or len(set(settings["marker_groups"])) != len(settings["marker_groups"]):
+        raise ValueError("marker_groups must name distinct superstains")
+    names = settings["class_names"]
+    if len(names) < 2 or len(set(names)) != len(names) or not all(isinstance(n, str) and n for n in names):
+        raise ValueError(f"class_names must be >= 2 distinct names: {names}")
     if settings["model"]["class_count"] != len(settings["class_names"]):
         raise ValueError("Model class_count differs from class_names")
     out = new_run_folder(settings["output_root"], settings["output_dir"])
@@ -185,9 +189,14 @@ def _execute(settings, out, *, print_fn=None):
 def _execute_streamed(settings, out, timings, total_start, log):
     """Same train/test engine with disk-backed tiles and bounded image memory."""
     from CLASSIFIER import streaming, train, infer
-    import shutil
-    records = streaming.cache_manifest(settings['manifest'], settings, out / 'normalized_cache', log,
-                                       debug_dir=out / 'debug')
+    cache = out / 'normalized_cache'
+    if settings.get('cache_dir'):
+        from support.path_compat import resolve_native_path
+        cache = resolve_native_path(settings['cache_dir']) / '_'.join(out.parts[-2:]) / 'normalized_cache'
+        cache.parent.mkdir(parents=True, exist_ok=False)
+        log(f"Normalized cache on local disk: {cache} ({shutil.disk_usage(cache.parent).free / 1024**3:.0f} GiB free)")
+    settings['normalized_cache'] = str(cache)
+    records = streaming.cache_manifest(settings['manifest'], settings, cache, log, debug_dir=out / 'debug')
     pools = {split: streaming.Scenes(records, settings, split) for split in ('train', 'val', 'test')}
     checkpoint = train.main(settings, pools, log)
     model, saved = infer.load_checkpoint(checkpoint, settings['device'])
@@ -197,13 +206,20 @@ def _execute_streamed(settings, out, timings, total_start, log):
     (out / 'validation' / 'best__metrics.json').write_text(json.dumps(metrics, indent=2), encoding='utf-8')
     log('Held-out test: whole ROIs, one probability map at a time')
     metrics = streaming.evaluate(model, pools['test'], saved, out / 'test', render=True, galleries=True, log=log)
-    shutil.copyfile(out / 'test' / 'predictions.csv', out / 'predictions.csv')
+    copy_bytes(out / 'test' / 'predictions.csv', out / 'predictions.csv')
     (out / 'test_metrics.json').write_text(json.dumps(metrics, indent=2), encoding='utf-8')
     timings.update(json.loads((out / 'training_summary.json').read_text(encoding='utf-8')))
     timings['total_seconds'] = time.perf_counter() - total_start
     (out / 'timings.json').write_text(json.dumps(timings, indent=2), encoding='utf-8')
     log(f"Training/test complete | test macro-F1 {metrics['macro_f1']:.3f} | accuracy {metrics['accuracy']:.3f}")
     return out
+
+
+def copy_bytes(source, target):
+    """Plain read/write copy. shutil.copyfile's kernel fast path failed with EPERM after
+    writing the whole file on the Linux CIFS mount (pilot run, 2026-10-28)."""
+    with open(source, 'rb') as reader, open(target, 'wb') as writer:
+        shutil.copyfileobj(reader, writer)
 
 
 if __name__ == "__main__":

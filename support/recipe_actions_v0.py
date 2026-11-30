@@ -66,8 +66,22 @@ MENUS = {
                    'checkpoint': ('path', 'Existing model for predict/tune_test; empty string for fresh training/preparation. run:NAME loads results/best.pt of the newest complete run NAME under output_root.'),
                    'output_root': ('path', 'Parent for a new run folder. Relative paths use the active project.'),
                    'run_name?': ('text', 'Run folder prefix (NAME_<timestamp>); later steps can load its model with checkpoint run:NAME. Omitted uses <dataset>_<mode>.'),
-                   'training': ('mapping', 'epochs (null selects steps), steps, lr, batch_size, device, threads, seed, class_weighting/cap, marker_drop, gain_jitter, replay_fraction, log_every, validate_every, model={base_width, depth} (train_test only; tune_test inherits the parent). {} uses launcher defaults.'),
+                   'tree_model?': ('mapping', 'train_test only: one model of a classifier tree. id, task, applies_to (population), outputs (ordered populations), label_map (store source_label -> population CSV), optional exclude {population: reason}, populations (default CLASSIFIER/tree/populations_v1.json), catalogue (folder to register the finished model). Labels are projected from the source label_column; see CLASSIFIER/tree_model_overhaul_plan_v0.2.txt.'),
+                   'training': ('mapping', 'epochs (null selects steps), steps, lr, batch_size, device, threads, seed, class_weighting/cap, marker_drop, gain_jitter, replay_fraction, log_every, validate_every, model={base_width, depth} (train_test only; tune_test inherits the parent), class_names (train_test; ordered outputs), warm_start (train_test: checkpoint path or run:NAME; tensors copied by superstain name, head fresh, logged). {} uses launcher defaults.'),
                    'inference': ('mapping', 'prediction_split=train/val/test/all; predict_all_after_training=true optionally predicts all configured ROIs using best.pt; export_triplet=true saves new DAS triplets for das_triplet sources; deployment_reports=true adds deployment PNGs (default false for all-ROI output). Also inference_tile_px/overlap, target_um_per_px, preview_max_px, error_gallery_limit, debug_scenes, render_per_dataset (images/error pages for only the first N ROIs per dataset in each evaluation; all ROIs still scored), report_classes. {} retains existing behavior.')
+               }),
+        Action('home.classifier_tree', 'CNN classifier tree', 'CLASSIFIER.tree.forward:recipe_step',
+               'Resolve a tree from a model catalogue and a panel, lock it, forward-pass one source and score it (CLASSIFIER/tree).', {
+                   'sources': ('list', 'Exactly one source: classified_csv (scored; label_column = store source labels) or images (unscored). marker_patterns name every marker the panel may use; scenes or split_file.'),
+                   'catalogue': ('path', 'Folder of model manifests (<model_id>.json), e.g. CLASSIFIER_PROJECT/models/catalogue.'),
+                   'panel': ('mapping', 'superstains {NAME: [markers]} including NUC; pin {population: model_id}; exclude_models [ids].'),
+                   'output_root': ('path', 'Parent for a new tree run folder.'),
+                   'run_name?': ('text', 'Run folder prefix (NAME_<timestamp>); default tree.'),
+                   'label_map?': ('path', 'Store CSV source_label -> population; required for a labelled source.'),
+                   'populations?': ('path', 'Population vocabulary JSON; default CLASSIFIER/tree/populations_v1.json.'),
+                   'use_status?': ('list', 'Catalogue statuses to consider; default [active].'),
+                   'inference?': ('mapping', 'prediction_split (default test; all), device, threads, inference_tile_px, inference_overlap, debug_scenes.'),
+                   'dry_run?': ('yes_no', 'true: resolve, lock and draw the tree only.'),
                }),
         Action('home.nimbus', 'Nimbus marker positivity', 'controler:startup_nimbus',
                'Predict or fine-tune the external Nimbus model on explicit TIFF/mask scene mappings; additive outputs preserve the live triplet.', {

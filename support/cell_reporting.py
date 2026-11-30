@@ -11,8 +11,19 @@ from PIL import Image, ImageDraw, ImageFont
 # Outline hues avoid the stain hues (IMMUNE red, EPI blue, their magenta overlap) and
 # differ in lightness, so every pair stays >= 10 OKLab Delta E under deutan, protan,
 # tritan and achromat simulation (Machado 2009, full severity).
-COLORS = np.array([[40, 140, 40], [255, 150, 0], [170, 220, 255], [255, 255, 255]], np.uint8)
+# Entries 5-8 serve models with more outputs; they were chosen by eye and are NOT
+# covered by the CVD check above.
+COLORS = np.array([[40, 140, 40], [255, 150, 0], [170, 220, 255], [255, 255, 255],
+                   [255, 230, 0], [150, 90, 255], [0, 200, 170], [255, 110, 180]], np.uint8)
+COLOR_NAMES = ['dark green', 'orange', 'pale blue', 'white', 'yellow', 'violet', 'teal', 'pink']
 CLASS_LEGEND = 'IMMUNE dark green | EPI orange | Other pale blue | ARTIFACT white'
+
+
+def class_legend(class_names):
+    """Legend text for class indices in COLORS order; more classes than colours stop."""
+    if len(class_names) > len(COLORS):
+        raise ValueError(f'{len(class_names)} classes exceed the {len(COLORS)}-colour outline palette')
+    return ' | '.join(f'{name} {colour}' for name, colour in zip(class_names, COLOR_NAMES))
 CORRECTNESS_COLORS = np.array([[150, 150, 150], [255, 0, 0]], np.uint8)
 CORRECTNESS_LEGEND = 'Correct grey | Incorrect red | Excluded/unlabelled: no outline | no stain shown'
 DIM = .5
