@@ -1,0 +1,171 @@
+Tree model overhaul plan v0.2 (2026-11-30)
+==========================================================================
+Supersedes v0.1. Adds the user's decisions of 2026-11-30 on the second review
+(reusable base, evaluation, residual documentation, path scores, preprocessing, guards)
+and a concrete first tree on Pan-M CODEX. v0.1 sections not restated here stand
+(populations / scoped negatives, resolution with pins, run lock, harness task family).
+
+--------------------------------------------------------------------------
+0. PRINCIPLES
+--------------------------------------------------------------------------
+P-1 Each model is an independent machine: trained, validated and benchmarked on its own
+    problem (the immune child only ever sees true-immune cells, in training and in its own
+    benchmark). The tree is an assembly of such machines. A lab must be able to say "we want
+    a model for A vs B", train only that model, and insert it.
+P-2 Build a harness around the existing per-model framework, not a new one. Training,
+    staging, normalization, tiled inference, cell aggregation, debug and recipes stay as they
+    are; they are generalized only where they hard-code the 4-class / 3-plane model.
+    Acceptance: "a tree of one model (IMMUNE / EPI / NOT_IMMUNE_NOT_EPI)" loads the existing
+    Pan-M pilot checkpoint and reproduces its test results. Breaking and retraining is
+    allowed if needed, but is the exception.
+P-3 Fail loud during development: any inconsistency warns and stops (resolver conflicts,
+    cycles, repeated populations, column collisions, missing inputs, ambiguous labels,
+    split overlap). No fallbacks, auto-picks or silent drops; every exclusion is counted and
+    reported. There are no end users for a year+; flaws must be found, not masked.
+P-4 Every stage emits agent-readable text and human-readable images.
+
+--------------------------------------------------------------------------
+1. TRAINING AND INITIALIZATION
+--------------------------------------------------------------------------
+- Each training recipe step names its initialization: "scratch" or a base checkpoint. A
+  warm start retrains ALL layers (not only input/output layers); it starts from the base
+  model's weights. Layers whose shape or meaning changes are re-initialized explicitly:
+    first conv: input channels copied where the superstain name matches the base's
+                (e.g. NUC -> NUC, IMMUNE -> IMMUNE), new channels initialized fresh;
+    head:       re-initialized (outputs differ per model).
+  The transfer writes a log of which tensors were copied / re-initialized.
+- Provenance records the base checkpoint, its own training sources and splits, so a later
+  "held-out" dataset that entered through pretraining is detected (stop, P-3).
+- Default for now: warm start from the Pan-M pilot root model for every Pan-M child.
+  Scratch-vs-warm comparison on a fixed split is deferred (logged as a TODO, not dropped).
+- Splits: every model trained on a source uses that source's store split file
+  (CLASSIFIER_DATA/converted/<source>/splits_v<N>.csv; see the store README "Splits").
+  Training a child on its parent's test scenes is an error.
+
+--------------------------------------------------------------------------
+2. PANEL COMPOSITION: interface vs evidence
+--------------------------------------------------------------------------
+A superstain is a common interface, not evidence that a different marker carries the same
+information (CD68 vs CSF1R differ in coverage, localization, background). Arbitrary panel
+mappings stay possible; each model records the exact marker compositions it was trained and
+validated on. The dry run and every output label any other composition as UNVALIDATED.
+Validated compositions are added only by an evaluated run on held-out data.
+
+--------------------------------------------------------------------------
+3. EVALUATION
+--------------------------------------------------------------------------
+- Model benchmark (independent, P-1): each model scored only on cells whose TRUE population
+  is its applies_to, on its test split, with its own debug set. This is how models are
+  trained, compared and promoted.
+- Tree benchmark (final): every cell's final leaf vs its label, agnostic to where an error
+  arose. Diagnostics attribute each error to the first node that went wrong; a parent's
+  error belongs to the parent and is excluded when diagnosing the child.
+- Model benchmarks use the model run on its true-parent cells (evaluation-only pass); tree
+  benchmarks use the routed predictions. Truth selects evaluation rows only; it never
+  affects routing. The two prediction sets are stored separately.
+
+--------------------------------------------------------------------------
+4. RESIDUAL ("NOT_...") CLASSES MUST SAY WHAT THEY CONTAIN
+--------------------------------------------------------------------------
+Each model's manifest lists, per output, the truth labels that formed it in training, with
+counts, and the truth labels its parent population had already excluded. Example
+(Pan-M, lym_48: LYMPHOID -> CD4_T / CD8_T / NOT_CD4_NOT_CD8):
+    NOT_CD4_NOT_CD8 = B 6,908 + NK 1,899 + plasma 24,742 (train-split counts in manifest);
+    already excluded by the parent: myeloid, epithelial, stromal cells;
+    zero weight: CD7+ immune (lymphoid, T vs NK unresolved).
+The same "neither" on another dataset may contain different cells; matching residual
+contents across independently trained models is checked and reported, not assumed.
+Whether a residual learned "no signal here" in a way that transfers is an evaluation
+question.
+Label projection needs the concept map's disjointness, not only ancestry: B / T / NK /
+plasma are mutually exclusive within LYMPHOID; CD4_T / CD8_T within T. A coarse label
+(e.g. LYMPHOID only, or CD7+ unresolved) cannot supply a residual example. Each eligible
+training cell maps to exactly one output; ambiguous labels stop the run unless listed as
+excluded with a reason (P-3). The concept map is the user's call; agents draft it.
+
+--------------------------------------------------------------------------
+5. OUTPUTS
+--------------------------------------------------------------------------
+Per cell: one column per task; population; path (model IDs + populations); every node's
+full probability vector; path_score (product of the chosen class probabilities, kept with
+path length; a score, not calibrated certainty; no global cutoff); status distinguishing
+predicted / not routed / no applicable model / no mask (missing mask is never a negative).
+
+--------------------------------------------------------------------------
+6. PREPROCESSING AND REPRODUCIBILITY (existing implementation, recorded exactly)
+--------------------------------------------------------------------------
+Current per-model pipeline (CLASSIFIER/prepare_classified.py, data.py), kept as is:
+  1. resample image and mask from source um/px to target_um_per_px (0.5): bilinear
+     intensity, nearest-neighbour mask, BEFORE normalization; stop if a mask ID is lost;
+  2. normalize_marker per full ROI plane: subtract background (default 0), take the
+     upper_percentile (99.5) of the positive excess pixels only, divide, clip to [0, 1];
+     constant / no-signal planes stop the run;
+  3. build_superstains: pixel-wise max over each group's markers;
+  4. training only: optional marker_drop (random subset of each superstain's markers per
+     sample), gain_jitter, rotations/flips.
+Run lock records these settings, the code commit, resolved source files (paths + hashes of
+label and split files), checkpoint hashes. Normalized planes are cached only when all of
+those keys match; raw downloads are shared across experiments.
+marker_drop is OFF for tree models (user, 2026-11-30): the superstain's max over markers is
+itself the robustness to weak or missing stains. Kept as an option to test later; the
+manifest records whether it was on.
+
+--------------------------------------------------------------------------
+7. GUARDS (all stop, P-3)
+--------------------------------------------------------------------------
+Cycles or a repeated population along a route; two models writing one task column with
+different label sets; same-signature model versions without a pin; mapped marker missing
+from images; superstain with no effective markers where a model needs it; label projection
+ambiguity; split overlap between a child's training and its parent's test.
+
+--------------------------------------------------------------------------
+8. FIRST TREE: Pan-M CODEX colon (proves the framework)
+--------------------------------------------------------------------------
+Data: converted/panm_codex_colon, splits_v1 (train B009, val B011A, test B011B).
+Pulled markers (19): DRAQ5, CD45, CD3, CD4, CD8, CD19, CD38, CD56, CD68, CD163, CD11c,
+CD15, HLADR, Cytokeratin, CD31, Podoplanin, aSMA, Vimentin, CD90.
+Superstain rule (user, 2026-11-30): a model gets only the planes that discriminate its own
+outputs, plus NUC. Two classes + residual -> two superstains + NUC. No parent-class plane
+(no CD45 IMMUNE plane in immune_major, no CD3 in t_subset, no MYELOID in myeloid_sub).
+Models are independent pieces: a model knows nothing about other models or the tree. A
+parent trained on one panel may be combined with a child trained on another. Terms: "model"
+= one CNN trained on one set; "tree" = the whole assembled architecture.
+
+  model         splits                                       superstains
+  root          CELL -> IMMUNE | EPI | NOT_IMMUNE_NOT_EPI     NUC[DRAQ5] IMMUNE[CD45,CD3,CD68] EPI[Cytokeratin]
+  immune_major  IMMUNE -> MYELOID | LYMPHOID                  NUC MYELOID[CD68,CD163,CD11c,CD15] LYMPHOID[CD3,CD19,CD38,CD56]
+  lymphoid_sub  LYMPHOID -> T | B | NK | PLASMA               NUC T[CD3] B[CD19] NK[CD56] PLASMA[CD38]
+  t_subset      T -> CD4_T | CD8_T                            NUC CD4[CD4] CD8[CD8]
+  lym_48        LYMPHOID -> CD4_T | CD8_T | NOT_CD4_NOT_CD8   NUC CD4[CD4] CD8[CD8]
+  myeloid_sub   MYELOID -> MACROPHAGE | DC | NEUTROPHIL       NUC MAC[CD68,CD163] DC[CD11c,HLADR] NEUT[CD15]
+  stroma_sub    NOT_IMMUNE_NOT_EPI -> ENDOTHELIAL | LYMPHATIC |  NUC ENDO[CD31] LYMPH[Podoplanin] SMOOTH[aSMA]
+                SMOOTH_MUSCLE | STROMA | residual                 STROMA[Vimentin,CD90]
+The root adds CD68 (most common pan-macrophage marker) to IMMUNE so myeloid cells with weak
+CD45 are still caught. The existing pilot checkpoint was trained with IMMUNE[CD45,CD3]; the
+"tree of one model" reproduction uses the pilot as trained; the new root is retrained.
+Residual / exclusion contents: root residual = endothelial, lymphatic, smooth muscle, stroma,
+nerve, ICC; immune_major has no residual (every Pan-M immune cell is myeloid or lymphoid;
+closed-world, documented); lymphoid_sub and lym_48: CD7+ unresolved zero weight; lym_48
+residual = B + NK + plasma; myeloid_sub: M1 + M2 -> MACROPHAGE; stroma_sub residual =
+nerve + ICC (no markers pulled for them).
+On the Pan-M panel lymphoid_sub and lym_48 both apply to LYMPHOID: the tree pins
+lymphoid_sub; lym_48 serves panels without B / NK / plasma stains.
+Label rules: CD7+ zero weight; M1/M2 merged; B / T / NK / plasma mutually exclusive.
+Thin test classes accepted for the PoC (B 157, NK 201 test cells). Extra Pan-M channels
+(epithelial subtypes, nerve, ICC): later.
+Recipe: recipes/tree_panm_v1.json, one step per model, one command.
+
+--------------------------------------------------------------------------
+9. PHASES
+--------------------------------------------------------------------------
+P1  Generalize the per-model framework minimally: arbitrary ordered class_names and
+    marker_groups through run.py / run_project.py / project_controls.py / report.py
+    (today: 4 classes and NUC / IMMUNE / EPI order are hard-coded); warm-start transfer
+    with log; per-model manifest written by every training run.
+P2  "Tree of one model": register the Pan-M pilot checkpoint (UNCLASSIFIED renamed to
+    NOT_IMMUNE_NOT_EPI) and reproduce its test results through the new path.
+P3  Train the Pan-M models (new root with CD68 + the six children) from one recipe (chained
+    steps, one command) on Linux GPU 0 (free as of 2026-11-30); model benchmarks.
+P4  Resolver + run lock + tree forward pass + tree benchmark on the Pan-M test split.
+P5  Second dataset: reuse what transfers, train the rest; notes -> rules.
+P6  Optional artifact gate.
