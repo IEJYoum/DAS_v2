@@ -257,6 +257,13 @@ class EndToEnd(unittest.TestCase):
             cells = pd.read_csv(out / 'predictions.csv')
             metrics = json.loads((out / 'metrics.json').read_text())
             lock = json.loads((out / 'run_lock.json').read_text())
+            from controler import load_triplet
+            df, obs, dfxy = load_triplet(out / 'das_triplet', 'tree', normalize_labels=False, strict_alignment=True)
+            self.assertEqual(len(obs), len(cells))
+            self.assertEqual(list(dfxy.columns), ['DAPI_X', 'DAPI_Y'])
+            self.assertIn('CD45_Cell_Intensity_Average', df)
+            self.assertTrue(obs.population.eq(cells.population.to_numpy()).all())
+            self.assertTrue((out / 'tree_scored.png').is_file())
             self.assertEqual(len(list((store / 'marker').iterdir())), 9 * 4)  # forward reused, computed none
         self.assertEqual([n['model_id'] for n in lock['graph']['nodes']], ['root', 'immune', 'lym48'])
         leaves = {l['population']: l['stop_reason'] for l in lock['graph']['leaves']}

@@ -17,7 +17,7 @@ from CLASSIFIER import adapters, data, infer, project_controls, report, source_i
 from CLASSIFIER.outputs import new_run_folder
 from CLASSIFIER.tree import catalogue as cat
 from CLASSIFIER.tree.populations import IN, OUT, UNKNOWN, Populations, read_label_map
-from CLASSIFIER.tree.training import DEFAULT_POPULATIONS
+from CLASSIFIER.tree.training import populations_path
 from support.cell_reporting import COLORS, class_legend, metrics_from_confusion, write_classification_images, write_confusion_matrix
 from support.path_compat import resolve_native_path
 
@@ -40,8 +40,7 @@ def main(request, *, base_dir=None, print_fn=print):
     panel = request['panel']
     if set(panel) - {'superstains', 'pin', 'exclude_models'} or 'NUC' not in panel.get('superstains', {}):
         raise ValueError('panel keys: superstains (with NUC), pin, exclude_models')
-    populations = Populations(resolve_native_path(request.get('populations', DEFAULT_POPULATIONS),
-                                                  base_dir=base_dir, must_exist=True, kind='file'))
+    populations = Populations(populations_path(request.get('populations'), base_dir))
     catalogue = resolve_native_path(request['catalogue'], base_dir=base_dir, must_exist=True, kind='directory')
     statuses = request.get('use_status', ['active'])
     models = cat.load_catalogue(catalogue, set(statuses))
@@ -113,18 +112,22 @@ def main(request, *, base_dir=None, print_fn=print):
         loaded[node['model_id']] = model
     torch.set_num_threads(inference['threads'])
     table = data.read_manifest(manifest)
-    tables = []
+    tables, features = [], []
     for ordinal, row in enumerate(table.itertuples(index=False)):
         print_fn(f'Tree forward ROI {ordinal + 1}/{len(table)}: {row.scene_id}')
         draw = ordinal < inference['debug_scenes']
-        tables.append(forward_scene(Path(manifest).parent / row.scene_json, graph, loaded, pre, inference,
-                                    populations, out / 'debug' if draw else None, print_fn))
+        cells, means = forward_scene(Path(manifest).parent / row.scene_json, graph, loaded, pre, inference,
+                                     populations, out / 'debug' if draw else None, print_fn)
+        tables.append(cells)
+        features.append(means)
     cells = pd.concat(tables, ignore_index=True)
     cells.to_csv(out / 'predictions.csv', index=False, encoding='utf-8-sig')
+    write_das_triplet(cells, pd.concat(features, ignore_index=True), out / 'das_triplet', run_name, pre, print_fn)
     if labelled:
         metrics = score(cells, graph, populations, models, out)
         (out / 'metrics.json').write_text(json.dumps(metrics, indent=2), encoding='utf-8')
         (out / 'report.txt').write_text(report_text(metrics, graph), encoding='utf-8')
+        cat.write_tree_png(graph, out / 'tree_scored.png', scores=metrics)
         print_fn(report_text(metrics, graph))
     print_fn(f'Tree forward complete: {out}')
     return out
@@ -192,7 +195,46 @@ def forward_scene(scene_json, graph, loaded, pre, inference, populations, debug_
     cells.insert(0, 'scene_id', meta['scene_id'])
     cells.insert(1, 'original_scene_id', meta.get('original_scene_id', meta['scene_id']))
     cells.insert(2, 'split', meta['split'])
-    return cells
+    # Per-cell features for the DAS triplet: centroid and mean normalized intensity per marker.
+    inverse = np.searchsorted(ids, mask.ravel())
+    inside = mask.ravel() > 0
+    index, counts = inverse[inside], np.bincount(inverse[inside], minlength=len(ids))
+    rows, cols = np.divmod(np.flatnonzero(inside), mask.shape[1])
+    means = pd.DataFrame({'cell_id': ids, 'DAPI_X': np.bincount(index, cols, len(ids)) / counts,
+                          'DAPI_Y': np.bincount(index, rows, len(ids)) / counts, 'pixel_count': counts})
+    for name, plane in scaled.items():
+        means[name] = np.bincount(index, np.asarray(plane).ravel()[inside], len(ids)) / counts
+    if not means.cell_id.equals(cells.cell_id):
+        raise AssertionError('Feature rows and call rows are not aligned by cell_id')
+    return cells, means
+
+
+def write_das_triplet(cells, means, folder, stem, pre, print_fn):
+    """DAS (df, obs, dfxy) for the viewer and analysis machinery; written with DAS's save_triplet.
+
+    Index slide_scene_cellid. obs: every call column. dfxy: DAPI_X/DAPI_Y centroids in pixels of the
+    working grid (pre target_um_per_px). df: per-marker mean of the NORMALIZED plane (0-1, per-ROI
+    p99.5 scaling) named <marker>_Cell_Intensity_Average, plus pixel_count; not raw intensities.
+    """
+    from controler import save_triplet
+    obs = cells.drop(columns=['scene_id']).rename(columns={'original_scene_id': 'slide_scene', 'cell_id': 'cellid'})
+    obs.columns = [c.replace('|', ':') for c in obs.columns]
+    index = obs.slide_scene.astype(str) + '_' + obs.cellid.astype(str)
+    if index.duplicated().any():
+        raise ValueError('slide_scene_cellid is not unique across the exported scenes')
+    obs.index = index.rename(None)
+    markers = [c for c in means if c not in {'cell_id', 'DAPI_X', 'DAPI_Y', 'pixel_count'}]
+    df = means[markers + ['pixel_count']].rename(columns={m: f'{m}_Cell_Intensity_Average' for m in markers})
+    df.index = obs.index
+    dfxy = means[['DAPI_X', 'DAPI_Y']].set_axis(obs.index)
+    files = save_triplet(Path(folder), stem, df, obs, dfxy)
+    (Path(folder) / 'export.json').write_text(json.dumps({
+        'stem': stem, 'rows': len(obs), 'files': {k: str(v) for k, v in files.items()},
+        'coordinates': f"pixels of the working grid at {pre['target_um_per_px']} um/px",
+        'df': 'mean normalized (0-1, per-ROI percentile-scaled) intensity per cell; not raw intensities',
+        'obs': 'tree calls (population, task columns, path, path_score, probabilities), truth_population, split'},
+        indent=2), encoding='utf-8')
+    print_fn(f'DAS triplet: {folder} ({len(obs):,} cells, stem {stem})')
 
 
 def draw_node(node, x, channels, mask, routed, winners, labels, meta, populations, debug_dir):

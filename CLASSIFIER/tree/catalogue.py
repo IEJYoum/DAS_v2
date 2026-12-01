@@ -276,8 +276,13 @@ def dry_run_text(graph, panel):
     return '\n'.join(lines) + '\n'
 
 
-def write_tree_png(graph, path):
-    """Boxes per model node, leaves below; edges labelled with the population routed."""
+SCORE_KEY = ('MODEL ALONE: per-model test macro-F1 on cells whose true label lies in its population (as trained)\n'
+             'IN TREE: same model on the cells the tree routed to it; parent errors excluded\n'
+             'END TO END (leaves): final call vs label, simulated deployment; parent errors count')
+
+
+def write_tree_png(graph, path, scores=None):
+    """Boxes per model node, leaves below. With scores (forward.score output) each box is annotated."""
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -299,7 +304,7 @@ def write_tree_png(graph, path):
         return x
     for kind, item in children.get(None, []):
         place(kind, item, 0)
-    width = max(6, x_next[0] * 1.5)
+    width = max(6, x_next[0] * 2.0)
     fig, ax = plt.subplots(figsize=(width, 2 + 1.6 * max(1 - y for y in [p[1] for p in positions.values()])))
     for key, (x, y, kind, item) in positions.items():
         parent = item['parent_model']
@@ -309,13 +314,27 @@ def write_tree_png(graph, path):
         if kind == 'model':
             flag = '' if item['validated_composition'] else '\nUNVALIDATED'
             text = f"{item['model_id']}\n{item['applies_to']} -> {' | '.join(item['outputs'])}{flag}"
+            if scores is not None:
+                node = scores['nodes'][item['model_id']]
+                alone = node['model_benchmark']['macro_f1']
+                text += (f"\nmodel alone F1 {'n/a' if alone is None else f'{alone:.2f}'}"
+                         f" | in tree F1 {node['macro_f1']:.2f}")
             ax.text(x, y, text, ha='center', va='center', fontsize=7, zorder=2,
                     bbox=dict(boxstyle='round', fc='#dfe9f5', ec='#30507a'))
         else:
-            ax.text(x, y, f"{item['population']}\n({item['stop_reason']})", ha='center', va='center', fontsize=7,
+            leaf = f"{item['population']}\n({item['stop_reason']})"
+            if scores is not None and item['population'] in scores['tree']['per_class']:
+                values = scores['tree']['per_class'][item['population']]
+                leaf += f"\nend-to-end F1 {values['f1']:.2f}\nn={values['support']:,}"
+            ax.text(x, y, leaf, ha='center', va='center', fontsize=7,
                     zorder=2, bbox=dict(boxstyle='round', fc='white', ec='0.5'))
     ax.set_axis_off()
-    ax.set_title('Resolved tree: model boxes (applies_to -> outputs); white boxes are leaves', fontsize=9)
+    title = 'Resolved tree: model boxes (applies_to -> outputs); white boxes are leaves'
+    if scores is not None:
+        tree = scores['tree']
+        title += (f"\nEND TO END overall: accuracy {tree['accuracy']:.3f}, macro-F1 {tree['macro_f1']:.3f} "
+                  f"over {len(tree['macro_over'])} leaves, {tree['labelled_cells']:,} cells\n" + SCORE_KEY)
+    ax.set_title(title, fontsize=8, loc='left')
     ax.margins(0.08)
     fig.tight_layout()
     fig.savefig(path, dpi=130)

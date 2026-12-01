@@ -19,6 +19,15 @@ SPEC_KEYS = {'id', 'task', 'applies_to', 'outputs', 'exclude', 'populations', 'l
 DEFAULT_POPULATIONS = Path(__file__).resolve().parent / 'populations_v1.json'
 
 
+def populations_path(value, base_dir=None):
+    """A bare file name means a versioned vocabulary in CLASSIFIER/tree; else a path."""
+    if value is None:
+        return DEFAULT_POPULATIONS
+    if Path(value).name == value and (DEFAULT_POPULATIONS.parent / value).is_file():
+        return DEFAULT_POPULATIONS.parent / value
+    return resolve_native_path(value, base_dir=base_dir, must_exist=True, kind='file')
+
+
 def check_spec(spec, base_dir=None):
     spec = deepcopy(spec)
     if not isinstance(spec, dict) or set(spec) - SPEC_KEYS or not {'id', 'task', 'applies_to', 'outputs', 'label_map'} <= set(spec):
@@ -29,8 +38,7 @@ def check_spec(spec, base_dir=None):
             raise ValueError(f'tree_model.{key} must be a plain name')
     if not isinstance(spec['outputs'], list) or len(spec['outputs']) < 2 or len(set(spec['outputs'])) != len(spec['outputs']):
         raise ValueError('tree_model.outputs must list >= 2 distinct populations')
-    spec['populations'] = str(resolve_native_path(spec.get('populations', DEFAULT_POPULATIONS), base_dir=base_dir,
-                                                  must_exist=True, kind='file'))
+    spec['populations'] = str(populations_path(spec.get('populations'), base_dir))
     spec['label_map'] = str(resolve_native_path(spec['label_map'], base_dir=base_dir, must_exist=True, kind='file'))
     if spec.get('catalogue'):
         spec['catalogue'] = str(resolve_native_path(spec['catalogue'], base_dir=base_dir))

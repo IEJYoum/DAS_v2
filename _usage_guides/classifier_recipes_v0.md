@@ -488,7 +488,14 @@ Forward a tree: a `home.classifier_tree` step (`--action home.classifier_tree`) 
 `predictions.csv` (population, path, path_score, path_length, one column per task,
 `p|model|class` per node, stop_reason), and when labelled `report.txt`,
 `metrics.json`, the tree and per-node confusion matrices, and per-task numbered
-debug images under `debug/<task>/`. `"dry_run": true` stops after resolution.
+debug images under `debug/<task>/`, and `tree_scored.png`: the tree annotated with three
+scores, labelled on the figure: MODEL ALONE (each model's own test macro-F1 on cells whose
+true label is in its population, as in training), IN TREE (that model on the cells the tree
+routed to it, parent errors excluded) and END TO END per leaf (final call vs label, simulated
+deployment). `das_triplet/<run_name>_{df,obs,dfxy}.csv` is a DAS triplet (index
+slide_scene_cellid; obs = all call columns; dfxy = centroids on the working grid; df = mean
+NORMALIZED intensity per marker, not raw) for the viewer and DAS analysis.
+`"dry_run": true` stops after resolution.
 Example: CLASSIFIER_PROJECT/recipes/tree_panm_v1.json.
 
 ### Running tree training faster (notes for agents)
