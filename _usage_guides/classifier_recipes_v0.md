@@ -472,8 +472,13 @@ listed in `exclude` with a reason, otherwise the run stops before staging.
 `NOT_CD4_NOT_CD8`) contains. `training.warm_start` (path or `run:NAME`) copies the
 base's tensors (first-conv channels by superstain name, head fresh; logged in
 `results/warm_start_transfer.json`) and stops on split overlap with the base's
-lineage. `training.cache_dir` puts the normalized cache on a local disk and deletes it
-after success. A finished run writes `model_manifest.json` and registers it as a
+lineage. `training.cache_dir` (a LOCAL disk) holds two things: the run's training
+cache, deleted after success, and the shared plane store `<cache_dir>/plane_store_v1`
+(resampled masks and resampled+normalized marker planes, keyed by raw file
+path/size/mtime + preprocessing settings + store version), which persists and is reused
+by every later model and tree run on the same source. Staging then writes no marker
+TIFFs to the run folder. The store is never pruned automatically; delete
+`plane_store_v1` to reclaim space (Pan-M: ~185 MB per marker per FoV). A finished run writes `model_manifest.json` and registers it as a
 candidate in `catalogue` (an existing id stops; bump the version).
 
 Forward a tree: a `home.classifier_tree` step (`--action home.classifier_tree`) with
@@ -485,3 +490,30 @@ Forward a tree: a `home.classifier_tree` step (`--action home.classifier_tree`) 
 `metrics.json`, the tree and per-node confusion matrices, and per-task numbered
 debug images under `debug/<task>/`. `"dry_run": true` stops after resolution.
 Example: CLASSIFIER_PROJECT/recipes/tree_panm_v1.json.
+
+### Running tree training faster (notes for agents)
+
+Measured on Pan-M (2026-11-30, Linux GPU box, 30k-parameter U-Net): before the local
+cache, training ran at ~25 s/step (every tile re-read cells.csv/counts.npy and memmapped
+planes over the CIFS share); with `cache_dir` the loop itself runs ~0.2 s/step, while
+wall time is ~0.67 s/step. The remainder is most likely run_log/debug_summary writes to
+the share every `log_every` steps (inference, unmeasured): use `"log_every": 100` in
+tree recipes. The GPU is nearly idle at this model size, so wall time scales with the
+number of models run one after another.
+
+Parallel training is a recipe-authoring choice, not a code change: tree models are
+independent (each warm-starts from a fixed checkpoint such as the Pan-M pilot, not
+from a sibling), so split the training steps across several recipe files and run one
+process per GPU (or two to three per GPU), e.g.
+
+    CUDA_VISIBLE_DEVICES=0 nohup python run_recipe.py --project P --run tree_X_gpu0 > ~/gpu0.log 2>&1 &
+    CUDA_VISIBLE_DEVICES=1 nohup python run_recipe.py --project P --run tree_X_gpu1 > ~/gpu1.log 2>&1 &
+
+then run the `home.classifier_tree` step as its own recipe once all training processes
+finished. Rules: a step that warm-starts from `run:NAME` must sit in the same recipe
+after NAME; model ids must be unique across the files (registration stops on an existing
+id); all processes may share one `cache_dir` (plane-store writes are atomic renames, safe
+on Linux; on Windows an open memory map blocks a concurrent rename, so do not share a
+store between parallel Windows processes). Balance files by training cells: the root and
+stroma models are the largest on Pan-M. Check free RAM: the tree forward step loads
+every used marker plane of one FoV (~3.5 GB for 19 Pan-M markers).

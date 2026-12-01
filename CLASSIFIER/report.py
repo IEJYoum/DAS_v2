@@ -178,7 +178,7 @@ def write_debug(scene, prepared, predictions, output_dir, class_names, title=Non
     sid = scene["metadata"]["scene_id"]
     title = title or sid
     paths = []
-    if predictions is None:
+    if predictions is None and scene["markers"]:  # stored planes keep no raw intensities
         names = list(prepared["scaled"])
         fig, axes = plt.subplots(len(names), 3, figsize=(10, 2.1*len(names)), squeeze=False)
         for row, name in enumerate(names):

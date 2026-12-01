@@ -52,7 +52,7 @@ class Scenes(Sequence):
         record = self.records[record_index]
         folder, meta = record['folder'], record['meta']
         mask = np.load(folder / 'mask.npy', mmap_mode='r')
-        scaled = {name: np.load(folder / f'{name}.npy', mmap_mode='r') for name in record['markers']}
+        scaled = {name: np.load(record['planes'][name], mmap_mode='r') for name in record['markers']}
         if record_index not in self._small:
             self._small[record_index] = (pd.read_csv(folder / 'cells.csv'), np.load(folder / 'counts.npy'))
         labels, full_counts = self._small[record_index]
@@ -121,12 +121,17 @@ def cache_manifest(manifest, cfg, directory, log=print, split=None, *, training=
                 raise ValueError(f'{row.scene_id}: some labelled cells never fit wholly in a training tile')
         folder = directory / row.scene_id
         folder.mkdir()
+        planes = {}
         for name, values in scene['scaled'].items():
-            np.save(folder / f'{name}.npy', values)
+            if 'planes_normalized' in meta:  # shared PlaneStore file: referenced, not copied
+                planes[name] = str((path.parent / meta['markers'][name]).resolve())
+            else:
+                np.save(folder / f'{name}.npy', values)
+                planes[name] = str(folder / f'{name}.npy')
         np.save(folder / 'mask.npy', scene['mask'])
         np.save(folder / 'counts.npy', np.bincount(scene['mask'].ravel()))
         scene['labels'].to_csv(folder / 'cells.csv', index=False)
-        record = dict(folder=folder, meta=meta, markers=list(scene['scaled']), stats=scene['stats'], source_json=str(path))
+        record = dict(folder=folder, meta=meta, markers=list(scene['scaled']), planes=planes, stats=scene['stats'], source_json=str(path))
         records.append(record)
         statistics.extend({**s, 'split': row.split} for s in scene['stats'])
         if debug_dir is not None and row.split not in previewed and len(previewed) < cfg.get('debug_scenes', 3):

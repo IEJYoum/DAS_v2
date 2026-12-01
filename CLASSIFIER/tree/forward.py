@@ -23,7 +23,8 @@ from support.path_compat import resolve_native_path
 
 REQUEST_KEYS = {'sources', 'label_map', 'populations', 'catalogue', 'use_status', 'panel', 'output_root',
                 'run_name', 'inference', 'dry_run'}
-INFERENCE_KEYS = {'prediction_split', 'device', 'threads', 'inference_tile_px', 'inference_overlap', 'debug_scenes'}
+INFERENCE_KEYS = {'prediction_split', 'device', 'threads', 'inference_tile_px', 'inference_overlap', 'debug_scenes',
+                  'cache_dir'}
 
 
 def main(request, *, base_dir=None, print_fn=print):
@@ -94,9 +95,16 @@ def main(request, *, base_dir=None, print_fn=print):
     if request.get('dry_run'):
         return out
     pre = graph['preprocessing']
+    stored = {}
+    if inference.get('cache_dir'):
+        from CLASSIFIER.plane_store import PlaneStore
+        stored = dict(store=PlaneStore(resolve_native_path(inference['cache_dir'])),
+                      normalization={'background': pre['background'], 'upper_percentile': pre['upper_percentile']})
     manifest = adapters.stage(source, out / 'dataset', pre['target_um_per_px'], training=False,
                               tile_px=inference['inference_tile_px'], overlap=inference['inference_overlap'],
-                              print_fn=print_fn, namespace=source['id'])
+                              print_fn=print_fn, namespace=source['id'], **stored)
+    if stored:
+        print_fn(f"Plane store {stored['store'].root}: {stored['store'].hits} planes reused, {stored['store'].misses} computed")
     import torch
     torch.set_num_threads(inference['threads'])
     loaded = {}

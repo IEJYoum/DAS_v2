@@ -42,8 +42,13 @@ def resample_plane(plane, shape, mask=False):
 
 def prepare(output_dir, scene_id, marker_paths, mask_path, csv_path, mapping,
             source_um_per_px, target_um_per_px, resolution_note, split='test', table=None,
-            label_resolution=None, label_audit=None):
-    """Stage one complete ROI; reusable for future train/val/test manifests."""
+            label_resolution=None, label_audit=None, store=None, normalization=None):
+    """Stage one complete ROI; reusable for future train/val/test manifests.
+
+    With a PlaneStore (and normalization = background/upper_percentile), the resampled
+    mask and the resampled+normalized markers live in the shared store; scene.json
+    points at them and records planes_normalized. No per-run marker TIFFs are written.
+    """
     if split not in {'train', 'val', 'test', 'reserved'}:
         raise ValueError("Invalid split")
     if not (np.isfinite(source_um_per_px) and np.isfinite(target_um_per_px)
@@ -60,12 +65,44 @@ def prepare(output_dir, scene_id, marker_paths, mask_path, csv_path, mapping,
                                                        how='left',validate='one_to_one')
     shape = tuple(max(1, round(n * source_um_per_px / target_um_per_px)) for n in mask.shape)
     original_ids = np.unique(mask)
-    resized_mask = resample_plane(mask, shape, mask=True)
-    if not np.array_equal(original_ids, np.unique(resized_mask)):
-        raise ValueError("Resampling lost mask IDs; choose a finer target resolution")
-    tifffile.imwrite(folder / 'mask.tif', resized_mask)
-    markers = {}
-    for name, path in marker_paths.items():
+
+    def resized_mask_checked():
+        resized = resample_plane(mask, shape, mask=True)
+        if not np.array_equal(original_ids, np.unique(resized)):
+            raise ValueError("Resampling lost mask IDs; choose a finer target resolution")
+        return resized, {}
+    markers, normalized = {}, None
+    if store is not None:
+        from CLASSIFIER.data import normalize_marker
+        mask_file, meta = store.mask(mask_path, source_um_per_px, target_um_per_px, resized_mask_checked)
+        if tuple(meta['shape']) != shape:
+            raise ValueError(f'Stored mask shape {meta["shape"]} differs from {shape}')
+        mask_name = str(mask_file)
+        normalized = {'background': normalization['background'], 'upper_percentile': normalization['upper_percentile'],
+                      'stats': {}, 'store': str(store.root)}
+        for name, path in marker_paths.items():
+            background = normalization['background'].get(name, 0)
+
+            def compute(path=path, name=name, background=background):
+                raw = read_plane(path)
+                if raw.shape != mask.shape or not np.isfinite(raw).all() or raw.min() < 0:
+                    raise ValueError(f"Invalid registered marker: {name}")
+                try:
+                    scaled, stats = normalize_marker(resample_plane(raw, shape), background,
+                                                     normalization['upper_percentile'])
+                except ValueError as exc:
+                    raise ValueError(f"{scene_id}/{name}: {exc}") from exc
+                return scaled, {'stats': stats}
+            plane, meta = store.marker(path, source_um_per_px, target_um_per_px, background,
+                                       normalization['upper_percentile'], compute)
+            if tuple(meta['shape']) != shape:
+                raise ValueError(f'Stored {name} shape {meta["shape"]} differs from {shape}')
+            markers[name] = str(plane)
+            normalized['stats'][name] = meta['stats']
+    else:
+        tifffile.imwrite(folder / 'mask.tif', resized_mask_checked()[0])
+        mask_name = 'mask.tif'
+    for name, path in ({} if store is not None else marker_paths).items():
         raw = read_plane(path)
         if raw.shape != mask.shape or not np.isfinite(raw).all() or raw.min() < 0:
             raise ValueError(f"Invalid registered marker: {name}")
@@ -89,11 +126,13 @@ def prepare(output_dir, scene_id, marker_paths, mask_path, csv_path, mapping,
         (folder/'label_resolution.json').write_text(json.dumps(label_resolution,indent=2),encoding='utf-8')
     (folder / 'ingest_report.json').write_text(json.dumps(evidence, indent=2), encoding='utf-8')
     meta = dict(scene_id=scene_id, slide=scene_id.split('ROI')[0], split=split,
-                um_per_px=target_um_per_px, markers=markers, mask='mask.tif', cells='cells.csv',
+                um_per_px=target_um_per_px, markers=markers, mask=mask_name, cells='cells.csv',
                 source_mask=str(Path(mask_path).resolve()),
                 label_provenance='workflow proxy labels; not independently verified truth')
     if label_resolution is not None:
         meta['label_resolution'] = label_resolution
+    if normalized is not None:
+        meta['planes_normalized'] = normalized
     (folder / 'scene.json').write_text(json.dumps(meta, indent=2), encoding='utf-8')
     pd.DataFrame([dict(scene_id=scene_id, scene_json='scene.json', split=split)]).to_csv(
         folder / 'manifest.csv', index=False)

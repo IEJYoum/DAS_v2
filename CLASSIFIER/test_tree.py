@@ -175,6 +175,37 @@ def source(root, groups):
             'resolution_note': 'synthetic'}
 
 
+class PlaneStoreEquivalence(unittest.TestCase):
+    def test_store_planes_equal_tiff_staging(self):
+        from CLASSIFIER import data, prepare_classified
+        from CLASSIFIER.plane_store import PlaneStore
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            write_synthetic_store(root, scenes=(('s0', 'train'),), size=48)
+            table = pd.read_csv(root / 'labels.csv').rename(columns={'labels': 'ObjectNumber', 'source_label': 'class'})
+            markers = {m: root / 'images' / 's0' / f'{m}.tif' for m in ['DAPI', 'CD45']}
+            cfg = {'target_um_per_px': 0.4, 'background': {'CD45': 5.0}, 'upper_percentile': 99.5}
+            args = ('s0', markers, root / 'masks' / 's0.tif', None, {c: c for c in LABELS}, 0.5, 0.4, 'x')
+            plain, _ = prepare_classified.prepare(root / 'plain', *args, table=table)
+            store = PlaneStore(root / 'cache')
+            normalization = {'background': cfg['background'], 'upper_percentile': cfg['upper_percentile']}
+            stored, _ = prepare_classified.prepare(root / 'stored', *args, table=table, store=store,
+                                                   normalization=normalization)
+            again, _ = prepare_classified.prepare(root / 'again', *args, table=table, store=store,
+                                                  normalization=normalization)
+            self.assertEqual((store.misses, store.hits), (3, 3))  # mask + 2 markers, then all reused
+            a, b = data.normalize_scene(plain, cfg), data.normalize_scene(again, cfg)
+            np.testing.assert_array_equal(a[2], b[2])
+            for m in markers:
+                np.testing.assert_array_equal(a[1][m], b[1][m])
+            self.assertEqual([s['upper'] for s in a[5]], [s['upper'] for s in b[5]])
+            with self.assertRaisesRegex(ValueError, 'other settings'):
+                data.normalize_scene(stored, {**cfg, 'upper_percentile': 99.0})
+            del a, b  # release memory maps so Windows can delete the folder
+            import gc
+            gc.collect()
+
+
 class EndToEnd(unittest.TestCase):
     def test_train_three_models_then_forward_and_score(self):
         from CLASSIFIER import run_project
@@ -200,7 +231,11 @@ class EndToEnd(unittest.TestCase):
                     training={**training, **({'warm_start': warm} if warm else {})}, inference=inference,
                     tree_model={'id': model_id, 'task': task, 'applies_to': applies_to, 'outputs': outputs,
                                 'label_map': str(root / 'store' / 'populations.csv'), 'catalogue': str(catalogue)})
-            self.assertEqual(list((root / 'cache').iterdir()), [])  # local caches removed after success
+            # run caches removed after success; the shared plane store stays and was reused across models
+            self.assertEqual([p.name for p in (root / 'cache').iterdir()], ['plane_store_v1'])
+            store = root / 'cache' / 'plane_store_v1'
+            self.assertEqual(len(list((store / 'mask').iterdir())), 4)
+            self.assertEqual(len(list((store / 'marker').iterdir())), 9 * 4)  # every source marker x 4 scenes, once
             manifest = json.loads((catalogue / 'lym48.json').read_text())
             self.assertEqual(list(manifest['label_projection']['outputs_formed_by']['NOT_CD4_NOT_CD8']), ['B'])
             self.assertFalse(manifest['preprocessing']['marker_drop'])
@@ -216,11 +251,13 @@ class EndToEnd(unittest.TestCase):
             out = forward.main({'sources': [src], 'catalogue': str(catalogue), 'use_status': ['candidate'],
                                 'panel': panel, 'label_map': str(root / 'store' / 'populations.csv'),
                                 'output_root': str(runs), 'run_name': 'tree',
-                                'inference': {'inference_tile_px': 64, 'inference_overlap': 16, 'debug_scenes': 1}},
+                                'inference': {'inference_tile_px': 64, 'inference_overlap': 16, 'debug_scenes': 1,
+                                              'cache_dir': str(root / 'cache')}},
                                print_fn=quiet)
             cells = pd.read_csv(out / 'predictions.csv')
             metrics = json.loads((out / 'metrics.json').read_text())
             lock = json.loads((out / 'run_lock.json').read_text())
+            self.assertEqual(len(list((store / 'marker').iterdir())), 9 * 4)  # forward reused, computed none
         self.assertEqual([n['model_id'] for n in lock['graph']['nodes']], ['root', 'immune', 'lym48'])
         leaves = {l['population']: l['stop_reason'] for l in lock['graph']['leaves']}
         self.assertEqual(leaves['NOT_IMMUNE_NOT_EPI'], 'no model for population')

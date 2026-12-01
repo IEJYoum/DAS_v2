@@ -14,6 +14,8 @@ def read_plane(path):
     path = resolve_native_path(path, must_exist=True, kind='file')
     if path.suffix.lower() in {".tif", ".tiff"}:
         return read_channel(ChannelSource(path=str(path)))
+    if path.suffix.lower() == ".npy":
+        return np.load(path)
     with Image.open(path) as image:
         return np.array(image)
 
@@ -30,13 +32,17 @@ def read_scene(scene_json):
     path = Path(scene_json)
     meta = json.loads(path.read_text(encoding="utf-8"))
     markers = {}
+    stored = "planes_normalized" in meta  # PlaneStore planes: checked and normalized when stored
     for name, filename in meta["markers"].items():
-        markers[name] = read_plane(path.parent / filename).astype(np.float32)
+        markers[name] = (np.load(path.parent / filename, mmap_mode="r") if stored
+                         else read_plane(path.parent / filename).astype(np.float32))
     mask = read_plane(path.parent / meta["mask"])
     if mask.ndim != 2 or not np.issubdtype(mask.dtype, np.integer) or mask.min() < 0:
         raise ValueError(f"{path}: mask must be a nonnegative 2D integer image")
     for name, raw in markers.items():
-        if raw.shape != mask.shape or not np.isfinite(raw).all() or raw.min() < 0:
+        if raw.shape != mask.shape:
+            raise ValueError(f"{path}: {name} shape differs from the mask")
+        if not stored and (not np.isfinite(raw).all() or raw.min() < 0):
             raise ValueError(f"{path}: {name} shape/intensity contract failed")
     labels = pd.read_csv(path.parent / meta["cells"])
     labels['cell_id'] = pd.to_numeric(labels['cell_id'], errors='raise')
@@ -139,6 +145,13 @@ def normalize_scene(scene_json, cfg):
     markers, mask, labels, meta = read_scene(scene_json)
     if not np.isclose(meta["um_per_px"], cfg["target_um_per_px"], rtol=0, atol=1e-8):
         raise ValueError(f"{meta['scene_id']}: physical resolution differs; resample before input")
+    if "planes_normalized" in meta:
+        done = meta["planes_normalized"]
+        if done["upper_percentile"] != cfg["upper_percentile"] or any(
+                done["background"].get(m, 0) != cfg["background"].get(m, 0) for m in markers):
+            raise ValueError(f"{meta['scene_id']}: stored planes were normalized with other settings")
+        stats = [{"scene_id": meta["scene_id"], "marker": m, **done["stats"][m]} for m in markers]
+        return {}, markers, mask, labels, meta, stats   # the store keeps no raw intensities
     scaled, stats = {}, []
     for name, raw in markers.items():
         try:

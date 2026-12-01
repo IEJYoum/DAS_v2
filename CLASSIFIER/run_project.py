@@ -341,6 +341,12 @@ def main(mode=None, dataset=None, *, project_root=None, interactive=None, settin
             role = source.get('dataset_role','primary')
             source['scenes'] = [{**s,'dataset_role':role} for s in source['scenes']
                                 if role!='replay' or s['split']=='train']
+    stored = {}
+    if cfg.get('cache_dir'):
+        from CLASSIFIER.plane_store import PlaneStore
+        from support.path_compat import resolve_native_path
+        stored = dict(store=PlaneStore(resolve_native_path(cfg['cache_dir'])),
+                      normalization={'background': cfg['background'], 'upper_percentile': cfg['upper_percentile']})
     try:
         if mode != 'predict' and settings.get('discover_for_training'):
             discover_source(settings,out)
@@ -348,7 +354,8 @@ def main(mode=None, dataset=None, *, project_root=None, interactive=None, settin
         manifest = adapters.stage(settings, out / 'dataset', cfg['target_um_per_px'],
                                   training=mode in {'prepare', 'train_test', 'tune_test'},
                                   tile_px=cfg['inference_tile_px'], overlap=cfg['inference_overlap'], print_fn=print_fn,
-                                  namespace=settings['id'] if explicit_sources and settings['adapter']!='manifest' else None)
+                                  namespace=settings['id'] if explicit_sources and settings['adapter']!='manifest' else None,
+                                  **stored)
         if explicit_sources:
             manifests = [manifest]
             sources[0] = settings
@@ -360,12 +367,15 @@ def main(mode=None, dataset=None, *, project_root=None, interactive=None, settin
                 manifests.append(adapters.stage(source, out/('dataset_'+source['id']), cfg['target_um_per_px'],
                     training=mode in {'prepare','train_test','tune_test'}, tile_px=cfg['inference_tile_px'],
                     overlap=cfg['inference_overlap'], print_fn=print_fn,
-                    namespace=source['id'] if source['adapter']!='manifest' else None))
+                    namespace=source['id'] if source['adapter']!='manifest' else None, **stored))
             manifest = source_inputs.combine(manifests, out/'combined_manifest.csv')
             source_inputs.validate_inventory(inventory)
             pd.DataFrame(inventory).to_csv(out/'source_inventory.csv',index=False)
             pd.DataFrame(inventory).to_csv(out/'roi_splits.csv',index=False)
             (out/'source_settings.json').write_text(json.dumps(sources,indent=2),encoding='utf-8')
+        if stored:
+            emit(f"Plane store {stored['store'].root}: {stored['store'].hits} planes reused, "
+                 f"{stored['store'].misses} computed")
         if old is not None:
             old_manifest = adapters.stage(old, out / 'old_training_dataset', cfg['target_um_per_px'],
                                          training=True, tile_px=cfg['inference_tile_px'], overlap=cfg['inference_overlap'], print_fn=print_fn)
