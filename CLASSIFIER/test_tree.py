@@ -236,6 +236,18 @@ class EndToEnd(unittest.TestCase):
             store = root / 'cache' / 'plane_store_v1'
             self.assertEqual(len(list((store / 'mask').iterdir())), 4)
             self.assertEqual(len(list((store / 'marker').iterdir())), 9 * 4)  # every source marker x 4 scenes, once
+            # Fit check as in recipes: predict the TRAIN split with literal projected labels.
+            proj = pd.read_csv(next(runs.glob('lym48_*')) / 'label_projection.csv')
+            fit_source = source(root / 'store', models[2][4])
+            fit_source.update(label_mode='literal', label_mapping={
+                r.source_label: (r.outcome if r.outcome in models[2][3] else None) for r in proj.itertuples()})
+            fit = run_project.main('predict', sources=[fit_source], project_root=str(root), output_root=str(runs),
+                                   checkpoint='run:lym48', run_name='lym48_trainfit', print_fn=quiet,
+                                   training={'device': 'cpu', 'threads': 1},
+                                   inference={'prediction_split': 'train', 'deployment_reports': False})
+            fit_metrics = json.loads((fit / 'metrics.json').read_text())
+            self.assertGreater(fit_metrics['labelled_cells'], 0)
+            self.assertEqual(fit_metrics['class_order'], models[2][3])
             manifest = json.loads((catalogue / 'lym48.json').read_text())
             self.assertEqual(list(manifest['label_projection']['outputs_formed_by']['NOT_CD4_NOT_CD8']), ['B'])
             self.assertFalse(manifest['preprocessing']['marker_drop'])

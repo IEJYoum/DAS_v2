@@ -25,7 +25,7 @@ def class_legend(class_names):
         raise ValueError(f'{len(class_names)} classes exceed the {len(COLORS)}-colour outline palette')
     return ' | '.join(f'{name} {colour}' for name, colour in zip(class_names, COLOR_NAMES))
 CORRECTNESS_COLORS = np.array([[150, 150, 150], [255, 0, 0]], np.uint8)
-CORRECTNESS_LEGEND = 'Correct grey | Incorrect red | Excluded/unlabelled: no outline | no stain shown'
+CORRECTNESS_LEGEND = 'Correctness: grey correct, red incorrect, no outline excluded/unlabelled (correctness panel has no stain)'
 DIM = .5
 
 
@@ -125,7 +125,7 @@ def zoom_origin(mask, truth, span):
 
 def write_classification_images(image, mask, prediction, truth, directory, *, scene_id,
         truth_name='provided labels', prediction_name='model', colors=COLORS,
-        legend=CLASS_LEGEND, prefix='', native=True, companion_px=512, write_prediction=True,
+        legend=CLASS_LEGEND, prefix='', native=True, companion_px=512, write_prediction=True, stain_note=None,
         zoom_panels=(), outline_image=None, zoom_scale=2):
     """Shared CNN/Nimbus ROI debug, numbered so each scene's files sort in reading order.
 
@@ -170,16 +170,19 @@ def write_classification_images(image, mask, prediction, truth, directory, *, sc
     labels=' | '.join(['TRUTH','PREDICTION','CORRECTNESS']+[label for label,_ in zoom_panels])
     paths.append(write_titled_png(out/f'{prefix}1_{token}__zoom__{tag}_y{y}_x{x}.png',np.concatenate(panels,axis=1),
         f'{scene_id} | LEFT TO RIGHT: {labels}',f'{legend} | {CORRECTNESS_LEGEND}',
-        f'Crop x={x}, y={y} shown {k}x, picked for many labelled cells and class diversity. Reference: {truth_name}'))
+        (f'STAIN: {stain_note} | ' if stain_note else '')
+        + f'Crop x={x}, y={y} shown {k}x, picked for many labelled cells and class diversity. Reference: {truth_name}'))
     if native:
         if write_prediction:
             paths.append(write_titled_png(out/f'{prefix}2_{token}__composite_native.png',overlay(image,mask,nothing),
-                f'STAIN ONLY | {scene_id}','No outlines'))
+                f'STAIN ONLY | {scene_id}','No outlines', *([f'STAIN: {stain_note}'] if stain_note else [])))
         paths.append(write_titled_png(out/f'{prefix}3_{token}__truth__{tag}_native.png',overlay(dim,mask,truth,colors),
-            f'TRUTH / REFERENCE: {truth_name} | {scene_id}',legend+f' | stain dimmed to {DIM:g}'))
+            f'TRUTH / REFERENCE: {truth_name} | {scene_id}',legend+f' | stain dimmed to {DIM:g}',
+            *([f'STAIN: {stain_note}'] if stain_note else [])))
         if write_prediction:
             paths.append(write_titled_png(out/f'{prefix}4_{token}__prediction_native.png',overlay(dim,mask,prediction,colors),
-                f'PREDICTION: {prediction_name} | {scene_id}',legend+f' | stain dimmed to {DIM:g}'))
+                f'PREDICTION: {prediction_name} | {scene_id}',legend+f' | stain dimmed to {DIM:g}',
+                *([f'STAIN: {stain_note}'] if stain_note else [])))
         paths.append(write_titled_png(out/f'{prefix}5_{token}__correctness__{tag}_native.png',overlay(black,mask,correct,CORRECTNESS_COLORS),
             f'CORRECTNESS: {prediction_name} vs {truth_name} | {scene_id}',CORRECTNESS_LEGEND))
     return paths

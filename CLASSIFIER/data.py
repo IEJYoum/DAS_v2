@@ -96,6 +96,11 @@ def build_superstains(scaled_markers, marker_groups):
     return np.stack(planes).astype(np.float32), list(marker_groups)
 
 
+def channel_markers(scaled, marker_groups):
+    """The markers each superstain was actually built from (for legends)."""
+    return {group: [m for m in names if m in scaled] for group, names in marker_groups.items()}
+
+
 def paint_targets(mask, labels, class_names):
     """Return HW class indices and weights totaling one per labelled cell.
 
@@ -170,6 +175,7 @@ def prepare_scene(scene_json, cfg):
     targets, weights = paint_targets(mask, labels, cfg["class_names"])
     return {"markers": markers, "scaled": scaled, "mask": mask, "labels": labels,
             "metadata": meta, "x": x, "channels": channels, "targets": targets,
+            "channel_markers": channel_markers(scaled, cfg["marker_groups"]),
             "weights": weights, "stats": stats, "class_names": cfg["class_names"]}
 
 

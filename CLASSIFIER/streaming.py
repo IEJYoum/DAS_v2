@@ -74,6 +74,7 @@ class Scenes(Sequence):
         # Raw markers are read only when rendering preparation previews.
         return dict(scaled=scaled, markers={}, mask=mask, labels=labels, metadata=meta,
                     x=x, channels=channels, targets=targets, weights=weights,
+                    channel_markers=data.channel_markers(scaled, self.cfg['marker_groups']),
                     stats=record['stats'], class_names=self.cfg['class_names'])
 
 

@@ -314,6 +314,7 @@ def write_tree_png(graph, path, scores=None):
         if kind == 'model':
             flag = '' if item['validated_composition'] else '\nUNVALIDATED'
             text = f"{item['model_id']}\n{item['applies_to']} -> {' | '.join(item['outputs'])}{flag}"
+            text += ''.join(f"\n{s}: {'+'.join(m)}" for s, m in item['composition'].items())
             if scores is not None:
                 node = scores['nodes'][item['model_id']]
                 alone = node['model_benchmark']['macro_f1']
@@ -322,7 +323,8 @@ def write_tree_png(graph, path, scores=None):
             ax.text(x, y, text, ha='center', va='center', fontsize=7, zorder=2,
                     bbox=dict(boxstyle='round', fc='#dfe9f5', ec='#30507a'))
         else:
-            leaf = f"{item['population']}\n({item['stop_reason']})"
+            leaf = item['population'] + ('' if item['stop_reason'] == 'no model for population'
+                                         else f"\n({item['stop_reason']})")
             if scores is not None and item['population'] in scores['tree']['per_class']:
                 values = scores['tree']['per_class'][item['population']]
                 leaf += f"\nend-to-end F1 {values['f1']:.2f}\nn={values['support']:,}"

@@ -245,11 +245,11 @@ def draw_node(node, x, channels, mask, routed, winners, labels, meta, population
     in_scope = np.asarray([isinstance(t, str) and populations.relation(t, node['applies_to']) == IN for t in truth])
     lut_truth = np.full(int(mask.max()) + 1, -1, np.int64)
     lut_truth[np.asarray(routed)[in_scope]] = truth_outputs(truth[in_scope], node['outputs'], populations)
-    from CLASSIFIER.report import composite
+    from CLASSIFIER.report import composite, stain_legend
     write_classification_images(composite(x, channels), mask, lut_pred[mask], lut_truth[mask],
         debug_dir / node['task'], scene_id=meta['scene_id'], truth_name=f"labels projected to {node['task']}",
         prediction_name=f"{node['model_id']} (cells routed to {node['applies_to']})",
-        colors=COLORS, legend=class_legend(node['outputs']),
+        colors=COLORS, legend=class_legend(node['outputs']), stain_note=stain_legend(channels, node['composition']),
         outline_image=composite(x, channels, nuclear=False))
 
 

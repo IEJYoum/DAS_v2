@@ -61,10 +61,12 @@ def stain_hues(channels):
     return {c: STAIN_HUES[i] for i, c in enumerate(others)}
 
 
-def stain_legend(channels):
+def stain_legend(channels, groups=None):
+    """'IMMUNE red [CD45+CD3] / EPI blue [PanCK] / NUC white [DAPI]'; markers when groups are known."""
     hues = stain_hues(channels)
-    return " / ".join([f"{c} {hues[c][0]}" for c in channels if c != "NUC"]
-                      + (["NUC white"] if "NUC" in channels else []))
+    names = lambda c: f" [{'+'.join(groups[c])}]" if groups else ""
+    return " / ".join([f"{c} {hues[c][0]}{names(c)}" for c in channels if c != "NUC"]
+                      + ([f"NUC white{names('NUC')}"] if "NUC" in channels else []))
 
 
 def composite(x, channels, nuclear=True):
@@ -93,7 +95,7 @@ def cell_map(probabilities, mask, class_names):
     return lut[mask]
 
 
-def write_channels(planes, x, path, title="", max_panel_px=None, lineages=None):
+def write_channels(planes, x, path, title="", max_panel_px=None, lineages=None, groups=None):
     """Stain only, no labels: scaled input markers, then the model's superstains and composite.
 
     Truth and calls live in the numbered 1_*..5_* ROI PNGs (tiles: *__predictions.png), so no
@@ -125,7 +127,7 @@ def write_channels(planes, x, path, title="", max_panel_px=None, lineages=None):
     draw = ImageDraw.Draw(canvas)
     for i, text in enumerate(lines):
         draw.text((8, 4 + 20*i), text, font=font, fill="white")
-    draw.text((8, header - 24), "Stain only. RGB: " + stain_legend(lineages), font=font, fill="white")
+    draw.text((8, header - 24), "Stain only. RGB: " + stain_legend(lineages, groups), font=font, fill="white")
     for r, row in enumerate(grid):
         top = header + r * (size[1] + 24)
         for c, (name, image) in enumerate(row):
@@ -168,6 +170,7 @@ def write_native_roi(scene, probabilities, output_dir, class_names, title, prefi
     return write_classification_images(composite(scene['x'], scene['channels']), scene['mask'], calls, scene['targets'], output_dir,
         scene_id=sid, truth_name=truth_name, prediction_name='DAS CNN', prefix=prefix,
         colors=COLORS, legend=class_legend(class_names),
+        stain_note=stain_legend(scene['channels'], scene.get('channel_markers')),
         zoom_panels=[('PIXEL ARGMAX (outside cells dark)', pixels)],
         outline_image=composite(scene['x'], scene['channels'], nuclear=False))
 
@@ -234,7 +237,7 @@ def write_debug(scene, prepared, predictions, output_dir, class_names, title=Non
         fig.suptitle(title + " | " + " / ".join(class_names))
         paths.append(_save(fig, out / f"{prefix}{sid}__{'predictions' if predictions is not None else 'inputs'}.png"))
     paths.append(write_channels(prepared["scaled"], prepared["x"], out / f"{prefix}{sid}__channels.png",
-                                title, max_panel_px, prepared["channels"]))
+                                title, max_panel_px, prepared["channels"], prepared.get("channel_markers")))
     return paths
 
 
