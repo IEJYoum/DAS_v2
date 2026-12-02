@@ -74,6 +74,7 @@ def main(request, *, base_dir=None, print_fn=print):
     (out / 'request.json').write_text(json.dumps(request, indent=2), encoding='utf-8')
     (out / 'dry_run.txt').write_text(cat.dry_run_text(graph, panel), encoding='utf-8')
     cat.write_tree_png(graph, out / 'tree.png')
+    cat.write_panel_table(graph, out / 'tree_panel')
     print_fn(cat.dry_run_text(graph, panel))
     sources = project_controls.source_settings([source], {})
     sources, inventory = source_inputs.preflight(sources, 'predict', base_dir)
@@ -128,6 +129,7 @@ def main(request, *, base_dir=None, print_fn=print):
         (out / 'metrics.json').write_text(json.dumps(metrics, indent=2), encoding='utf-8')
         (out / 'report.txt').write_text(report_text(metrics, graph), encoding='utf-8')
         cat.write_tree_png(graph, out / 'tree_scored.png', scores=metrics)
+        cat.write_panel_table(graph, out / 'tree_panel_scored', scores=metrics)
         print_fn(report_text(metrics, graph))
     print_fn(f'Tree forward complete: {out}')
     return out

@@ -279,6 +279,10 @@ class EndToEnd(unittest.TestCase):
             self.assertFalse(any(c.startswith('p|') or c.startswith('prob_') for c in obs))
             self.assertTrue(df['prob_lym48_CD4_T'].eq(0).sum() > 0 and df.notna().all().all())
             self.assertTrue((out / 'tree_scored.png').is_file())
+            self.assertTrue((out / 'tree_panel_scored.png').is_file() and (out / 'tree.png').is_file())
+            panel = pd.read_csv(out / 'tree_panel_scored.csv')
+            self.assertEqual(set(panel.model), {n['model_id'] for n in lock['graph']['nodes']})
+            self.assertIn('in_tree_f1', panel)
             self.assertEqual(len(list((store / 'marker').iterdir())), 9 * 4)  # forward reused, computed none
         self.assertEqual([n['model_id'] for n in lock['graph']['nodes']], ['root', 'immune', 'lym48'])
         leaves = {l['population']: l['stop_reason'] for l in lock['graph']['leaves']}

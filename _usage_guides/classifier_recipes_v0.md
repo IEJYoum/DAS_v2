@@ -483,7 +483,7 @@ candidate in `catalogue` (an existing id stops; bump the version).
 
 Forward a tree: a `home.classifier_tree` step (`--action home.classifier_tree`) with
 `sources`, `catalogue`, `panel` (`superstains`, `pin`, `exclude_models`),
-`label_map` (for scoring), `use_status`. Outputs: `dry_run.txt` + `tree.png`
+`label_map` (for scoring), `use_status`. Outputs: `dry_run.txt` + `tree.png` + `tree_panel.{csv,png}` (one row per model x superstain: markers and debug display colour; `tree_panel_scored.*` adds F1)
 (resolution, rejected models, UNVALIDATED compositions), `run_lock.json`,
 `predictions.csv` (population, path, path_score, path_length, one column per task,
 `p|model|class` per node, stop_reason), and when labelled `report.txt`,

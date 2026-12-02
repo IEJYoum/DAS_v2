@@ -282,63 +282,165 @@ SCORE_KEY = ('MODEL ALONE: per-model test macro-F1 on cells whose true label lie
 
 
 def write_tree_png(graph, path, scores=None):
-    """Boxes per model node, leaves below. With scores (forward.score output) each box is annotated."""
+    """Boxes per model node, leaves below. With scores (forward.score output) each box is annotated.
+
+    Laid out in inches from each box's text size, so the figure is only as wide as the text needs.
+    """
+    import textwrap
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
+    font, char_in, line_in, gap_x, gap_y = 14, 0.118, 0.27, 0.35, 0.9
     children = {}
     for n in graph['nodes']:
         children.setdefault(n['parent_model'], []).append(('model', n))
     for l in graph['leaves']:
         children.setdefault(l['parent_model'], []).append(('leaf', l))
-    positions, x_next = {}, [0]
 
-    def place(kind, item, depth):
-        key = item['model_id'] if kind == 'model' else ('leaf', item['population'])
-        kids = children.get(item['model_id'], []) if kind == 'model' else []
-        xs = [place(k, i, depth + 1) for k, i in kids]
-        x = sum(xs) / len(xs) if xs else x_next[0]
-        if not xs:
-            x_next[0] += 1
-        positions[key] = (x, -depth, kind, item)
-        return x
-    for kind, item in children.get(None, []):
-        place(kind, item, 0)
-    width = max(6, x_next[0] * 2.0)
-    fig, ax = plt.subplots(figsize=(width, 2 + 1.6 * max(1 - y for y in [p[1] for p in positions.values()])))
-    for key, (x, y, kind, item) in positions.items():
-        parent = item['parent_model']
-        if parent is not None:
-            px, py = positions[parent][:2]
-            ax.plot([px, x], [py, y], color='0.6', lw=1, zorder=1)
+    def wrap_name(name, width=18):
+        """Long population names wrap after underscores."""
+        if len(name) <= width:
+            return name
+        return '\n'.join(line.replace(' ', '') for line in textwrap.wrap(name.replace('_', '_ '), width))
+
+    def label(kind, item):
         if kind == 'model':
             flag = '' if item['validated_composition'] else '\nUNVALIDATED'
-            text = f"{item['model_id']}\n{item['applies_to']} -> {' | '.join(item['outputs'])}{flag}"
+            outputs = textwrap.wrap(' | '.join(item['outputs']), 40, break_on_hyphens=False)
+            text = f"{item['model_id']}\n{item['applies_to']} ->\n" + '\n'.join(outputs) + flag
             text += ''.join(f"\n{s}: {'+'.join(m)}" for s, m in item['composition'].items())
             if scores is not None:
                 node = scores['nodes'][item['model_id']]
                 alone = node['model_benchmark']['macro_f1']
                 text += (f"\nmodel alone F1 {'n/a' if alone is None else f'{alone:.2f}'}"
                          f" | in tree F1 {node['macro_f1']:.2f}")
-            ax.text(x, y, text, ha='center', va='center', fontsize=7, zorder=2,
-                    bbox=dict(boxstyle='round', fc='#dfe9f5', ec='#30507a'))
-        else:
-            leaf = item['population'] + ('' if item['stop_reason'] == 'no model for population'
-                                         else f"\n({item['stop_reason']})")
-            if scores is not None and item['population'] in scores['tree']['per_class']:
-                values = scores['tree']['per_class'][item['population']]
-                leaf += f"\nend-to-end F1 {values['f1']:.2f}\nn={values['support']:,}"
-            ax.text(x, y, leaf, ha='center', va='center', fontsize=7,
-                    zorder=2, bbox=dict(boxstyle='round', fc='white', ec='0.5'))
-    ax.set_axis_off()
+            return text
+        text = wrap_name(item['population']) + ('' if item['stop_reason'] == 'no model for population'
+                                                else f"\n({item['stop_reason']})")
+        if scores is not None and item['population'] in scores['tree']['per_class']:
+            values = scores['tree']['per_class'][item['population']]
+            text += f"\nend-to-end F1 {values['f1']:.2f}\nn={values['support']:,}"
+        return text
+
+    def size(text):
+        lines = text.split('\n')
+        return char_in * max(map(len, lines)) + 0.3, line_in * len(lines) + 0.25
+
+    def key_of(kind, item):
+        return item['model_id'] if kind == 'model' else ('leaf', item['population'])
+
+    boxes, depth_height = {}, {}
+
+    def measure(kind, item, depth):
+        """Subtree width in inches: the wider of the own box and the children side by side."""
+        text = label(kind, item)
+        w, h = size(text)
+        depth_height[depth] = max(depth_height.get(depth, 0), h)
+        kids = children.get(item['model_id'], []) if kind == 'model' else []
+        widths = [measure(k, i, depth + 1) for k, i in kids]
+        span = max(w, sum(widths) + gap_x * (len(kids) - 1)) if kids else w
+        boxes[key_of(kind, item)] = dict(kind=kind, item=item, text=text, depth=depth, span=span, kids=kids)
+        return span
+
+    def place(kind, item, left):
+        box = boxes[key_of(kind, item)]
+        spans = [boxes[key_of(k, i)]['span'] for k, i in box['kids']]
+        cursor = left + (box['span'] - (sum(spans) + gap_x * max(len(spans) - 1, 0))) / 2
+        for (k, i), span in zip(box['kids'], spans):
+            place(k, i, cursor)
+            cursor += span + gap_x
+        box['x'] = left + box['span'] / 2
+
+    roots = children.get(None, [])
+    total = sum(measure(k, i, 0) for k, i in roots) + gap_x * (len(roots) - 1)
+    left = 0
+    for k, i in roots:
+        place(k, i, left)
+        left += boxes[key_of(k, i)]['span'] + gap_x
+    level_y, y = {}, 0
+    for depth in sorted(depth_height):
+        level_y[depth] = y - depth_height[depth] / 2
+        y -= depth_height[depth] + gap_y
     title = 'Resolved tree: model boxes (applies_to -> outputs); white boxes are leaves'
     if scores is not None:
         tree = scores['tree']
         title += (f"\nEND TO END overall: accuracy {tree['accuracy']:.3f}, macro-F1 {tree['macro_f1']:.3f} "
                   f"over {len(tree['macro_over'])} leaves, {tree['labelled_cells']:,} cells\n" + SCORE_KEY)
-    ax.set_title(title, fontsize=8, loc='left')
-    ax.margins(0.08)
-    fig.tight_layout()
-    fig.savefig(path, dpi=130)
+    title_in = 0.3 * (title.count('\n') + 1) + 0.3
+    width, height = max(total, 12) + 0.4, -(y + gap_y) + title_in + 0.4
+    fig = plt.figure(figsize=(width, height))
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(-0.2, width - 0.2)
+    ax.set_ylim(y + gap_y - 0.2, title_in + 0.2)
+    ax.set_axis_off()
+    for box in boxes.values():
+        x, yy = box['x'], level_y[box['depth']]
+        parent = box['item']['parent_model']
+        if parent is not None:
+            ax.plot([boxes[parent]['x'], x], [level_y[boxes[parent]['depth']], yy], color='0.6', lw=1.2, zorder=1)
+        style = dict(fc='#dfe9f5', ec='#30507a') if box['kind'] == 'model' else dict(fc='white', ec='0.5')
+        ax.text(x, yy, box['text'], ha='center', va='center', fontsize=font, zorder=2,
+                bbox=dict(boxstyle='round', **style))
+    ax.text(0, title_in, title, ha='left', va='top', fontsize=16)
+    fig.savefig(path, dpi=100)
     plt.close(fig)
     return path
+
+
+def panel_table(graph, scores=None):
+    """One row per (model, superstain): the tree as a table. Colour is the display hue in that model's debug images."""
+    from CLASSIFIER.report import stain_hues
+    rows = []
+    for depth_node in graph['nodes']:
+        hues = stain_hues(depth_node['inputs'])
+        node_scores = scores['nodes'][depth_node['model_id']] if scores is not None else None
+        for s in depth_node['inputs']:
+            row = {'model': depth_node['model_id'], 'applies_to': depth_node['applies_to'],
+                   'outputs': ' | '.join(depth_node['outputs']), 'superstain': s,
+                   'colour': 'white' if s == 'NUC' else hues[s][0], 'markers': '+'.join(depth_node['composition'][s])}
+            if node_scores is not None:
+                alone = node_scores['model_benchmark']['macro_f1']
+                row['model_alone_f1'] = None if alone is None else round(alone, 3)
+                row['in_tree_f1'] = round(node_scores['macro_f1'], 3)
+            rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def write_panel_table(graph, stem, scores=None):
+    """<stem>.csv (agents) and <stem>.png (humans): which markers make which superstain in which model."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    table = panel_table(graph, scores)
+    stem = Path(stem)
+    table.to_csv(stem.with_suffix('.csv'), index=False, encoding='utf-8-sig')
+    shown = table.copy()
+    repeat = shown.model.eq(shown.model.shift())
+    for column in ['model', 'applies_to', 'outputs', 'model_alone_f1', 'in_tree_f1']:
+        if column in shown:
+            shown[column] = shown[column].astype(object).where(~repeat, '')
+    shown = shown.fillna('n/a').astype(str)
+    fig, ax = plt.subplots(figsize=(max(14, 1.9 * len(shown.columns) + 0.11 * shown.markers.str.len().max()),
+                                    1.2 + 0.42 * (len(shown) + 1)))
+    ax.set_axis_off()
+    cells = ax.table(cellText=shown.values, colLabels=list(shown.columns), loc='upper left', cellLoc='left')
+    cells.auto_set_font_size(False)
+    cells.set_fontsize(13)
+    cells.auto_set_column_width(list(range(len(shown.columns))))
+    cells.scale(1, 1.7)
+    shade = False
+    for i in range(len(shown)):
+        shade = shade != (not repeat.iloc[i])
+        for j in range(len(shown.columns)):
+            cells[i + 1, j].set_facecolor('#eef3f9' if shade else 'white')
+    for j in range(len(shown.columns)):
+        cells[0, j].set_facecolor('#30507a')
+        cells[0, j].get_text().set_color('white')
+    title = 'Tree panel: superstain composition per model (colour = display hue in that model debug images)'
+    if scores is not None:
+        title += '\nF1: ' + SCORE_KEY.replace('\n', '\n      ')
+    ax.set_title(title, fontsize=14, loc='left')
+    fig.tight_layout()
+    fig.savefig(stem.with_suffix('.png'), dpi=100, bbox_inches='tight')
+    plt.close(fig)
+    return table
