@@ -493,9 +493,15 @@ scores, labelled on the figure: MODEL ALONE (each model's own test macro-F1 on c
 true label is in its population, as in training), IN TREE (that model on the cells the tree
 routed to it, parent errors excluded) and END TO END per leaf (final call vs label, simulated
 deployment). `das_triplet/<run_name>_{df,obs,dfxy}.csv` is a DAS triplet (index
-slide_scene_cellid; obs = all call columns; dfxy = centroids on the working grid; df = mean
-NORMALIZED intensity per marker, not raw) for the viewer and DAS analysis.
-`"dry_run": true` stops after resolution.
+<slide_scene>_<cellid>). obs = discrete labels only: predicted_class (final population),
+predicted_<task> per model ('not routed' where unreached), predicted_path,
+predicted_stop_reason, truth_population, split. df = numbers: prob_<model>_<class> (0 where
+unreached), path_score, path_length, pixel counts and <marker>_Cell_Intensity_Average (mean
+NORMALIZED intensity, not raw). dfxy = centroids on the source mask grid (the raw images' grid).
+Viewers: `home.classifier_tree_viewer` (or `python -m CLASSIFIER.tree.viewer RUN_DIR`) builds one
+DAS HTML viewer per slide_scene into `<run>/viewer/viewer_runs/`; runs written before 2026-12-02
+need `rewrite_triplet: "y"` (re-export from predictions.csv; needs the plane store, so run it where
+the tree ran). `"dry_run": true` stops after resolution.
 Example: CLASSIFIER_PROJECT/recipes/tree_panm_v1.json.
 
 ### Running tree training faster (notes for agents)

@@ -274,7 +274,10 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(len(obs), len(cells))
             self.assertEqual(list(dfxy.columns), ['DAPI_X', 'DAPI_Y'])
             self.assertIn('CD45_Cell_Intensity_Average', df)
-            self.assertTrue(obs.population.eq(cells.population.to_numpy()).all())
+            self.assertTrue(obs.predicted_class.eq(cells.population.to_numpy()).all())
+            self.assertEqual(set(obs.predicted_lym_48) - {'not routed'}, {'CD4_T', 'CD8_T', 'NOT_CD4_NOT_CD8'})
+            self.assertFalse(any(c.startswith('p|') or c.startswith('prob_') for c in obs))
+            self.assertTrue(df['prob_lym48_CD4_T'].eq(0).sum() > 0 and df.notna().all().all())
             self.assertTrue((out / 'tree_scored.png').is_file())
             self.assertEqual(len(list((store / 'marker').iterdir())), 9 * 4)  # forward reused, computed none
         self.assertEqual([n['model_id'] for n in lock['graph']['nodes']], ['root', 'immune', 'lym48'])

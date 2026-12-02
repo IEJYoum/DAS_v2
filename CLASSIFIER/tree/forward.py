@@ -195,44 +195,126 @@ def forward_scene(scene_json, graph, loaded, pre, inference, populations, debug_
     cells.insert(0, 'scene_id', meta['scene_id'])
     cells.insert(1, 'original_scene_id', meta.get('original_scene_id', meta['scene_id']))
     cells.insert(2, 'split', meta['split'])
-    # Per-cell features for the DAS triplet: centroid and mean normalized intensity per marker.
+    means = cell_features(ids, scaled, mask, meta)
+    if not np.array_equal(means.cell_id.to_numpy(), cells.cell_id.to_numpy()):
+        raise AssertionError('Feature rows and call rows are not aligned by cell_id')
+    cells['source_mask'] = meta['source_mask']
+    return cells, means
+
+
+def cell_features(ids, scaled, mask, meta):
+    """Mean normalized intensity per marker (working grid) and centroids on the SOURCE mask grid
+    (the grid of the raw images and masks a DAS viewer shows); one row per id, in id order."""
     inverse = np.searchsorted(ids, mask.ravel())
     inside = mask.ravel() > 0
     index, counts = inverse[inside], np.bincount(inverse[inside], minlength=len(ids))
-    rows, cols = np.divmod(np.flatnonzero(inside), mask.shape[1])
-    means = pd.DataFrame({'cell_id': ids, 'DAPI_X': np.bincount(index, cols, len(ids)) / counts,
-                          'DAPI_Y': np.bincount(index, rows, len(ids)) / counts, 'pixel_count': counts})
+    means = pd.DataFrame({'cell_id': ids, 'pixel_count': counts})
     for name, plane in scaled.items():
         means[name] = np.bincount(index, np.asarray(plane).ravel()[inside], len(ids)) / counts
-    if not means.cell_id.equals(cells.cell_id):
-        raise AssertionError('Feature rows and call rows are not aligned by cell_id')
-    return cells, means
+    source = data.read_plane(meta['source_mask'])
+    flat = source.ravel()
+    keep = np.isin(flat, ids)
+    present = np.unique(flat[keep])
+    if len(present) != len(ids):
+        raise ValueError(f"{meta['scene_id']}: {len(ids) - len(present)} working-grid cells absent from {meta['source_mask']}")
+    where = np.searchsorted(ids, flat[keep])
+    rows, cols = np.divmod(np.flatnonzero(keep), source.shape[1])
+    source_counts = np.bincount(where, minlength=len(ids))
+    means['DAPI_X'] = np.bincount(where, cols, len(ids)) / source_counts
+    means['DAPI_Y'] = np.bincount(where, rows, len(ids)) / source_counts
+    means['source_pixel_count'] = source_counts
+    return means
+
+
+def rewrite_triplet(run_dir, print_fn=print):
+    """Re-export das_triplet of a finished tree run from predictions.csv and its staged dataset
+    (no inference). The old das_triplet folder is moved aside to das_triplet_old_<n>."""
+    run_dir = Path(run_dir)
+    request = json.loads((run_dir / 'request.json').read_text(encoding='utf-8'))
+    lock = json.loads((run_dir / 'run_lock.json').read_text(encoding='utf-8'))
+    pre = lock['graph']['preprocessing']
+    cells = pd.read_csv(run_dir / 'predictions.csv', dtype={'original_scene_id': str, 'scene_id': str})
+    table = data.read_manifest(run_dir / 'dataset' / 'manifest.csv')
+    parts, features = [], []
+    for row in table.itertuples(index=False):
+        print_fn(f'Features for {row.scene_id}')
+        markers, scaled, mask, labels, meta, stats = data.normalize_scene(run_dir / 'dataset' / row.scene_json, pre)
+        del markers
+        part = cells.loc[cells.scene_id.eq(row.scene_id)].sort_values('cell_id').reset_index(drop=True)
+        ids = np.unique(mask)
+        ids = ids[ids > 0]
+        if not np.array_equal(part.cell_id.to_numpy(), ids):
+            raise ValueError(f'{row.scene_id}: predictions.csv cells differ from the staged mask')
+        part['source_mask'] = meta['source_mask']
+        parts.append(part)
+        features.append(cell_features(ids, scaled, mask, meta))
+    target = run_dir / 'das_triplet'
+    if target.exists():
+        n = 1
+        while (run_dir / f'das_triplet_old_{n}').exists():
+            n += 1
+        target.rename(run_dir / f'das_triplet_old_{n}')
+    write_das_triplet(pd.concat(parts, ignore_index=True), pd.concat(features, ignore_index=True), target,
+                      request.get('run_name', 'tree'), pre, print_fn)
+    return target
+
+
+NOT_ROUTED = 'not routed'
 
 
 def write_das_triplet(cells, means, folder, stem, pre, print_fn):
     """DAS (df, obs, dfxy) for the viewer and analysis machinery; written with DAS's save_triplet.
 
-    Index slide_scene_cellid. obs: every call column. dfxy: DAPI_X/DAPI_Y centroids in pixels of the
-    working grid (pre target_um_per_px). df: per-marker mean of the NORMALIZED plane (0-1, per-ROI
-    p99.5 scaling) named <marker>_Cell_Intensity_Average, plus pixel_count; not raw intensities.
+    Index <slide_scene>_<cellid>. obs holds discrete labels only, as strings with no blanks:
+    slide_scene, cellid, split, predicted_class (final population), predicted_<task> per model
+    ('not routed' where the cell never reached that model), predicted_path, predicted_stop_reason,
+    unvalidated_on_path ('none'), truth_population ('unlabelled'). df holds numbers: per-marker mean
+    of the NORMALIZED plane (<marker>_Cell_Intensity_Average; 0-1 per-ROI percentile scaling, not raw),
+    pixel counts, path_score, path_length and prob_<model>_<class> for every node (0 where the cell
+    never reached that model). dfxy: DAPI_X/DAPI_Y centroids in pixels of the source mask grid.
     """
     from controler import save_triplet
-    obs = cells.drop(columns=['scene_id']).rename(columns={'original_scene_id': 'slide_scene', 'cell_id': 'cellid'})
-    obs.columns = [c.replace('|', ':') for c in obs.columns]
-    index = obs.slide_scene.astype(str) + '_' + obs.cellid.astype(str)
+    index = (cells.original_scene_id.astype(str) + '_' + cells.cell_id.astype(str)).rename(None)
     if index.duplicated().any():
         raise ValueError('slide_scene_cellid is not unique across the exported scenes')
-    obs.index = index.rename(None)
-    markers = [c for c in means if c not in {'cell_id', 'DAPI_X', 'DAPI_Y', 'pixel_count'}]
-    df = means[markers + ['pixel_count']].rename(columns={m: f'{m}_Cell_Intensity_Average' for m in markers})
-    df.index = obs.index
-    dfxy = means[['DAPI_X', 'DAPI_Y']].set_axis(obs.index)
+    prob_columns = [c for c in cells if c.startswith('p|')]
+    tasks = [c for c in cells if c not in {'scene_id', 'original_scene_id', 'split', 'cell_id', 'population', 'path',
+             'path_length', 'path_score', 'stop_reason', 'status', 'artifact_qc', 'unvalidated_on_path',
+             'truth_population', 'source_mask'} and c not in prob_columns]
+    obs = pd.DataFrame({'slide_scene': cells.original_scene_id.astype(str), 'cellid': cells.cell_id.astype(str),
+                        'split': cells.split.astype(str), 'predicted_class': cells.population.astype(str)})
+    for task in tasks:
+        obs[f'predicted_{task}'] = cells[task].fillna(NOT_ROUTED).astype(str)
+    obs['predicted_path'] = cells.path.astype(str)
+    obs['predicted_stop_reason'] = cells.stop_reason.astype(str)
+    obs['unvalidated_on_path'] = cells.unvalidated_on_path.replace('', 'none').astype(str)
+    obs['truth_population'] = cells.truth_population.fillna('unlabelled').astype(str)
+    obs.index = index
+    markers = [c for c in means if c not in {'cell_id', 'DAPI_X', 'DAPI_Y', 'pixel_count', 'source_pixel_count'}]
+    df = means[markers].rename(columns={m: f'{m}_Cell_Intensity_Average' for m in markers})
+    df['pixel_count_working_grid'] = means.pixel_count.to_numpy()
+    df['pixel_count'] = means.source_pixel_count.to_numpy()
+    df['path_score'] = cells.path_score.to_numpy()
+    df['path_length'] = cells.path_length.to_numpy()
+    for column in prob_columns:
+        _, model, output = column.split('|')
+        df[f'prob_{model}_{output}'] = cells[column].fillna(0.0).to_numpy()
+    df.index = index
+    dfxy = means[['DAPI_X', 'DAPI_Y']].set_axis(index)
+    for name, table in (('obs', obs), ('df', df), ('dfxy', dfxy)):
+        if table.isna().any().any():
+            raise AssertionError(f'{name} has blanks: {table.columns[table.isna().any()].tolist()}')
     files = save_triplet(Path(folder), stem, df, obs, dfxy)
+    masks = cells.groupby('original_scene_id').source_mask.first().to_dict()
     (Path(folder) / 'export.json').write_text(json.dumps({
         'stem': stem, 'rows': len(obs), 'files': {k: str(v) for k, v in files.items()},
-        'coordinates': f"pixels of the working grid at {pre['target_um_per_px']} um/px",
-        'df': 'mean normalized (0-1, per-ROI percentile-scaled) intensity per cell; not raw intensities',
-        'obs': 'tree calls (population, task columns, path, path_score, probabilities), truth_population, split'},
+        'source_masks': masks,
+        'coordinates': 'DAPI_X/DAPI_Y: centroid in pixels of the source mask (same grid as the raw images)',
+        'df': ('<marker>_Cell_Intensity_Average = mean normalized (0-1, per-ROI percentile-scaled) intensity, '
+               'not raw; prob_<model>_<class> = that model\'s probability, 0 where the cell never reached it; '
+               'path_score, path_length, pixel counts'),
+        'obs': ('discrete labels only: predicted_class, predicted_<task> (not routed where unreached), '
+                'predicted_path, predicted_stop_reason, unvalidated_on_path, truth_population, split')},
         indent=2), encoding='utf-8')
     print_fn(f'DAS triplet: {folder} ({len(obs):,} cells, stem {stem})')
 

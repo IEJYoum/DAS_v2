@@ -83,6 +83,13 @@ MENUS = {
                    'inference?': ('mapping', 'prediction_split (default test; all), device, threads, inference_tile_px, inference_overlap, debug_scenes.'),
                    'dry_run?': ('yes_no', 'true: resolve, lock and draw the tree only.'),
                }),
+        Action('home.classifier_tree_viewer', 'CNN classifier tree viewer', 'CLASSIFIER.tree.viewer:recipe_step',
+               'One DAS HTML viewer per slide_scene for a finished classifier tree run; written to <run>/viewer.', {
+                   'run': ('path', 'Finished tree run folder (holds das_triplet/, request.json, run_lock.json).'),
+                   'scenes?': ('list', 'Exact slide_scene values to build, in order; omitted builds all.'),
+                   'markers?': ('list', 'Markers to show; omitted uses every marker the run panel used.'),
+                   'rewrite_triplet?': ('yes_no', 'true: re-export das_triplet first (runs written before 2026-12-02); old one kept as das_triplet_old_<n>.'),
+               }),
         Action('home.nimbus', 'Nimbus marker positivity', 'controler:startup_nimbus',
                'Predict or fine-tune the external Nimbus model on explicit TIFF/mask scene mappings; additive outputs preserve the live triplet.', {
                    'mode?': ('text', 'predict (default) or tune_test (parent checkpoint -> train/validation ROIs -> held-out test ROIs).'),
