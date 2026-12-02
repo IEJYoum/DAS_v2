@@ -21,7 +21,7 @@ CONFIG = {
     "class_names": CLASS_NAMES,
     "marker_groups": MARKER_GROUPS,
     "background": {},               # marker -> background; default 0
-    "upper_percentile": 99.5,
+    "upper_percentile": 99.95,
     "lower_percentile": 0.0,        # per-plane floor percentile (e.g. 40); 0 = background only
     "model": {"input_channels": 3, "class_count": 4, "base_width": 8,
               "depth": 2, "head": "linear"},
