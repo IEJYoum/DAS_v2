@@ -53,6 +53,8 @@ class PlaneStore:
     def mask(self, raw, source_um, target_um, compute):
         return self._get('mask', raw, compute, source_um=source_um, target_um=target_um)
 
-    def marker(self, raw, source_um, target_um, background, upper_percentile, compute):
+    def marker(self, raw, source_um, target_um, background, upper_percentile, compute, lower_percentile=0.0):
+        # lower_percentile joins the key only when set, so entries made before it existed stay valid.
+        floor = {'lower_percentile': lower_percentile} if lower_percentile else {}
         return self._get('marker', raw, compute, source_um=source_um, target_um=target_um,
-                         background=background, upper_percentile=upper_percentile)
+                         background=background, upper_percentile=upper_percentile, **floor)

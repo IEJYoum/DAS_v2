@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from CLASSIFIER.data import preprocessing
 from support.path_compat import resolve_native_path
 
 SCHEMA = 1
@@ -82,7 +83,7 @@ def build_manifest(run_dir, cfg, *, spec, sources, scenes, ancestors, projection
         'label_projection': {'label_map': spec['label_map'], 'label_map_sha256': sha256(spec['label_map']),
                              'exclude': spec.get('exclude', {}), 'outputs_formed_by': projection,
                              'table': str(run_dir / 'label_projection.csv')},
-        'preprocessing': {k: cfg[k] for k in ('target_um_per_px', 'upper_percentile', 'background')}
+        'preprocessing': preprocessing(cfg)
                          | {'resampling': 'bilinear intensity, nearest-neighbour mask, before normalization',
                             'marker_drop': cfg['marker_drop'], 'gain_jitter': cfg['gain_jitter']},
         'architecture': cfg['model'],
@@ -121,7 +122,7 @@ def manifest_for_checkpoint(checkpoint, *, model_id, task, applies_to, outputs, 
         'outputs': list(outputs), 'class_names': list(cfg['class_names']), 'inputs': list(cfg['marker_groups']),
         'training_compositions': [{'source': source_id, 'superstains': cfg['marker_groups']}],
         'populations': None, 'label_projection': {'note': note},
-        'preprocessing': {k: cfg[k] for k in ('target_um_per_px', 'upper_percentile', 'background')}
+        'preprocessing': preprocessing(cfg)
                          | {'marker_drop': cfg['marker_drop'], 'gain_jitter': cfg['gain_jitter']},
         'architecture': cfg['model'],
         'checkpoint': {'path': str(checkpoint), 'sha256': sha256(checkpoint)},
@@ -238,8 +239,7 @@ def resolve(models, panel, available_markers, populations):
                           for c in chosen['training_compositions']),
                       'checkpoint': chosen['checkpoint']['resolved'],
                       'checkpoint_sha256': chosen['checkpoint']['sha256'],
-                      'preprocessing': {k: chosen['preprocessing'][k]
-                                        for k in ('target_um_per_px', 'upper_percentile', 'background')}})
+                      'preprocessing': preprocessing(chosen['preprocessing'])})
         for output in chosen['outputs']:
             if output in populations.non_cell:
                 leaves.append({'population': output, 'parent_model': chosen['model_id'], 'stop_reason': 'non-cell output'})

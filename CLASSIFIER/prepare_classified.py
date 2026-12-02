@@ -78,8 +78,9 @@ def prepare(output_dir, scene_id, marker_paths, mask_path, csv_path, mapping,
         if tuple(meta['shape']) != shape:
             raise ValueError(f'Stored mask shape {meta["shape"]} differs from {shape}')
         mask_name = str(mask_file)
+        lower = normalization.get('lower_percentile', 0.0)
         normalized = {'background': normalization['background'], 'upper_percentile': normalization['upper_percentile'],
-                      'stats': {}, 'store': str(store.root)}
+                      'lower_percentile': lower, 'stats': {}, 'store': str(store.root)}
         for name, path in marker_paths.items():
             background = normalization['background'].get(name, 0)
 
@@ -89,12 +90,12 @@ def prepare(output_dir, scene_id, marker_paths, mask_path, csv_path, mapping,
                     raise ValueError(f"Invalid registered marker: {name}")
                 try:
                     scaled, stats = normalize_marker(resample_plane(raw, shape), background,
-                                                     normalization['upper_percentile'])
+                                                     normalization['upper_percentile'], lower)
                 except ValueError as exc:
                     raise ValueError(f"{scene_id}/{name}: {exc}") from exc
                 return scaled, {'stats': stats}
             plane, meta = store.marker(path, source_um_per_px, target_um_per_px, background,
-                                       normalization['upper_percentile'], compute)
+                                       normalization['upper_percentile'], compute, lower)
             if tuple(meta['shape']) != shape:
                 raise ValueError(f'Stored {name} shape {meta["shape"]} differs from {shape}')
             markers[name] = str(plane)

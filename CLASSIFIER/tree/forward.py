@@ -99,7 +99,7 @@ def main(request, *, base_dir=None, print_fn=print):
     if inference.get('cache_dir'):
         from CLASSIFIER.plane_store import PlaneStore
         stored = dict(store=PlaneStore(resolve_native_path(inference['cache_dir'])),
-                      normalization={'background': pre['background'], 'upper_percentile': pre['upper_percentile']})
+                      normalization=data.normalization(pre))
     manifest = adapters.stage(source, out / 'dataset', pre['target_um_per_px'], training=False,
                               tile_px=inference['inference_tile_px'], overlap=inference['inference_overlap'],
                               print_fn=print_fn, namespace=source['id'], **stored)

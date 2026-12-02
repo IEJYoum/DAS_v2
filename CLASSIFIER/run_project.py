@@ -246,8 +246,9 @@ def main(mode=None, dataset=None, *, project_root=None, interactive=None, settin
             parent_model, parent = infer.load_checkpoint(checkpoint, training.get('device', DEVICE))
             del parent_model
             # Architecture and input scaling come from the parent, not defaults.
-            for key in ('model', 'class_names', 'target_um_per_px', 'background', 'upper_percentile'):
+            for key in ('model', 'class_names'):
                 cfg[key] = deepcopy(parent[key])
+            cfg.update(deepcopy(data.preprocessing(parent)))
             cfg.update(initial_checkpoint=checkpoint, lr=training.get('lr', TUNE_LR))
     for key, value in inference.items():
         if key not in project_controls.WORKFLOW_KEYS:
@@ -346,7 +347,7 @@ def main(mode=None, dataset=None, *, project_root=None, interactive=None, settin
         from CLASSIFIER.plane_store import PlaneStore
         from support.path_compat import resolve_native_path
         stored = dict(store=PlaneStore(resolve_native_path(cfg['cache_dir'])),
-                      normalization={'background': cfg['background'], 'upper_percentile': cfg['upper_percentile']})
+                      normalization=data.normalization(cfg))
     try:
         if mode != 'predict' and settings.get('discover_for_training'):
             discover_source(settings,out)

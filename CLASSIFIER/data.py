@@ -57,24 +57,42 @@ def read_scene(scene_json):
     return markers, mask, labels, meta
 
 
-def normalize_marker(raw, background=0.0, upper_percentile=99.5):
-    """Scale background-subtracted positives by their percentile; clip to [0, 1].
+PREPROCESSING_KEYS = ("target_um_per_px", "upper_percentile", "background", "lower_percentile")
 
+
+def preprocessing(cfg):
+    """Input-scaling settings of a config or checkpoint; lower_percentile is 0 for runs that predate it."""
+    return {k: cfg.get(k, 0.0) if k == "lower_percentile" else cfg[k] for k in PREPROCESSING_KEYS}
+
+
+def normalization(cfg):
+    """The normalize_marker settings (no resolution) carried by staging and the plane store."""
+    return {k: v for k, v in preprocessing(cfg).items() if k != "target_um_per_px"}
+
+
+def normalize_marker(raw, background=0.0, upper_percentile=99.5, lower_percentile=0.0):
+    """Linear stretch of each plane from a floor (-> 0) to a high percentile (-> 1); clip to [0, 1].
+
+    floor = max(background, the plane's lower_percentile pixel value); lower_percentile 0 keeps
+    the background alone. The stretch starts at the floor, so values just above it map just
+    above 0 (no step). upper is the upper_percentile of the pixels above the floor.
     Statistics belong to the supplied plane (a full ROI before any crop).
     Constant or no-signal planes fail rather than receiving invented scaling.
     """
     raw = np.asarray(raw, dtype=np.float32)
-    if not 0 < upper_percentile <= 100 or not np.isfinite(background):
+    if not 0 < upper_percentile <= 100 or not 0 <= lower_percentile < 100 or not np.isfinite(background):
         raise ValueError("Invalid normalization parameters")
     if not np.isfinite(raw).all() or np.ptp(raw) == 0:
         raise ValueError("Marker must be finite and nonconstant")
-    excess = np.maximum(raw - background, 0)
+    floor = max(float(background), float(np.percentile(raw, lower_percentile)) if lower_percentile else 0.0)
+    excess = np.maximum(raw - floor, 0)
     positive = excess[excess > 0]
     if not positive.size:
-        raise ValueError("Marker contains no signal above background")
+        raise ValueError("Marker contains no signal above its floor")
     upper = float(np.percentile(positive, upper_percentile))
     scaled = np.clip(excess / upper, 0, 1).astype(np.float32)
-    stats = {"background": float(background), "upper": upper,
+    stats = {"background": float(background), "lower_percentile": float(lower_percentile), "floor": floor,
+             "upper": upper,
              "raw_min": float(raw.min()), "raw_max": float(raw.max()),
              "raw_p1": float(np.percentile(raw, 1)), "raw_p50": float(np.percentile(raw, 50)),
              "raw_p99": float(np.percentile(raw, 99)), "scaled_mean": float(scaled.mean()),
@@ -152,8 +170,8 @@ def normalize_scene(scene_json, cfg):
         raise ValueError(f"{meta['scene_id']}: physical resolution differs; resample before input")
     if "planes_normalized" in meta:
         done = meta["planes_normalized"]
-        if done["upper_percentile"] != cfg["upper_percentile"] or any(
-                done["background"].get(m, 0) != cfg["background"].get(m, 0) for m in markers):
+        if done["upper_percentile"] != cfg["upper_percentile"] or done.get("lower_percentile", 0.0) != cfg.get(
+                "lower_percentile", 0.0) or any(done["background"].get(m, 0) != cfg["background"].get(m, 0) for m in markers):
             raise ValueError(f"{meta['scene_id']}: stored planes were normalized with other settings")
         stats = [{"scene_id": meta["scene_id"], "marker": m, **done["stats"][m]} for m in markers]
         return {}, markers, mask, labels, meta, stats   # the store keeps no raw intensities
@@ -161,7 +179,7 @@ def normalize_scene(scene_json, cfg):
     for name, raw in markers.items():
         try:
             scaled[name], stat = normalize_marker(raw, cfg["background"].get(name, 0),
-                                                 cfg["upper_percentile"])
+                                                 cfg["upper_percentile"], cfg.get("lower_percentile", 0.0))
         except ValueError as exc:
             raise ValueError(f"{meta['scene_id']}/{name}: {exc}") from exc
         stats.append({"scene_id": meta["scene_id"], "marker": name, **stat})

@@ -22,6 +22,7 @@ CONFIG = {
     "marker_groups": MARKER_GROUPS,
     "background": {},               # marker -> background; default 0
     "upper_percentile": 99.5,
+    "lower_percentile": 0.0,        # per-plane floor percentile (e.g. 40); 0 = background only
     "model": {"input_channels": 3, "class_count": 4, "base_width": 8,
               "depth": 2, "head": "linear"},
     "device": "cpu",
@@ -31,6 +32,7 @@ CONFIG = {
     "bounded_memory": False,       # central real-data launcher enables disk-backed ROIs
     "initial_checkpoint": None,    # tune_test: identical architecture/classes/inputs; fresh optimizer
     "warm_start": None,            # train_test: copy matching tensors by superstain name; head fresh (logged)
+    "warm_start_new_normalization": False,  # allow a base trained with other background/percentiles (logged)
     "tree_model": None,
     "cache_dir": None,             # local folder for the normalized cache (random tile reads); removed after success            # tree model spec (task, applies_to, outputs, label projection)
     "replay_fraction": 0.0,        # old TRAIN sample share added to each primary-data epoch

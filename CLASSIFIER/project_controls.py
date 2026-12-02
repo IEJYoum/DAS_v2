@@ -6,7 +6,7 @@ import re
 TRAINING_KEYS = {'epochs', 'steps', 'lr', 'batch_size', 'device', 'threads', 'seed',
                  'class_weighting', 'class_weight_cap', 'marker_drop', 'gain_jitter',
                  'replay_fraction', 'log_every', 'validate_every', 'model',
-                 'class_names', 'warm_start', 'cache_dir'}
+                 'class_names', 'warm_start', 'cache_dir', 'lower_percentile', 'warm_start_new_normalization'}
 INFERENCE_KEYS = {'prediction_split', 'inference_tile_px', 'inference_overlap',
                   'target_um_per_px', 'preview_max_px', 'error_gallery_limit', 'debug_scenes', 'render_per_dataset', 'report_classes',
                   'predict_all_after_training', 'export_triplet', 'deployment_reports'}

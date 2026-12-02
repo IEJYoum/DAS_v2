@@ -28,9 +28,14 @@ def warm_start_transfer(model, cfg, path):
     for key in ('base_width', 'depth', 'head'):
         if old['model'][key] != cfg['model'][key]:
             raise ValueError(f"Warm start base differs in model.{key}: {old['model'][key]} vs {cfg['model'][key]}")
-    for key in ('target_um_per_px', 'upper_percentile', 'background'):
-        if old[key] != cfg[key]:
-            raise ValueError(f'Warm start base differs in preprocessing {key}: {old[key]} vs {cfg[key]}')
+    from CLASSIFIER.data import preprocessing
+    before, after = preprocessing(old), preprocessing(cfg)
+    if before['target_um_per_px'] != after['target_um_per_px']:
+        raise ValueError(f"Warm start base differs in target_um_per_px: {before['target_um_per_px']} vs {after['target_um_per_px']}")
+    renormalized = {k: [before[k], after[k]] for k in before if before[k] != after[k]}
+    if renormalized and not cfg.get('warm_start_new_normalization'):
+        raise ValueError(f'Warm start base differs in normalization {renormalized}; set '
+                         'training.warm_start_new_normalization to start from it anyway')
     old_channels, new_channels = list(old['marker_groups']), list(cfg['marker_groups'])
     state, source = model.state_dict(), base['state_dict']
     if set(state) != set(source):
@@ -38,7 +43,8 @@ def warm_start_transfer(model, cfg, path):
     log = {'base_checkpoint': str(path), 'base_sha256': hashlib.sha256(Path(path).read_bytes()).hexdigest(),
            'base_marker_groups': old['marker_groups'], 'base_class_names': old['class_names'],
            'marker_groups': cfg['marker_groups'], 'class_names': cfg['class_names'],
-           'first_conv_channels': {}, 'tensors': {}}
+           'first_conv_channels': {}, 'tensors': {},
+           'normalization_changed_from_base': renormalized}
     for name, tensor in state.items():
         if name.startswith(HEAD + '.'):
             log['tensors'][name] = 'fresh (head re-initialized)'
