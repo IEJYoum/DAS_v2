@@ -18,7 +18,7 @@ for folder in (DAS_ROOT, DAS_ROOT / 'support', DAS_ROOT / 'analysis', DAS_ROOT /
         sys.path.insert(0, str(folder))
 
 
-def build(run_dir, scenes=None, markers=None, rewrite_triplet=False, print_fn=print):
+def build(run_dir, scenes=None, markers=None, rewrite_triplet=False, print_fn=print, per_scene=True):
     from analysis.if_progress import load_triplet_csvs
     from support.image_sources import ChannelSource, channel_source_to_json, inspect_image_source
     from support.path_compat import resolve_native_path
@@ -73,12 +73,13 @@ def build(run_dir, scenes=None, markers=None, rewrite_triplet=False, print_fn=pr
                'viewer_root': str(out_root), 'figure_folder': '', 'segmentation_roots': [],
                '_viewer_asset_inputs': [str(image_root / source['marker_patterns'][m].format(scene_id='*'))
                                         for m in markers],
-               'per_slide_scene_viewers': True}
+               'per_slide_scene_viewers': per_scene}
     mailbox = {'mailbox_dir': str(out_root / '_roi_mailbox'), 'patch_file_name': 'ifa_roi_patch.csv',
                'writer_url': 'http://127.0.0.1:38765/ifa_roi_patch'}
-    print_fn(f'Building {len(scenes)} per-scene viewer(s) into {out_root}')
+    print_fn(f"Building {'one viewer per scene' if per_scene else 'one viewer for all scenes'} "
+             f'({len(scenes)} scenes) into {out_root}')
     result = cvh.build_viewer_run(df, obs, dfxy, manifest, context, roi_mailbox=mailbox,
-                                  run_options={'per_slide_scene_viewers': True})
+                                  run_options={'per_slide_scene_viewers': per_scene})
     runs = result.get('runs', [result])
     failed = [r for r in runs if r.get('status') != 'ready']
     if failed:
@@ -91,11 +92,12 @@ def build(run_dir, scenes=None, markers=None, rewrite_triplet=False, print_fn=pr
             print_fn(f'{scene}: mask ID match {report["matched_id_fraction"]:.1%} | {run["html_path"]}')
     summary = {'triplet': [str(f) for f in files], 'markers': markers, 'scenes': scenes,
                'viewers': [{'run_dir': r['run_dir'], 'html': r['html_path']} for r in runs]}
-    (out_root / 'viewers.json').write_text(json.dumps(summary, indent=2), encoding='utf-8')
+    name = 'viewers.json' if per_scene else 'viewers_all_scenes.json'
+    (out_root / name).write_text(json.dumps(summary, indent=2), encoding='utf-8')
     return summary
 
 
-def recipe_step(state, run=None, scenes=None, markers=None, rewrite_triplet=None):
+def recipe_step(state, run=None, scenes=None, markers=None, rewrite_triplet=None, per_scene=None):
     """home.classifier_tree_viewer: per-scene DAS viewers for a finished tree run."""
     from support import io_adapter as io
     from support import recipe_v0 as recipe
@@ -103,10 +105,11 @@ def recipe_step(state, run=None, scenes=None, markers=None, rewrite_triplet=None
     scenes = recipe.ask('scenes', scenes) if scenes is not None else None
     markers = recipe.ask('markers', markers) if markers is not None else None
     rewrite_triplet = recipe.ask('rewrite_triplet', rewrite_triplet) if rewrite_triplet is not None else False
+    per_scene = recipe.ask('per_scene', per_scene) if per_scene is not None else 'y'
     if recipe.collecting():
         return state
     flag = rewrite_triplet == 'y'
-    summary = build(run, scenes or None, markers or None, flag, io.iprint)
+    summary = build(run, scenes or None, markers or None, flag, io.iprint, per_scene=per_scene == 'y')
     owner = recipe.current_step()
     if owner is not None:
         owner.outputs.extend(v['html'] for v in summary['viewers'])
@@ -120,8 +123,9 @@ def cli():
     parser.add_argument('--scene', action='append', help='exact slide_scene; repeatable (default all)')
     parser.add_argument('--marker', action='append', help='marker to show; repeatable (default the run panel)')
     parser.add_argument('--rewrite-triplet', action='store_true', help='re-export das_triplet first (old runs)')
+    parser.add_argument('--all-scenes', action='store_true', help='one viewer holding every scene (default: one per scene)')
     args = parser.parse_args()
-    build(args.run_dir, args.scene, args.marker, args.rewrite_triplet)
+    build(args.run_dir, args.scene, args.marker, args.rewrite_triplet, per_scene=not args.all_scenes)
 
 
 if __name__ == '__main__':

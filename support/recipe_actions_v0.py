@@ -89,6 +89,7 @@ MENUS = {
                    'scenes?': ('list', 'Exact slide_scene values to build, in order; omitted builds all.'),
                    'markers?': ('list', 'Markers to show; omitted uses every marker the run panel used.'),
                    'rewrite_triplet?': ('yes_no', 'true: re-export das_triplet first (runs written before 2026-12-02); old one kept as das_triplet_old_<n>.'),
+                   'per_scene?': ('yes_no', 'y (default): one viewer per slide_scene; n: one viewer holding all scenes.'),
                }),
         Action('home.nimbus', 'Nimbus marker positivity', 'controler:startup_nimbus',
                'Predict or fine-tune the external Nimbus model on explicit TIFF/mask scene mappings; additive outputs preserve the live triplet.', {

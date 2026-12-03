@@ -1458,6 +1458,33 @@ def write_catalog_viewer_html(outdir, viewer_data, html_name="viewer.html"):
     background: transparent;
     border: 1px dashed rgba(255,255,255,0.15);
   }
+  .tile-zoom {
+    position: absolute;
+    inset: 0;
+    transform-origin: center center;
+    pointer-events: none;
+  }
+  .tile.zoomed {
+    cursor: grab;
+    touch-action: none;
+  }
+  .tile.zoomed.panning {
+    cursor: grabbing;
+  }
+  .grid.single {
+    grid-template-columns: 1fr !important;
+    justify-content: stretch;
+  }
+  .grid.single .tile {
+    width: 100%;
+    height: var(--single-tile-h, var(--tile));
+  }
+  .core-zoom-tools {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin-top: 6px;
+  }
   .layer {
     position: absolute;
     inset: 0;
@@ -1605,6 +1632,13 @@ def write_catalog_viewer_html(outdir, viewer_data, html_name="viewer.html"):
         <div class="panel-head">
           <div class="panel-title">Core View</div>
           <div class="small" id="coreMeta"></div>
+          <div class="core-zoom-tools">
+            <button class="btn" id="coreZoomOutBtn" type="button">zoom -</button>
+            <button class="btn" id="coreZoomInBtn" type="button">zoom +</button>
+            <button class="btn" id="coreZoomResetBtn" type="button">reset</button>
+            <span class="small" id="coreZoomLabel">100%</span>
+            <span class="small">(drag a zoomed image to pan it)</span>
+          </div>
         </div>
         <div class="panel-body">
           <div class="grid" id="coreGrid"></div>
@@ -2783,6 +2817,84 @@ function openThreshPopup(core) {
   }
 }
 
+// Core-tile zoom: one zoom level for every core tile; pan is kept per core
+// (fractions of the tile size) and clamped so the image never leaves its tile.
+const CORE_ZOOM = {zoom: 1, pan: {}};
+
+function applyCoreZoom(tileEl) {
+  const layers = tileEl.querySelector('.tile-zoom');
+  if (!layers) return;
+  const key = tileEl.dataset.zoomCore || '';
+  const z = CORE_ZOOM.zoom;
+  const limit = (z - 1) / 2;
+  const pan = CORE_ZOOM.pan[key] || {x: 0, y: 0};
+  pan.x = Math.max(-limit, Math.min(limit, pan.x));
+  pan.y = Math.max(-limit, Math.min(limit, pan.y));
+  CORE_ZOOM.pan[key] = pan;
+  layers.style.transform = 'translate(' + (pan.x * tileEl.clientWidth) + 'px, ' + (pan.y * tileEl.clientHeight) + 'px) scale(' + z + ')';
+  tileEl.classList.toggle('zoomed', z > 1);
+}
+
+function applyCoreZoomAll() {
+  document.querySelectorAll('#coreGrid .tile').forEach(applyCoreZoom);
+  const label = document.getElementById('coreZoomLabel');
+  if (label) label.textContent = String(Math.round(CORE_ZOOM.zoom * 100)) + '%';
+}
+
+function setCoreZoom(next) {
+  CORE_ZOOM.zoom = Math.max(1, Math.min(16, Number(next) || 1));
+  if (CORE_ZOOM.zoom === 1) CORE_ZOOM.pan = {};
+  applyCoreZoomAll();
+}
+
+function attachCoreZoom(tileEl, layers, core) {
+  tileEl.dataset.zoomCore = core;
+  let drag = null;
+  tileEl.addEventListener('pointerdown', function(ev) {
+    if (CORE_ZOOM.zoom <= 1 || ev.button !== 0 || ev.target.closest('.tile-tools')) return;
+    const pan = CORE_ZOOM.pan[core] || {x: 0, y: 0};
+    drag = {x: ev.clientX, y: ev.clientY, px: pan.x, py: pan.y};
+    tileEl.setPointerCapture(ev.pointerId);
+    tileEl.classList.add('panning');
+    ev.preventDefault();
+  });
+  tileEl.addEventListener('pointermove', function(ev) {
+    if (!drag) return;
+    CORE_ZOOM.pan[core] = {x: drag.px + (ev.clientX - drag.x) / Math.max(1, tileEl.clientWidth),
+                           y: drag.py + (ev.clientY - drag.y) / Math.max(1, tileEl.clientHeight)};
+    applyCoreZoom(tileEl);
+  });
+  const stop = function() { drag = null; tileEl.classList.remove('panning'); };
+  tileEl.addEventListener('pointerup', stop);
+  tileEl.addEventListener('pointercancel', stop);
+  applyCoreZoom(tileEl);
+}
+
+function fitSingleCoreTile() {
+  const grid = document.getElementById('coreGrid');
+  if (!grid) return;
+  if (grid.classList.contains('single')) {
+    const top = grid.getBoundingClientRect().top;
+    grid.style.setProperty('--single-tile-h', Math.max(200, Math.floor(window.innerHeight - top - 24)) + 'px');
+  } else {
+    grid.style.removeProperty('--single-tile-h');
+  }
+  applyCoreZoomAll();
+}
+
+(function wireCoreZoom() {
+  const wire = function() {
+    const zin = document.getElementById('coreZoomInBtn');
+    if (!zin) return;
+    zin.addEventListener('click', function() { setCoreZoom(CORE_ZOOM.zoom * 1.5); });
+    document.getElementById('coreZoomOutBtn').addEventListener('click', function() { setCoreZoom(CORE_ZOOM.zoom / 1.5); });
+    document.getElementById('coreZoomResetBtn').addEventListener('click', function() { setCoreZoom(1); });
+    window.addEventListener('resize', fitSingleCoreTile);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
+  else wire();
+})();
+
 function makeTileEl(tile, view, subsetOpt) {
   if (!tile) return h('div', {'class': 'tile empty'});
   if (!tile.base_rel && !(tile.channels && tile.channels.length > 0)) {
@@ -2790,6 +2902,9 @@ function makeTileEl(tile, view, subsetOpt) {
   }
 
   const d = h('div', {'class': 'tile'});
+  const zoomable = tile.tile_kind === 'composite' && !!tile.core;
+  const layers = zoomable ? h('div', {'class': 'tile-zoom'}) : d;
+  if (zoomable) d.appendChild(layers);
   if (tile.tile_kind === 'composite') {
     const chans = tile.channels || [];
     for (let i = 0; i < SLOT_COLORS.length; i++) {
@@ -2808,16 +2923,17 @@ function makeTileEl(tile, view, subsetOpt) {
       lay.style.background = 'rgb(' + col[0] + ',' + col[1] + ',' + col[2] + ')';
       const img = h('img', {'class': 'layer chgray', 'src': rel, 'loading': 'lazy', 'decoding': 'async'});
       lay.appendChild(img);
-      d.appendChild(lay);
+      layers.appendChild(lay);
     }
   } else if (tile.base_rel) {
-    d.appendChild(h('img', {'class': 'layer base', 'src': tile.base_rel, 'loading': 'lazy', 'decoding': 'async'}));
+    layers.appendChild(h('img', {'class': 'layer base', 'src': tile.base_rel, 'loading': 'lazy', 'decoding': 'async'}));
   }
 
   const ovs = tile.overlay_rels || [];
   for (const rel of ovs) {
-    d.appendChild(h('img', {'class': 'layer ann', 'src': rel, 'loading': 'lazy', 'decoding': 'async'}));
+    layers.appendChild(h('img', {'class': 'layer ann', 'src': rel, 'loading': 'lazy', 'decoding': 'async'}));
   }
+  if (zoomable) attachCoreZoom(d, layers, String(tile.core));
   let tileLabel = '';
   if (tile.tile_kind === 'composite' && tile.core) {
     tileLabel = tile.display_label || tile.label || tile.core;
@@ -2885,6 +3001,9 @@ function renderActiveView() {
     while (r.length < coreCols) r.push(null);
     for (const cell of r) coreGrid.appendChild(makeTileEl(cell, view, subsetOpt));
   }
+  coreGrid.classList.toggle('single', coreGrid.querySelectorAll('.tile:not(.empty)').length === 1
+                                     && coreGrid.querySelectorAll('.tile').length === 1);
+  fitSingleCoreTile();
 
   const allFigureTiles = collectActiveFigureTiles();
   const figTiles = allFigureTiles.slice(0, FIGURE_RENDER_LIMIT);
