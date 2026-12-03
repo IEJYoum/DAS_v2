@@ -1460,10 +1460,42 @@ def write_catalog_viewer_html(outdir, viewer_data, html_name="viewer.html"):
   }
   .tile-zoom {
     position: absolute;
-    inset: 0;
-    transform-origin: center center;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
   }
+  .sw.toggle {
+    cursor: pointer;
+    position: relative;
+  }
+  .sw.off {
+    opacity: 0.35;
+  }
+  .sw.off::before, .sw.off::after {
+    content: '';
+    position: absolute;
+    left: -2px;
+    right: -2px;
+    top: 50%;
+    height: 2px;
+    background: #fff;
+  }
+  .sw.off::before { transform: rotate(45deg); }
+  .sw.off::after { transform: rotate(-45deg); }
+  .subset-value-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .eye-btn {
+    flex: 0 0 auto;
+    padding: 3px 6px;
+    line-height: 0;
+  }
+  .eye-btn svg { width: 18px; height: 14px; }
+  #coreGrid.hide-overlays .ann { display: none; }
   .tile.zoomed {
     cursor: grab;
     touch-action: none;
@@ -1615,7 +1647,10 @@ def write_catalog_viewer_html(outdir, viewer_data, html_name="viewer.html"):
     </div>
     <div class="section">
       <div class="title">Subset Value</div>
-      <select id="subsetValueSelect"></select>
+      <div class="subset-value-row">
+        <select id="subsetValueSelect"></select>
+        <button class="btn eye-btn" id="overlayToggleBtn" type="button" title="overlays on" aria-pressed="true"></button>
+      </div>
     </div>
     <div class="section">
       <div class="title">Channel Slots</div>
@@ -2178,6 +2213,9 @@ function normalizeSlotMarkers(markers) {
   }
 }
 
+// Slots switched off by their colour swatch: the marker stays selected but is not drawn.
+const HIDDEN_SLOTS = new Set();
+
 function renderSlotPanel(markers) {
   const box = document.getElementById('legendPanel');
   box.innerHTML = '';
@@ -2189,7 +2227,14 @@ function renderSlotPanel(markers) {
   for (let i = 0; i < SLOT_COLORS.length; i++) {
     const col = SLOT_COLORS[i];
     const row = h('div', {'class': 'slotrow'});
-    row.appendChild(h('span', {'class': 'sw', 'style': 'background: rgb(' + col[0] + ',' + col[1] + ',' + col[2] + ')'}));
+    const sw = h('span', {'class': 'sw toggle' + (HIDDEN_SLOTS.has(i) ? ' off' : ''),
+                          'title': 'click to hide / show this marker',
+                          'style': 'background: rgb(' + col[0] + ',' + col[1] + ',' + col[2] + ')'});
+    sw.addEventListener('click', () => {
+      if (HIDDEN_SLOTS.has(i)) HIDDEN_SLOTS.delete(i); else HIDDEN_SLOTS.add(i);
+      renderActiveView();
+    });
+    row.appendChild(sw);
     const sel = h('select', {'data-slot': String(i)});
     sel.appendChild(h('option', {'value': ''}, '(none)'));
     for (const mk of markers) {
@@ -2831,7 +2876,13 @@ function applyCoreZoom(tileEl) {
   pan.x = Math.max(-limit, Math.min(limit, pan.x));
   pan.y = Math.max(-limit, Math.min(limit, pan.y));
   CORE_ZOOM.pan[key] = pan;
-  layers.style.transform = 'translate(' + (pan.x * tileEl.clientWidth) + 'px, ' + (pan.y * tileEl.clientHeight) + 'px) scale(' + z + ')';
+  // Layout size, like the editors' stage zoom: the browser lays the same PNGs out larger and
+  // draws them from their native pixels (a CSS transform could upscale a tile-sized raster).
+  const w = tileEl.clientWidth, hgt = tileEl.clientHeight;
+  layers.style.width = String(z * 100) + '%';
+  layers.style.height = String(z * 100) + '%';
+  layers.style.left = String((1 - z) / 2 * w + pan.x * w) + 'px';
+  layers.style.top = String((1 - z) / 2 * hgt + pan.y * hgt) + 'px';
   tileEl.classList.toggle('zoomed', z > 1);
 }
 
@@ -2882,6 +2933,21 @@ function fitSingleCoreTile() {
   applyCoreZoomAll();
 }
 
+// Same behaviour as the ROI/threshold editors' overlay toggle; overlays are the .ann layers.
+const OVERLAYS = {show: true};
+const EYE_ON = '<svg viewBox="0 0 24 16"><path d="M1 8 C5 1 19 1 23 8 C19 15 5 15 1 8 Z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="8" r="3.2" fill="currentColor"/></svg>';
+const EYE_OFF = EYE_ON.replace('</svg>', '<line x1="3" y1="15" x2="21" y2="1" stroke="currentColor" stroke-width="2"/></svg>');
+function syncOverlayVisibility() {
+  const grid = document.getElementById('coreGrid');
+  if (grid) grid.classList.toggle('hide-overlays', !OVERLAYS.show);
+  const btn = document.getElementById('overlayToggleBtn');
+  if (btn) {
+    btn.innerHTML = OVERLAYS.show ? EYE_ON : EYE_OFF;
+    btn.title = OVERLAYS.show ? 'overlays on' : 'overlays off';
+    btn.setAttribute('aria-pressed', OVERLAYS.show ? 'true' : 'false');
+  }
+}
+
 (function wireCoreZoom() {
   const wire = function() {
     const zin = document.getElementById('coreZoomInBtn');
@@ -2890,6 +2956,11 @@ function fitSingleCoreTile() {
     document.getElementById('coreZoomOutBtn').addEventListener('click', function() { setCoreZoom(CORE_ZOOM.zoom / 1.5); });
     document.getElementById('coreZoomResetBtn').addEventListener('click', function() { setCoreZoom(1); });
     window.addEventListener('resize', fitSingleCoreTile);
+    document.getElementById('overlayToggleBtn').addEventListener('click', function() {
+      OVERLAYS.show = !OVERLAYS.show;
+      syncOverlayVisibility();
+    });
+    syncOverlayVisibility();
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
   else wire();
@@ -2909,7 +2980,7 @@ function makeTileEl(tile, view, subsetOpt) {
     const chans = tile.channels || [];
     for (let i = 0; i < SLOT_COLORS.length; i++) {
       const mk = slotMarkers[i];
-      if (!mk) continue;
+      if (!mk || HIDDEN_SLOTS.has(i)) continue;
       let rel = null;
       for (const ch of chans) {
         if (String(ch.marker || '') === mk) {
