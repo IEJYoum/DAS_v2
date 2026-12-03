@@ -364,8 +364,11 @@ def write_tree_png(graph, path, scores=None):
     title = 'Resolved tree: model boxes (applies_to -> outputs); white boxes are leaves'
     if scores is not None:
         tree = scores['tree']
-        title += (f"\nEND TO END overall: accuracy {tree['accuracy']:.3f}, macro-F1 {tree['macro_f1']:.3f} "
-                  f"over {len(tree['macro_over'])} leaves, {tree['labelled_cells']:,} cells\n" + SCORE_KEY)
+        weighted = tree.get('weighted_f1')
+        title += (f"\nEND TO END overall, per cell: accuracy {tree['accuracy']:.3f}"
+                  + (f", cell-weighted F1 {weighted:.3f}" if weighted is not None else '')
+                  + f" on {tree['labelled_cells']:,} cells (each leaf equal: macro-F1 {tree['macro_f1']:.3f}"
+                  f" over {len(tree['macro_over'])} leaves)\n" + SCORE_KEY)
     title_in = 0.3 * (title.count('\n') + 1) + 0.3
     width, height = max(total, 12) + 0.4, -(y + gap_y) + title_in + 0.4
     fig = plt.figure(figsize=(width, height))

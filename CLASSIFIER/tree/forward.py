@@ -343,6 +343,9 @@ def supported_metrics(confusion, names, predicted):
     supported = [n for n in names if metrics['per_class'][n]['support']]
     metrics['macro_f1'] = float(np.mean([metrics['per_class'][n]['f1'] for n in supported])) if supported else None
     metrics['macro_over'] = supported
+    support = sum(metrics['per_class'][n]['support'] for n in supported)
+    metrics['weighted_f1'] = (float(sum(metrics['per_class'][n]['f1'] * metrics['per_class'][n]['support']
+                                        for n in supported) / support) if support else None)
     metrics['calls_into_classes_without_truth'] = {n: int(np.asarray(confusion)[:, names.index(n)].sum())
                                                    for n in names if n not in supported}
     return metrics
@@ -412,7 +415,8 @@ def report_text(metrics, graph):
     tree = metrics['tree']
     lines = ['TREE BENCHMARK (final population vs label projected to the tree leaves)',
              f"cells predicted={tree['predicted_cells']:,}; scored={tree['labelled_cells']:,}; "
-             f"accuracy={tree['accuracy']:.4f}; macro-F1={tree['macro_f1']:.4f} over {len(tree['macro_over'])} leaves with labels",
+             f"PER CELL: accuracy={tree['accuracy']:.4f}; cell-weighted F1={tree['weighted_f1']:.4f}",
+             f"per class (each leaf equal): macro-F1={tree['macro_f1']:.4f} over {len(tree['macro_over'])} leaves with labels",
              f"calls into leaves without labels: {tree['calls_into_classes_without_truth'] or 'none'}",
              f"labelled cells not scored: {tree['not_scored'] or 'none'}"]
     for leaf, values in tree['per_class'].items():
