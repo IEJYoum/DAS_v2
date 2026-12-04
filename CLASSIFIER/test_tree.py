@@ -206,6 +206,60 @@ class PlaneStoreEquivalence(unittest.TestCase):
             gc.collect()
 
 
+class TuneMultiSource(unittest.TestCase):
+    def test_tune_on_two_stores_with_own_label_maps_and_markers(self):
+        from CLASSIFIER import run_project
+        quiet = lambda *a, **k: None
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            write_synthetic_store(root / 'a')
+            write_synthetic_store(root / 'b', scenes=(('t0', 'train'), ('t1', 'val'), ('t2', 'test')))
+            labels = pd.read_csv(root / 'b' / 'labels.csv')
+            labels['source_label'] = labels.source_label.replace({'Epi': 'Tumour', 'Endo': 'Vessel', 'B': 'Bcell'})
+            labels.to_csv(root / 'b' / 'labels.csv', index=False)
+            pd.DataFrame({'source_label': ['CD4 T', 'CD8 T', 'Bcell', 'Mac', 'Tumour', 'Vessel'],
+                          'population': ['CD4_T', 'CD8_T', '', 'MACROPHAGE', 'EPI', 'ENDOTHELIAL']}).to_csv(
+                root / 'b' / 'populations.csv', index=False)
+            runs, catalogue = root / 'runs', root / 'catalogue'
+            training = {'epochs': None, 'steps': 2, 'batch_size': 2, 'validate_every': 2, 'log_every': 2,
+                        'device': 'cpu', 'threads': 1, 'seed': 7}
+            inference = {'inference_tile_px': 64, 'inference_overlap': 16, 'debug_scenes': 0}
+            spec = {'task': 'major', 'applies_to': 'CELL', 'outputs': ['IMMUNE', 'EPI', 'NOT_IMMUNE_NOT_EPI'],
+                    'catalogue': str(catalogue)}
+            run_project.main('train_test', sources=[source(root / 'a', {'NUC': ['DAPI'], 'IMMUNE': ['CD45'], 'EPI': ['PanCK']})],
+                             project_root=str(root), output_root=str(runs), run_name='root', print_fn=quiet,
+                             training=training, inference=inference,
+                             tree_model={**spec, 'id': 'root', 'label_map': str(root / 'a' / 'populations.csv')})
+            a = source(root / 'a', {'NUC': ['DAPI'], 'IMMUNE': ['CD45'], 'EPI': ['PanCK']})
+            a['split_file'] = None
+            a['scenes'] = [{'scene_id': 's0', 'split': 'train'}]   # replay: train scenes only
+            a.pop('split_file')
+            a.update(id='a', dataset_role='replay')
+            b = source(root / 'b', {'NUC': ['DAPI'], 'IMMUNE': ['CD3'], 'EPI': ['PanCK']})   # other IMMUNE marker
+            b['id'] = 'b'
+            maps = {'a': str(root / 'a' / 'populations.csv'), 'b': str(root / 'b' / 'populations.csv')}
+            run_project.main('tune_test', sources=[a, b], checkpoint='run:root', project_root=str(root),
+                             output_root=str(runs), run_name='root_tuned', print_fn=quiet,
+                             training={**training, 'epochs': 1, 'replay_fraction': 0.5}, inference=inference,
+                             tree_model={**spec, 'id': 'root_tuned', 'label_map': maps})
+            manifest = json.loads((catalogue / 'root_tuned.json').read_text())
+            self.assertIsNotNone(manifest['provenance']['tuned_from'])
+            self.assertEqual(sorted(c['source'] for c in manifest['training_compositions']), ['a', 'b'])
+            formed = manifest['label_projection']['outputs_formed_by']
+            self.assertIn('Tumour', formed['EPI'])
+            self.assertIn('Vessel', formed['NOT_IMMUNE_NOT_EPI'])
+            self.assertNotIn('Bcell', formed['IMMUNE'])   # dropped by store b's map
+            # A label two stores map differently stops the run.
+            pd.DataFrame({'source_label': ['CD4 T', 'CD8 T', 'Bcell', 'Mac', 'Tumour', 'Vessel'],
+                          'population': ['CD4_T', 'CD8_T', '', 'B', 'EPI', 'ENDOTHELIAL']}).to_csv(
+                root / 'b' / 'populations.csv', index=False)
+            with self.assertRaisesRegex(ValueError, "Label 'Mac' maps to MACROPHAGE in one source"):
+                run_project.main('tune_test', sources=[a, b], checkpoint='run:root', project_root=str(root),
+                                 output_root=str(runs), run_name='root_tuned2', print_fn=quiet,
+                                 training=training, inference=inference,
+                                 tree_model={**spec, 'id': 'root_tuned2', 'label_map': maps})
+
+
 class EndToEnd(unittest.TestCase):
     def test_train_three_models_then_forward_and_score(self):
         from CLASSIFIER import run_project

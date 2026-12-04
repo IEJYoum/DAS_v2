@@ -39,7 +39,14 @@ def check_spec(spec, base_dir=None):
     if not isinstance(spec['outputs'], list) or len(spec['outputs']) < 2 or len(set(spec['outputs'])) != len(spec['outputs']):
         raise ValueError('tree_model.outputs must list >= 2 distinct populations')
     spec['populations'] = str(populations_path(spec.get('populations'), base_dir))
-    spec['label_map'] = str(resolve_native_path(spec['label_map'], base_dir=base_dir, must_exist=True, kind='file'))
+    # One store file for every source, or {source_id: file} when sources label differently.
+    if isinstance(spec['label_map'], dict):
+        if not spec['label_map']:
+            raise ValueError('tree_model.label_map {source_id: file} is empty')
+        spec['label_map'] = {k: str(resolve_native_path(v, base_dir=base_dir, must_exist=True, kind='file'))
+                             for k, v in spec['label_map'].items()}
+    else:
+        spec['label_map'] = str(resolve_native_path(spec['label_map'], base_dir=base_dir, must_exist=True, kind='file'))
     if spec.get('catalogue'):
         spec['catalogue'] = str(resolve_native_path(spec['catalogue'], base_dir=base_dir))
         if (Path(spec['catalogue']) / f"{spec['id']}.json").exists():
@@ -63,25 +70,66 @@ def label_counts(source):
     return counts[['train', 'val', 'test']]
 
 
+def source_label_maps(spec, sources, populations):
+    """{source_id: {source_label: population or None}} from one shared file or one file per source."""
+    files = spec['label_map']
+    if isinstance(files, dict):
+        ids = [s['id'] for s in sources]
+        if sorted(files) != sorted(ids):
+            raise ValueError(f'tree_model.label_map names sources {sorted(files)}; the sources are {sorted(ids)}')
+        return {i: read_label_map(files[i], populations) for i in ids}
+    shared = read_label_map(files, populations)
+    return {s['id']: shared for s in sources}
+
+
 def prepare(spec, sources, training, log):
-    """Project labels for this model; return (sources with literal labels, training, info)."""
-    if len(sources) != 1 or sources[0]['adapter'] != 'classified_csv' or not sources[0].get('labels_csv'):
-        raise ValueError('A tree model trains from exactly one classified_csv source with labels_csv')
-    source = sources[0]
-    if source.get('label_mode') or source.get('label_mapping'):
-        raise ValueError('tree_model computes label_mapping; remove label_mode/label_mapping from the source')
-    for key in ('scene_column', 'label_column'):
-        if not source.get(key):
-            raise ValueError(f'tree_model source needs {key} (the store source_label column)')
+    """Project labels for this model; return (sources with literal labels, training, info).
+
+    Several classified_csv sources (e.g. two studies plus a replay source) project together:
+    counts are summed per source label, so every output needs cells across the sources, not
+    in each one. A label name that two sources map to different populations stops the run.
+    """
+    if not sources:
+        raise ValueError('A tree model needs at least one source')
+    if len({s['id'] for s in sources}) != len(sources):
+        raise ValueError('tree_model sources need distinct ids')
+    for source in sources:
+        if source['adapter'] != 'classified_csv' or not source.get('labels_csv'):
+            raise ValueError(f"Tree model source {source['id']}: classified_csv with labels_csv required")
+        if source.get('label_mode') or source.get('label_mapping'):
+            raise ValueError('tree_model computes label_mapping; remove label_mode/label_mapping from the source')
+        for key in ('scene_column', 'label_column'):
+            if not source.get(key):
+                raise ValueError(f"tree_model source {source['id']} needs {key} (the store source_label column)")
     if training.get('class_names') is not None:
         raise ValueError('tree_model.outputs are the class names; remove training.class_names')
     populations = Populations(spec['populations'])
-    counts = label_counts(source)
-    mapping, table = project(spec, populations, read_label_map(spec['label_map'], populations), counts)
+    maps = source_label_maps(spec, sources, populations)
+    combined, per_source = {}, []
+    for source in sources:
+        counts = label_counts(source)
+        unmapped = sorted(set(counts.index) - set(maps[source['id']]))
+        if unmapped:
+            raise ValueError(f"Source {source['id']}: labels missing from its label map: {unmapped}")
+        for label in counts.index:
+            population = maps[source['id']][label]
+            if combined.setdefault(label, population) != population:
+                raise ValueError(f'Label {label!r} maps to {combined[label]} in one source and {population} in '
+                                 f"{source['id']}; rename it in one store")
+        per_source.append(counts.assign(source=source['id']))
+    counts_by_source = pd.concat(per_source)
+    counts = counts_by_source.groupby(level=0)[['train', 'val', 'test']].sum()
+    mapping, table = project(spec, populations, combined, counts)
     summary = table.groupby('outcome')[['train', 'val', 'test']].sum()
-    log(f"Label projection {spec['id']} ({spec['applies_to']} -> {' | '.join(spec['outputs'])}):\n{summary.to_string()}")
+    by_source = counts_by_source.assign(outcome=counts_by_source.index.map(
+        lambda label: table.set_index('source_label').outcome[label])).groupby(['source', 'outcome'])[
+        ['train', 'val', 'test']].sum()
+    log(f"Label projection {spec['id']} ({spec['applies_to']} -> {' | '.join(spec['outputs'])}):\n{summary.to_string()}"
+        + (f"\nby source:\n{by_source.to_string()}" if len(sources) > 1 else ''))
     sources = deepcopy(sources)
-    sources[0].update(label_mode='literal', label_mapping=mapping)
+    for source in sources:
+        own = set(maps[source['id']])
+        source.update(label_mode='literal', label_mapping={k: v for k, v in mapping.items() if k in own})
     training = dict(training, class_names=list(spec['outputs']))
     training.setdefault('marker_drop', False)  # plan v0.2 section 6: off for tree models
     return sources, training, {'populations': populations, 'projection': residual_contents(spec, table),

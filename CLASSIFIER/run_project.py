@@ -144,8 +144,8 @@ def main(mode=None, dataset=None, *, project_root=None, interactive=None, settin
     include_reserved = predict_all_after or mode=='predict' and inference.get('prediction_split')=='all'
     tree_spec = tree_info = None
     if tree_model is not None:
-        if mode != 'train_test' or not explicit_sources:
-            raise ValueError('tree_model trains with mode train_test and explicit sources')
+        if mode not in {'train_test', 'tune_test'} or not explicit_sources:
+            raise ValueError('tree_model trains with mode train_test or tune_test and explicit sources')
         from CLASSIFIER.tree import training as tree_training
         tree_spec = tree_training.check_spec(tree_model, base_dir)
     if training.get('warm_start') and (mode != 'train_test' or not explicit_sources):
@@ -212,6 +212,13 @@ def main(mode=None, dataset=None, *, project_root=None, interactive=None, settin
         from CLASSIFIER.tree.training import scenes_by_split
         ancestors = tree_catalogue.check_lineage(scenes_by_split(sources), training['warm_start'])
         emit(f"Warm start {training['warm_start']}: no split overlap with its lineage")
+    if tree_model is not None and mode == 'tune_test':
+        if not checkpoint:
+            raise ValueError('A tuned tree model needs checkpoint (the parent model, e.g. run:NAME)')
+        from CLASSIFIER.tree import catalogue as tree_catalogue
+        from CLASSIFIER.tree.training import scenes_by_split
+        ancestors = tree_catalogue.check_lineage(scenes_by_split(sources), str(checkpoint))
+        emit(f"Tune parent {checkpoint}: no split overlap with its lineage")
     if mode in {'predict', 'tune_test'}:
         checkpoint = str(select_project_path(checkpoint if checkpoint is not None else values.get('classifier_checkpoint', CHECKPOINT),
             'classifier checkpoint', base_dir=base_dir, must_exist=True, kind='file',
@@ -246,6 +253,9 @@ def main(mode=None, dataset=None, *, project_root=None, interactive=None, settin
             parent_model, parent = infer.load_checkpoint(checkpoint, training.get('device', DEVICE))
             del parent_model
             # Architecture and input scaling come from the parent, not defaults.
+            if tree_spec is not None and list(parent['class_names']) != list(tree_spec['outputs']):
+                raise ValueError(f"Tune parent classes {parent['class_names']} differ from tree_model.outputs "
+                                 f"{tree_spec['outputs']}; tuning keeps the head, so they must match in order")
             for key in ('model', 'class_names'):
                 cfg[key] = deepcopy(parent[key])
             cfg.update(deepcopy(data.preprocessing(parent)))

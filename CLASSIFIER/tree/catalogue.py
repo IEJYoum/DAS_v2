@@ -80,7 +80,9 @@ def build_manifest(run_dir, cfg, *, spec, sources, scenes, ancestors, projection
         'inputs': list(cfg['marker_groups']),
         'training_compositions': [{'source': s['id'], 'superstains': s['marker_groups']} for s in sources],
         'populations': {'path': str(populations.path), 'version': populations.version, 'sha256': populations.sha256},
-        'label_projection': {'label_map': spec['label_map'], 'label_map_sha256': sha256(spec['label_map']),
+        'label_projection': {'label_map': spec['label_map'],
+                             'label_map_sha256': ({k: sha256(v) for k, v in spec['label_map'].items()}
+                                                  if isinstance(spec['label_map'], dict) else sha256(spec['label_map'])),
                              'exclude': spec.get('exclude', {}), 'outputs_formed_by': projection,
                              'table': str(run_dir / 'label_projection.csv')},
         'preprocessing': preprocessing(cfg)
@@ -95,7 +97,9 @@ def build_manifest(run_dir, cfg, *, spec, sources, scenes, ancestors, projection
                        'scenes': scenes, 'ancestor_scenes': ancestors,
                        'warm_start': ({'path': cfg['warm_start'], 'sha256': cfg['warm_start_sha256'],
                                        'transfer_log': str(run_dir / 'results' / 'warm_start_transfer.json')}
-                                      if cfg.get('warm_start') else None)},
+                                      if cfg.get('warm_start') else None),
+                       'tuned_from': ({'path': str(cfg['initial_checkpoint']), 'sha256': sha256(cfg['initial_checkpoint'])}
+                                      if cfg.get('initial_checkpoint') else None)},
         'metrics': {'scope': 'model benchmark: test split, cells whose true population is applies_to',
                     'path': str(run_dir / 'results' / 'test_metrics.json'),
                     'macro_f1': metrics['macro_f1'], 'accuracy': metrics['accuracy'],
