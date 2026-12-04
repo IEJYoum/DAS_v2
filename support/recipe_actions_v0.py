@@ -86,7 +86,7 @@ MENUS = {
         Action('home.classifier_tree_viewer', 'CNN classifier tree viewer', 'CLASSIFIER.tree.viewer:recipe_step',
                'One DAS HTML viewer per slide_scene for a finished classifier tree run; written to <run>/viewer.', {
                    'run': ('path', 'Finished tree run folder (holds das_triplet/, request.json, run_lock.json), or run:NAME = newest finished tree run NAME under output_root.'),
-                   'output_root?': ('path', 'Required with run:NAME: the tree step's output_root.'),
+                   'output_root?': ('path', 'Required with run:NAME: the output_root of the tree step.'),
                    'scenes?': ('list', 'Exact slide_scene values to build, in order; omitted builds all.'),
                    'markers?': ('list', 'Markers to show; omitted uses every marker the run panel used.'),
                    'rewrite_triplet?': ('yes_no', 'true: re-export das_triplet first (runs written before 2026-12-02); old one kept as das_triplet_old_<n>.'),
