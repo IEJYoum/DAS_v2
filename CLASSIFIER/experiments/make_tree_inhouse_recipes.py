@@ -5,7 +5,7 @@ Writes recipe tree_inhouse_v1:
   2. tune the shared branches (root, immune_major, myeloid_sub, tb) on AL + BCC, with Pan-M
      train scenes as replay so the Pan-M behaviour is not overwritten
   3. tuned tree forwarded on AL, BCC and the Pan-M test split (forgetting check)
-  4. per-scene DAS viewers for every tree run (subset of scenes and markers)
+  4. per-scene DAS viewers for the tuned tree runs (subset of scenes and markers)
 Study-specific branches (split, nkp, t_subset on AL) stay at their Pan-M v3 weights here.
 
 Test ROIs are the same as the E-series in-house recipes (make_inhouse_recipes.py: seeded
@@ -178,7 +178,7 @@ def main():
     bcc_test = list(first_per_slide.values())[:4]   # one test ROI from each of four slides
     al_markers = ['H2B', 'CD45', 'PANCK', 'ASMA', 'CD3', 'CD4', 'CD8', 'CD20', 'CD56', 'CD138', 'CD68', 'CD163', 'CD11C', 'NE']
     bcc_markers = ['DSDNA', 'CD45', 'PANCK', 'SMA', 'CD3', 'CD20', 'CD68', 'CD163', 'CD11C', 'HLAII', 'CD66B']
-    for stage in ('base', 'tuned'):
+    for stage in ('tuned',):   # no pre-tune viewers: add the baseline call as an obs column when wanted
         steps += [viewer_step(f'tree_inhouse_v1_{stage}_al', al_test, al_markers),
                   viewer_step(f'tree_inhouse_v1_{stage}_bcc', bcc_test, bcc_markers)]
     recipe = {'name': NAME, 'description': (
