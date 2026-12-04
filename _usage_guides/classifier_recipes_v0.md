@@ -499,7 +499,8 @@ predicted_stop_reason, truth_population, split. df = numbers: prob_<model>_<clas
 unreached), path_score, path_length, pixel counts and <marker>_Cell_Intensity_Average (mean
 NORMALIZED intensity, not raw). dfxy = centroids on the source mask grid (the raw images' grid).
 Viewers: `home.classifier_tree_viewer` (or `python -m CLASSIFIER.tree.viewer RUN_DIR`) builds one
-DAS HTML viewer per slide_scene into `<run>/viewer/viewer_runs/`; runs written before 2026-12-02
+DAS HTML viewer per slide_scene (`per_scene: "n"`: one for all scenes) into `<run>/viewer/viewer_runs/`;
+`run: "run:NAME"` + `output_root` picks the newest finished tree run NAME, so it can follow the tree step in one recipe; runs written before 2026-12-02
 need `rewrite_triplet: "y"` (re-export from predictions.csv; needs the plane store, so run it where
 the tree ran). `"dry_run": true` stops after resolution.
 Example: CLASSIFIER_PROJECT/recipes/tree_panm_v1.json.

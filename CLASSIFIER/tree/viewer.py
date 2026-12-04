@@ -18,6 +18,25 @@ for folder in (DAS_ROOT, DAS_ROOT / 'support', DAS_ROOT / 'analysis', DAS_ROOT /
         sys.path.insert(0, str(folder))
 
 
+def resolve_run(run, output_root=None):
+    """A tree run folder, or run:NAME = the newest finished tree run NAME_<timestamp> under output_root
+    (finished = das_triplet/export.json written). Lets one recipe forward a tree, then build its viewers."""
+    import re
+    from support.path_compat import resolve_native_path
+    if not str(run).startswith('run:'):
+        return resolve_native_path(run, must_exist=True, kind='directory')
+    name = str(run)[4:]
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', name) or not output_root:
+        raise ValueError('run:NAME needs a plain NAME and output_root')
+    root = resolve_native_path(output_root, must_exist=True, kind='directory')
+    done = sorted(f for f in root.glob(f'{name}_*')
+                  if re.fullmatch(r'\d{8}_\d{6}_\d{6}(_\d+)?', f.name[len(name) + 1:])
+                  and (f / 'das_triplet' / 'export.json').is_file())
+    if not done:
+        raise ValueError(f'No finished tree run named {name} under {root}')
+    return done[-1]
+
+
 def build(run_dir, scenes=None, markers=None, rewrite_triplet=False, print_fn=print, per_scene=True):
     from analysis.if_progress import load_triplet_csvs
     from support.image_sources import ChannelSource, channel_source_to_json, inspect_image_source
@@ -97,11 +116,12 @@ def build(run_dir, scenes=None, markers=None, rewrite_triplet=False, print_fn=pr
     return summary
 
 
-def recipe_step(state, run=None, scenes=None, markers=None, rewrite_triplet=None, per_scene=None):
+def recipe_step(state, run=None, scenes=None, markers=None, rewrite_triplet=None, per_scene=None, output_root=None):
     """home.classifier_tree_viewer: per-scene DAS viewers for a finished tree run."""
     from support import io_adapter as io
     from support import recipe_v0 as recipe
     run = recipe.ask('run', run)
+    output_root = recipe.ask('output_root', output_root) if output_root is not None else None
     scenes = recipe.ask('scenes', scenes) if scenes is not None else None
     markers = recipe.ask('markers', markers) if markers is not None else None
     rewrite_triplet = recipe.ask('rewrite_triplet', rewrite_triplet) if rewrite_triplet is not None else False
@@ -109,7 +129,8 @@ def recipe_step(state, run=None, scenes=None, markers=None, rewrite_triplet=None
     if recipe.collecting():
         return state
     flag = rewrite_triplet == 'y'
-    summary = build(run, scenes or None, markers or None, flag, io.iprint, per_scene=per_scene == 'y')
+    summary = build(resolve_run(run, output_root), scenes or None, markers or None, flag, io.iprint,
+                    per_scene=per_scene == 'y')
     owner = recipe.current_step()
     if owner is not None:
         owner.outputs.extend(v['html'] for v in summary['viewers'])
