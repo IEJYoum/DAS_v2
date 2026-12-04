@@ -68,13 +68,18 @@ def build(run_dir, scenes=None, markers=None, rewrite_triplet=False, print_fn=pr
     unknown = sorted(set(markers) - set(source['marker_patterns']))
     if unknown:
         raise ValueError(f'Markers without a pattern in the run source: {unknown}')
-    manifest = {}
+    from CLASSIFIER.adapters import one_match
+    manifest, asset_inputs = {}, []
     for scene in scenes:
         mask = resolve_native_path(export['source_masks'][scene], must_exist=True, kind='file')
         sources, grids = [], {inspect_image_source(str(mask)).shape_yx}
+        # Same file resolution as tree staging: scene fields ({slide}, {roi}, ...), {nuclear_filename}
+        # from the mask, and wildcards; exactly one file per marker.
+        spec = next((s for s in source.get('scenes', []) if s['scene_id'] == scene), {'scene_id': scene})
+        spec = {**spec, 'nuclear_filename': mask.name.removeprefix('label_')}
         for marker in markers:
-            path = resolve_native_path(image_root / source['marker_patterns'][marker].format(scene_id=scene),
-                                       must_exist=True, kind='file')
+            path = one_match(image_root, source['marker_patterns'][marker], spec)
+            asset_inputs.append(str(path))
             info = inspect_image_source(str(path))
             if info.channel_count != 1 or len(info.shape_yx) != 2:
                 raise ValueError(f'Expected a single-channel 2D image: {path}')
@@ -90,8 +95,7 @@ def build(run_dir, scenes=None, markers=None, rewrite_triplet=False, print_fn=pr
     out_root = run_dir / 'viewer'
     context = {'data_folder': str(triplet), 'build_folder': str(triplet), 'dataset_stem': stem,
                'viewer_root': str(out_root), 'figure_folder': '', 'segmentation_roots': [],
-               '_viewer_asset_inputs': [str(image_root / source['marker_patterns'][m].format(scene_id='*'))
-                                        for m in markers],
+               '_viewer_asset_inputs': asset_inputs,
                'per_slide_scene_viewers': per_scene}
     mailbox = {'mailbox_dir': str(out_root / '_roi_mailbox'), 'patch_file_name': 'ifa_roi_patch.csv',
                'writer_url': 'http://127.0.0.1:38765/ifa_roi_patch'}
