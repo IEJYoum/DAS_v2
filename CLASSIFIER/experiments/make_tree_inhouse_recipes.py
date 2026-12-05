@@ -30,6 +30,7 @@ UNC = r'\\rdsdcw.ohsu.edu\Coussens-secure\Multiplex_IHC_studies'
 PROJECT = SHARE + '/Isaac_Youm/CLASSIFIER_PROJECT'
 RUNS = PROJECT + '/runs'
 CATALOGUE = PROJECT + '/models/catalogue'
+UNC_RUNS = RUNS.replace('/', chr(92))
 DATA = SHARE + '/Isaac_Youm/CLASSIFIER_DATA'
 CACHE = '/home/lab/youm/classifier_cache'
 POPS = 'populations_v3.json'
@@ -110,7 +111,8 @@ def bcc_source(groups):
             'mask_pattern': '{slide}/Processed/{roi}/label*_DSDNA_{roi}.tif', 'source_um_per_px': 0.5028,
             'resolution_note': 'MPP inferred from cycle-13 SVS; assumes registered ROI retains source pixel grid.',
             'scenes': [{'scene_id': r.scene_id, 'slide': r.slide, 'roi': r.roi, 'nuclear_filename': r.nuclear_filename,
-                        'split': split.get(r.slide, 'train')} for r in scenes.itertuples()]}
+                        'split': split.get(r.slide, 'train')} for r in scenes.itertuples()
+                       if r.scene_id not in EXCLUDED_ROIS]}
 
 
 def panm_source(groups, replay=False):
@@ -127,6 +129,10 @@ def panm_source(groups, replay=False):
         source['dataset_role'] = 'replay'
     return source
 
+
+# ROIs left out of every step, with the reason (found by checking every used marker against the mask grid).
+EXCLUDED_ROIS = {'018268ROI08': 'BCC: SMA image 3979x3979 vs 4001x4001 DSDNA mask (SMA cycle not on the registered grid); '
+                                'the root needs STROMAL, so the ROI cannot be used. Found 2026-12-04.'}
 
 LABEL_MAPS = {'al_pdac': DATA + '/inhouse/al_pdac_mihc/populations_v1.csv',
               'bcc': DATA + '/inhouse/bcc_mihc/populations_v1.csv',
@@ -157,8 +163,15 @@ def main():
     al_pins.pop('NOT_IMMUNE_NOT_EPI')   # no CD31 / Podoplanin: stroma_sub cannot run, NOT_IMMUNE_NOT_EPI is a leaf
     bcc_pins = {k: PANM_V3[k] for k in ('CELL', 'IMMUNE', 'MYELOID')}   # no NK/plasma stain: tree stops at LYMPHOID
     tuned = lambda pins: {k: TUNED.get(v, v) for k, v in pins.items()}
-    steps = [tree_step('tree_inhouse_v1_base_al', al_all, AL, al_pins),
-             tree_step('tree_inhouse_v1_base_bcc', bcc_all, BCC, bcc_pins)]
+    steps = []
+    for name, source, panel, pins in [('tree_inhouse_v1_base_al', al_all, AL, al_pins),
+                                      ('tree_inhouse_v1_base_bcc', bcc_all, BCC, bcc_pins)]:
+        finished = [f for f in Path(UNC_RUNS).glob(name + '_*')
+                    if (f / 'das_triplet' / 'export.json').is_file()]
+        if finished:
+            print(f'{name}: finished run {finished[-1].name} exists; step left out')
+        else:
+            steps.append(tree_step(name, source, panel, pins))
     for parent, task, applies_to, outputs, inputs in SHARED:
         exclude = CD7 if applies_to == 'T_B' else {}
         spec = {'id': TUNED[parent], 'task': task, 'applies_to': applies_to, 'outputs': outputs,
