@@ -1,0 +1,58 @@
+{
+  "version": "populations_v4",
+  "note": "v3 plus MONOCYTE under MYELOID (AL classical monocytes CD14+ CD68-; BCC monocytes CCR2+ CD68-). Drafted by the agent 2026-12-07; the user owns this map.",
+  "positive": {
+    "CELL": null,
+    "IMMUNE": "CELL",
+    "EPI": "CELL",
+    "ENDOTHELIAL": "CELL",
+    "LYMPHATIC": "CELL",
+    "SMOOTH_MUSCLE": "SMA_STROMAL",
+    "STROMA": "SMA_STROMAL",
+    "NERVE": "CELL",
+    "ICC": "CELL",
+    "MYELOID": "IMMUNE",
+    "LYMPHOID": "IMMUNE",
+    "MACROPHAGE": "MYELOID",
+    "DC": "MYELOID",
+    "NEUTROPHIL": "MYELOID",
+    "T": "T_B",
+    "B": "T_B",
+    "NK": "NK_PLASMA",
+    "PLASMA": "NK_PLASMA",
+    "CD4_T": "T",
+    "CD8_T": "T",
+    "T_B": "LYMPHOID",
+    "NK_PLASMA": "LYMPHOID",
+    "SMA_STROMAL": "CELL",
+    "MONOCYTE": "MYELOID"
+  },
+  "negative": {
+    "NOT_IMMUNE_NOT_EPI": {
+      "within": "CELL",
+      "excludes": [
+        "EPI",
+        "IMMUNE"
+      ]
+    },
+    "NOT_CD4_NOT_CD8": {
+      "within": "LYMPHOID",
+      "excludes": [
+        "CD4_T",
+        "CD8_T"
+      ]
+    },
+    "NOT_ENDO_LYMPH_SMOOTH_STROMA": {
+      "within": "NOT_IMMUNE_NOT_EPI",
+      "excludes": [
+        "ENDOTHELIAL",
+        "LYMPHATIC",
+        "SMOOTH_MUSCLE",
+        "STROMA"
+      ]
+    }
+  },
+  "non_cell": [
+    "ARTIFACT"
+  ]
+}
