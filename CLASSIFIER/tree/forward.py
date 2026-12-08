@@ -38,7 +38,7 @@ def main(request, *, base_dir=None, print_fn=print):
     if set(inference) - INFERENCE_KEYS:
         raise ValueError(f'Unknown tree inference keys: {sorted(set(inference) - INFERENCE_KEYS)}')
     panel = request['panel']
-    if set(panel) - {'superstains', 'pin', 'exclude_models'} or 'NUC' not in panel.get('superstains', {}):
+    if set(panel) - {'superstains', 'pin', 'exclude_models', 'route'} or 'NUC' not in panel.get('superstains', {}):
         raise ValueError('panel keys: superstains (with NUC), pin, exclude_models')
     populations = Populations(populations_path(request.get('populations'), base_dir))
     catalogue = resolve_native_path(request['catalogue'], base_dir=base_dir, must_exist=True, kind='directory')
@@ -155,7 +155,14 @@ def forward_scene(scene_json, graph, loaded, pre, inference, populations, debug_
     ids = ids[ids > 0]
     cells = pd.DataFrame({'cell_id': ids, 'population': 'CELL', 'path': '', 'path_length': 0, 'path_score': 1.0})
     cells = cells.set_index('cell_id')
+
+    def apply_routes():
+        for route in graph.get('routes', []):
+            moved = cells.population.eq(route['from'])
+            cells.loc[moved, 'population'] = route['to']
+            cells.loc[moved, 'path'] = cells.loc[moved, 'path'] + f" > route:{route['to']}"
     for node in graph['nodes']:
+        apply_routes()
         routed = cells.index[cells.population.eq(node['applies_to'])]
         if not len(routed):
             print_fn(f"  {node['model_id']}: no cells routed to {node['applies_to']}; skipped")
@@ -180,6 +187,7 @@ def forward_scene(scene_json, graph, loaded, pre, inference, populations, debug_
         if debug_dir is not None:
             draw_node(node, x, channels, mask, routed, winners, labels, meta, populations, debug_dir)
         del probabilities, x
+    apply_routes()
     stops = {leaf['population']: leaf['stop_reason'] for leaf in graph['leaves']}
     final = set(cells.population)
     if final - set(stops):

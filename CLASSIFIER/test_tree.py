@@ -80,6 +80,27 @@ class Resolution(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'never establishes'):
             cat.resolve(models, {**PANEL, 'pin': {'CELL': 'root3', 'T': 'root3b'}}, MARKERS, POPS)
 
+    def test_route_skips_a_level(self):
+        root = entry('root', 'CELL', ['NUC', 'IMMUNE', 'EPI'], ['IMMUNE', 'EPI', 'NOT_IMMUNE_NOT_EPI'])
+        imm = entry('imm', 'IMMUNE', ['NUC', 'IMMUNE'], ['MYELOID', 'LYMPHOID'])
+        split = entry('split', 'LYMPHOID', ['NUC', 'CD4', 'CD8'], ['T_B', 'NK_PLASMA'])
+        tsub = entry('tsub', 'T', ['NUC', 'CD4', 'CD8'], ['CD4_T', 'CD8_T'])
+        tb = entry('tb', 'T_B', ['NUC', 'CD4'], ['T', 'B'])
+        models = {m['model_id']: m for m in (root, imm, split, tb, tsub)}
+        from CLASSIFIER.tree.training import populations_path
+        pops = Populations(populations_path('populations_v4.json'))   # has the T_B grouping
+        graph = cat.resolve(models, {**PANEL, 'route': {'LYMPHOID': 'T_B'}}, MARKERS, pops)
+        self.assertEqual([n['model_id'] for n in graph['nodes']], ['root', 'imm', 'tb', 'tsub'])
+        self.assertEqual(graph['routes'], [{'from': 'LYMPHOID', 'to': 'T_B', 'parent_model': 'imm'}])
+        self.assertEqual(graph['nodes'][2]['via_route'], 'LYMPHOID')
+        self.assertIn(('LYMPHOID', 'split', 'panel routes LYMPHOID to T_B'), graph['rejected'])
+        self.assertNotIn('LYMPHOID', [l['population'] for l in graph['leaves']])
+        with self.assertRaisesRegex(ValueError, 'positive population inside'):
+            cat.resolve(models, {**PANEL, 'route': {'LYMPHOID': 'MYELOID'}}, MARKERS, pops)
+        with self.assertRaisesRegex(ValueError, 'Routes for populations the tree never establishes'):
+            cat.resolve({k: v for k, v in models.items() if k != 'imm'}, {**PANEL, 'route': {'LYMPHOID': 'T_B'}},
+                        MARKERS, pops)   # without the immune model, LYMPHOID is never established
+
     def test_missing_marker_repeated_population_task_collision(self):
         root = entry('root', 'CELL', ['NUC', 'IMMUNE', 'EPI'], ['IMMUNE', 'EPI', 'NOT_IMMUNE_NOT_EPI'])
         with self.assertRaisesRegex(ValueError, 'does not supply'):
@@ -337,6 +358,19 @@ class EndToEnd(unittest.TestCase):
             panel = pd.read_csv(out / 'tree_panel_scored.csv')
             self.assertEqual(set(panel.model), {n['model_id'] for n in lock['graph']['nodes']})
             self.assertIn('in_tree_f1', panel)
+            # A panel route skips a level: every IMMUNE cell goes straight to LYMPHOID (no immune model).
+            routed_panel = {'superstains': {'NUC': ['DAPI'], 'IMMUNE': ['CD45'], 'EPI': ['PanCK'],
+                                            'CD4': ['CD4'], 'CD8': ['CD8']}, 'route': {'IMMUNE': 'LYMPHOID'}}
+            out2 = forward.main({'sources': [src], 'catalogue': str(catalogue), 'use_status': ['candidate'],
+                                 'panel': routed_panel, 'label_map': str(root / 'store' / 'populations.csv'),
+                                 'output_root': str(runs), 'run_name': 'tree_routed',
+                                 'inference': {'inference_tile_px': 64, 'inference_overlap': 16, 'debug_scenes': 0}},
+                                print_fn=quiet)
+            routed_cells = pd.read_csv(out2 / 'predictions.csv')
+            lymph = routed_cells.major.eq('IMMUNE')
+            self.assertTrue(lymph.any() and routed_cells.loc[lymph, 'path'].str.contains('route:LYMPHOID').all())
+            self.assertTrue(routed_cells.loc[lymph, 'lym_48'].notna().all())
+            self.assertNotIn('immune_major', routed_cells)
             self.assertEqual(len(list((store / 'marker').iterdir())), 9 * 4)  # forward reused, computed none
         self.assertEqual([n['model_id'] for n in lock['graph']['nodes']], ['root', 'immune', 'lym48'])
         leaves = {l['population']: l['stop_reason'] for l in lock['graph']['leaves']}

@@ -177,9 +177,18 @@ def load_catalogue(catalogue, statuses):
 def resolve(models, panel, available_markers, populations):
     """Deterministic tree from CELL down. Returns the graph dict used by the run lock.
 
-    panel: superstains {name: [markers]}, pin {population: model_id}, exclude_models [ids].
+    panel: superstains {name: [markers]}, pin {population: model_id}, exclude_models [ids],
+    route {population: descendant}: send every cell of a population straight to one of its
+    descendants with no model (e.g. LYMPHOID -> T_B where the panel has no NK/plasma stain and
+    those cells are left in an immune-other class upstream). Recorded in graph['routes'].
     """
     superstains, pins = panel['superstains'], dict(panel.get('pin', {}))
+    routes = dict(panel.get('route', {}))
+    for source, target in routes.items():
+        if not (populations.known(source) and populations.known(target)) or target not in populations.parent \
+                or source == target or populations.relation(target, source) != 'in':
+            raise ValueError(f'Route {source} -> {target}: the target must be a positive population inside the source')
+    routed_via = {}
     excluded = set(panel.get('exclude_models', []))
     missing = {s: sorted(set(m) - set(available_markers)) for s, m in superstains.items()
                if set(m) - set(available_markers)}
@@ -195,7 +204,7 @@ def resolve(models, panel, available_markers, populations):
         for name in [entry['applies_to'], *entry['outputs']]:
             if not populations.known(name):
                 raise ValueError(f'{model_id}: unknown population {name}')
-    nodes, rejected, leaves, established = [], [], [], {}
+    nodes, rejected, leaves, established, route_log = [], [], [], {}, []
     queue = [(ROOT_POPULATION, None)]
     while queue:
         population, parent = queue.pop(0)
@@ -203,6 +212,14 @@ def resolve(models, panel, available_markers, populations):
             raise ValueError(f'Population {population} established twice ({established[population]} and {parent})')
         established[population] = parent
         candidates = [m for m in models.values() if m['applies_to'] == population]
+        if population in routes:
+            target = routes.pop(population)
+            for model in candidates:
+                rejected.append((population, model['model_id'], f'panel routes {population} to {target}'))
+            route_log.append({'from': population, 'to': target, 'parent_model': parent})
+            routed_via[target] = population
+            queue.append((target, parent))
+            continue
         usable = []
         for model in candidates:
             lacking = [s for s in model['inputs'] if s not in superstains]
@@ -235,6 +252,7 @@ def resolve(models, panel, available_markers, populations):
                            'stop_reason': 'no applicable model' if candidates else 'no model for population'})
             continue
         nodes.append({'model_id': chosen['model_id'], 'applies_to': population, 'parent_model': parent,
+                      'via_route': routed_via.get(population),
                       'task': chosen['task'], 'reason': reason, 'inputs': chosen['inputs'],
                       'outputs': chosen['outputs'], 'class_names': chosen['class_names'],
                       'composition': {s: superstains[s] for s in chosen['inputs']},
@@ -251,6 +269,8 @@ def resolve(models, panel, available_markers, populations):
                 queue.append((output, chosen['model_id']))
     if pins:
         raise ValueError(f'Pins for populations the tree never establishes: {pins}')
+    if routes:
+        raise ValueError(f'Routes for populations the tree never establishes: {routes}')
     tasks = {}
     for node in nodes:
         if node['task'] in tasks and sorted(tasks[node['task']]) != sorted(node['outputs']):
@@ -260,7 +280,8 @@ def resolve(models, panel, available_markers, populations):
     if len(settings) != 1:
         raise ValueError(f'Chosen models disagree on preprocessing: {settings}')
     used = sorted({m for n in nodes for s in n['inputs'] for m in superstains[s]})
-    return {'nodes': nodes, 'leaves': leaves, 'rejected': rejected, 'preprocessing': nodes[0]['preprocessing'],
+    return {'nodes': nodes, 'leaves': leaves, 'rejected': rejected, 'routes': route_log,
+            'preprocessing': nodes[0]['preprocessing'],
             'markers_used': used, 'markers_unused': sorted(set(available_markers) - set(used)),
             'superstains_unused': sorted(set(superstains) - {s for n in nodes for s in n['inputs']})}
 
@@ -273,6 +294,8 @@ def dry_run_text(graph, panel):
         flag = 'validated composition' if n['validated_composition'] else 'UNVALIDATED composition'
         lines.append(f"  {n['applies_to']} -> {n['model_id']} [{n['task']}] ({n['reason']}; {flag}): "
                      f"{' | '.join(n['outputs'])}   inputs {n['inputs']}")
+    lines += ['', 'Routes (no model; every cell of the population goes to the target):']
+    lines += [f"  {r['from']} -> {r['to']}" for r in graph.get('routes', [])] or ['  none']
     lines += ['', 'Leaves:'] + [f"  {l['population']} ({l['stop_reason']})" for l in graph['leaves']]
     lines += ['', 'Models considered and not used:'] + ([f'  {p}: {m} - {r}' for p, m, r in graph['rejected']] or ['  none'])
     lines += ['', f"Markers used: {graph['markers_used']}", f"Markers supplied but unused: {graph['markers_unused']}",
@@ -312,6 +335,8 @@ def write_tree_png(graph, path, scores=None):
             flag = '' if item['validated_composition'] else '\nUNVALIDATED'
             outputs = textwrap.wrap(' | '.join(item['outputs']), 40, break_on_hyphens=False)
             text = f"{item['model_id']}\n{item['applies_to']} ->\n" + '\n'.join(outputs) + flag
+            if item.get('via_route'):
+                text = f"(all {item['via_route']} routed to {item['applies_to']})\n" + text
             text += ''.join(f"\n{s}: {'+'.join(m)}" for s, m in item['composition'].items())
             if scores is not None:
                 node = scores['nodes'][item['model_id']]
