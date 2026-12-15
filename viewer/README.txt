@@ -1,11 +1,12 @@
-Fresh viewer core - first review batch
-======================================
+Fresh viewer core
+=================
 Not a replacement viewer UI yet. No old viewer/classifier imports or compatibility
 reader. Existing DAS entry points and original viewer files are untouched.
 
 Implemented
   Exact loaded-cell context and immutable typed column records (version 1).
   Sequential edits, sibling conflict versions, semantic retry deduplication.
+  Scope-independent records; visible per-lineage quarantine rather than store outage.
   Python filesystem publication; Python/JS record materialization parity.
   Lossless pixel-run geometry, deflated on disk, verified in Python and JS.
   Serialized commands, real dry-run validation, inspect/read/undo, snapshot restore.
@@ -18,15 +19,21 @@ Browser tests need Chrome/Chromium/Edge. Set DASV_BROWSER or pass --browser if i
 is not discovered. Missing browser skips browser tests; it is not a browser pass.
 
 Run the supplied synthetic agent request, choosing explicit output locations:
-  python -m viewer.pilot --request tests/fixtures/viewer_engine_request.json
+  python -m viewer.pilot --bundle tests/fixtures/viewer_engine_bundle
+    --request tests/fixtures/viewer_engine_request.json
     --store C:/Temp/dasv-core/store --session C:/Temp/dasv-core/session.json
     --out C:/Temp/dasv-core/result.json
 The command is one line; line breaks above are for readability. This writes only
 the supplied store/session/result. Repeating with the same session and operation
 IDs does not repeat a successful save. A different edit needs a new operation ID.
+Requests contain only contract/version/commands. The bundle supplies cell IDs and
+scope; requests cannot inject unpublished records as committed. --strict makes any
+store error fatal. Normally healthy columns remain usable, with errors/degraded
+and error_count visible in the result. The browser uses normal file:// security.
 
 Core APIs
-  contracts.validate_context / validate_record: strict loaded-universe validation.
+  contracts.validate_context / validate_record: strict loaded-cell edit validation;
+    allow_external=True is for importing records of the same dataset.
   records.make_record / materialize: exact scoped changes and all branch tips.
   records.write_record / load_store: complete envelopes in reserved record dirs.
   geometry.encode_mask / decode_mask: pixel-exact labeled runs; zero background.
@@ -36,10 +43,27 @@ Core APIs
   engine: DASV.createSession(context, options), then inspect/do/read/pending/snapshot.
   pilot.execute: browser engine operations plus Python publication receipts.
 
-Initial records have parent=null. Further edits identify their exact parent
-revision. Same-parent competing versions remain separate; aliases are not identity.
+cells.label {column, changes} continues the current tip by name or stable ID.
+For a new column, also provide value_type. Alternatively use {column, obs, value}.
+Scope is derived from loaded obs IDs; receipts identify resolved column/parent/tip.
+cells.patch is the explicit low-level form for deliberate branch selection/forks.
+Ambiguous stable IDs fail instead of choosing a fork. Same-parent competing
+versions remain separate; display aliases are not identity. At a collision, the
+earlier root/divergence timestamp wins the base name (ID breaks ties). Clock skew
+may change display suffixes, never stable identity.
 Null explicitly unsets a value; omitted IDs remain unchanged. Text, numeric zero,
 empty text, booleans and missingness are not coerced into one another.
+
+Dataset identity is the compatibility boundary; cell_index_rev is provenance.
+Imports retain all record assignments, but materialize only loaded IDs and report
+out_of_scope counts. A subset cannot prove external IDs belong to the source
+universe: the producer must reuse dataset identity only for the same cell identity
+scheme. Resegmentation/rekeying needs a new dataset and explicit migration.
+Malformed records, ID/operation conflicts and missing/cyclic ancestry quarantine
+the affected revisions/descendants, not unrelated columns. read()/inspect() expose
+the errors. materialize(..., strict=True) is available for validation gates.
+The disk store, not the snapshot, establishes committed status. Missing previously
+saved records are retained as pending with a warning; never republished on restore.
 
 Not implemented or claimed
   Tissue renderer, image LOD, capture/PNG pilot output, selection predicates,
@@ -66,4 +90,4 @@ Review limits / physical assumptions
   large-study storage. Validation/materialization costs need later profiling.
   Core bundle preparation currently emits full-resolution PNGs, not image LOD.
 
-See _planning/viewer_core_review_v1.txt for review instructions and test evidence.
+See _planning/viewer_core_review_v2.txt for the latest review scope and evidence.

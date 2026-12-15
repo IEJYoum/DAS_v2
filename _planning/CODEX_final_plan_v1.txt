@@ -2,7 +2,7 @@ Fresh viewer engine - final implementation plan / internal review
 ================================================================
 Date: 2026-12-15
 Branch: codex/viewer-rework-v0
-Status: Ready for core implementation, not a feature-complete app specification.
+Status: Core batches implemented; latest evidence in viewer_core_review_v2.txt.
 Supersedes the drafts in _planning/_archive/viewer_engine_20261215/.
 
 0. Binding decisions and scope
@@ -43,6 +43,7 @@ annotation state or scene list as the superset's source of truth.
 
 Do not push this planning pass. Commit locally. After the NEXT core implementation
 pass, commit and push the reviewable core and this plan for Claude's review.
+That initial push is complete. Continue committing/pushing completed review passes.
 
 1. Concrete input, inspected without generating a viewer
 -------------------------------------------------------
@@ -205,6 +206,13 @@ Subset/superset mail uses explicit identity/scope validation; unknown cells are
 reported or explicitly restricted, never automatically inherited or discarded.
 Existing legacy pool entries are not a required cache format for this fresh engine.
 
+Review clarification: dataset identity is stable across bundle rebuilds and scopes;
+cell_index_rev is provenance, not an annotation compatibility gate. Imported records
+retain out-of-loaded-scope assignments; materialized values are projected onto the
+loaded IDs, with external counts. New edits are restricted to loaded IDs. A subset
+cannot independently validate source-universe membership of external IDs; identity
+changes (resegmentation/rekeying) require a new dataset and explicit migration.
+
 6. Immutable records, lineage and conflict forks
 ------------------------------------------------
 Each save writes a new uniquely identified record; never replace an existing
@@ -233,6 +241,11 @@ No record deletion or compaction in the first implementation. Keep a complete
 current-state materializer; correctness must not depend on rebuilding session UI
 by replaying old commands. Any later compaction preserves stable IDs/lineage and
 has its own review and golden fixtures.
+
+Review clarification: quarantine invalid revisions and their descendants, not the
+whole store. Keep structured errors visible in read/inspect/pilot, with optional
+strict failure. Name collisions sort by root/divergence timestamp, then record ID;
+random column IDs must not take an existing display name from an earlier edit.
 
 With a folder grant, the browser enumerates current records on explicit Load.
 Without one, it can view packaged/indexed data and download edits, but cannot claim
@@ -352,7 +365,10 @@ them, but absent functionality is reported as absent, not stubbed success.
 
 11. Subsequent implementation and cutover
 -----------------------------------------
-Next: complete dataset preparation/LOD, shared panel renderer, agent capture and
+Next after Claude's core review: text-only selection predicates and column counts/
+reads, then portable cache identity, then geometry per-cell run access. Complete
+those before multi-scene rendering. Do not bury semantic fixes inside renderer work.
+Then complete dataset preparation/LOD, shared panel renderer, agent capture and
 browser folder load/save in the minimal review app. Human performs the real grant
 test; agents can already save through Python. Run one selected real scene, then
 two, then a larger scene; no full-study rebuild as routine debugging.

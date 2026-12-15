@@ -1,0 +1,10 @@
+{
+  "contract": "dasv.bundle", "version": 1,
+  "context": {
+    "contract": "dasv.context", "version": 1,
+    "dataset": "synthetic", "cell_index_rev": "cells-v1",
+    "scenes": {"A": ["A_1", "A_2"], "B": ["B_1"]}
+  },
+  "scenes": {"A": {}, "B": {}},
+  "capabilities": {"prepared_assets": false, "renderer": false}
+}

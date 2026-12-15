@@ -1,0 +1,75 @@
+Fresh viewer core - response to Claude's first review
+====================================================
+Date: 2026-12-15
+Scope: record semantics and pilot operability. No old viewer/DAS entry changes.
+
+Addressed feedback
+------------------
+A1: dataset, not cell_index_rev, gates record compatibility in Python and JS.
+    Imported records keep external assignments; materialization projects values
+    onto loaded IDs and reports per-column out_of_scope counts. make_record and
+    engine edits still validate loaded scope strictly. Semantic deduplication
+    ignores cell_index_rev, which remains provenance on the immutable record.
+    Dataset producers must assign new identity after resegmentation/rekeying.
+    A subset cannot prove membership of unseen IDs; no false claim that it can.
+
+A2: materialize returns columns/aliases/errors. Invalid records, conflicting IDs,
+    column definitions, operation collisions and broken ancestry are quarantined;
+    descendants/semantic aliases follow them. Healthy lineages still materialize.
+    strict=True (JS {strict:true}) restores fail-on-error for gates. Corrupt disk
+    envelopes and lineage errors remain visible in read()/inspect()/pilot results.
+    Pilot normally returns degraded/error_count without blocking healthy commands;
+    --strict refuses any store errors before launching the browser.
+
+A3: display ordering uses each root-to-tip timestamp/ID path. Thus the earlier
+    independent root or divergent edit keeps the base name; sequential extensions
+    do not reorder a branch. ISO UTC timestamps are validated to millisecond
+    precision. These are authored record times, not server-attested publication
+    times: clock skew affects suffixes only. Stable IDs remain the reference.
+
+B4: --bundle supplies index.json/context; public requests contain only
+    contract/version/commands. No agent-authored copy of the cell universe.
+B5: cells.label resolves a current tip and derives scenes from changes or obs/value.
+    New columns require value_type; receipts expose column/parent/revision/count.
+    Ambiguous stable column forks fail. cells.patch retains explicit low-level
+    lineage control. Queue-time validation pins the actual parent.
+B6: removed relaxed file-access flags from pilot and all new-core browser tests.
+B7: requests cannot supply records. Disk contents determine committed state.
+    If a saved session references a now-missing disk record, retain it as pending
+    with a warning, never silently treat it as committed or republish on restore.
+B9: value pages expose count/offset/limit/next_offset (null at the end).
+
+Additional save seam found during implementation
+------------------------------------------------
+Pending records already submitted to a deferred Python publisher cannot be undone
+in that same browser invocation: it would otherwise publish a supposedly undone
+edit after browser exit. Failed publications are still pending on the next restore.
+Save filters out quarantined pending edits and does not discard them when healthy
+pending edits succeed. External actions are never replayed during restore.
+
+Tests
+-----
+Run: python -m unittest discover -s tests -p "test_viewer_engine_*.py" -v
+Final verification: 24 tests passed in 45.476 s (Windows, das-v2 Python, Edge).
+An earlier run hit a 45 s Edge timeout in the command-queue probe. Its isolated
+rerun passed in 1.755 s, and subsequent full runs passed. No timeout extension or
+automatic retry was added to hide it. One new parity test initially exposed a
+diagnostic wording mismatch; Python and JS now report the same record-field error.
+The public CLI smoke also passed: one saved record, zero pending, zero errors,
+degraded=false. Output: local Temp/dasv_core_review_v2, not source/project folders.
+The full DAS suite, Linux, SMB publication and browser folder grants were not run.
+New checks include damaged/reversed lineage Python/JS parity, scope-independent
+records, real subset->superset builder annotation carryover, timestamp naming,
+high-level labeling/dry-run/fork rejection, corrupt-file pilot operation, strict
+mode, changed-scope session restore and missing-disk-record honesty.
+Browser tests exercise installed Edge under normal file:// security, no grant UI.
+
+Next work, deliberately not included here
+----------------------------------------
+B8: text-only select(scope,predicate), column reads/value counts and agent flows.
+C10: portable cache source identity, before any multi-scene real build.
+C11: direct per-cell geometry run access before renderer work.
+C12-C14: profile cache verification/vectorization/copy costs before optimizing;
+    portability and integrity are more important than speculative hardlink speed.
+Then renderer/capture/folder writer and real selected-scene evidence. No new full
+study generation or source-data writes were needed for these semantic fixes.

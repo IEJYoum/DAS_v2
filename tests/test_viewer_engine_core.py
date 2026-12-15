@@ -56,19 +56,19 @@ class RecordTests(unittest.TestCase):
                        {"id": "../../bad"}, {"unexpected": True}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 validate_record({**self.records[0], **change}, self.context)
-        for value in (True, float("nan"), float("inf"), 2**53):
+        for value in (True, float("nan"), float("inf"), 2**53, 10**400):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 validate_record({**self.records[5], "changes": {"B_1": value}}, self.context)
         with self.assertRaisesRegex(ValueError, "missing parent"):
-            materialize([self.records[1]], self.context)
+            materialize([self.records[1]], self.context, strict=True)
         with self.assertRaisesRegex(ValueError, "operation ID"):
-            materialize([self.records[0], {**self.records[2], "operation": "op0"}], self.context)
+            materialize([self.records[0], {**self.records[2], "operation": "op0"}], self.context, strict=True)
         with self.assertRaisesRegex(ValueError, "parent column"):
-            materialize([self.records[0], {**self.records[1], "column": "other"}], self.context)
+            materialize([self.records[0], {**self.records[1], "column": "other"}], self.context, strict=True)
 
     def test_same_record_id_conflict_and_existing_name_collision(self):
         with self.assertRaisesRegex(ValueError, "record ID"):
-            materialize([self.records[0], {**self.records[0], "changes": {"A_2": "different"}}], self.context)
+            materialize([self.records[0], {**self.records[0], "changes": {"A_2": "different"}}], self.context, strict=True)
         existing = make_record(self.context, column="zz", name="Celltype_2", scope=["A"], changes={"A_2": "x"})
         self.assertEqual({c["name"] for c in materialize(self.records[:3] + [existing], self.context)["columns"]},
                          {"Celltype", "Celltype_2", "Celltype_3"})
@@ -94,6 +94,48 @@ class RecordTests(unittest.TestCase):
             self.assertEqual(loaded["pending"], ["unfinished"])
             self.assertEqual(len(loaded["errors"]), 1)
             self.assertEqual(loaded["records"], [record])
+
+    def test_records_survive_scope_and_provenance_changes_without_broadening_edits(self):
+        subset = {**self.context, "cell_index_rev": "other-bundle", "scenes": {"A": [" A_1 "]}}
+        result = materialize(self.records, subset)
+        self.assertFalse(result["errors"])
+        self.assertTrue(any(c["out_of_scope"] for c in result["columns"]))
+        self.assertTrue(all(set(c["values"]) <= {" A_1 "} for c in result["columns"]))
+        self.assertEqual(decode_record(encode_record(self.records[0], self.context), subset), self.records[0])
+        self.assertEqual(materialize(self.records, self.context)["columns"], materialize(self.records, {**self.context, "cell_index_rev": "superset"})["columns"])
+        with self.assertRaisesRegex(ValueError, "out-of-scope"):
+            make_record(subset, column="c", name="c", scope=["A"], changes={"A_2": "bad"})
+        with self.assertRaisesRegex(ValueError, "out-of-scope"):
+            validate_record({**self.records[0], "scope": ["B"], "changes": {" A_1 ": "bad"}}, self.context, allow_external=True)
+
+    def test_broken_lineages_do_not_block_healthy_columns(self):
+        healthy = self.records[5]
+        orphan = {**self.records[0], "parent": "missing"}
+        child = self.records[1]
+        bad_edit = {**self.records[2], "changes": {"A_2": 123}}
+        cycle = {**self.records[3], "parent": "r2"}
+        for records in ([healthy, orphan, child], [healthy, bad_edit, cycle], [None, healthy]):
+            result = materialize(records, self.context)
+            self.assertEqual(result, materialize(list(reversed(records)), self.context))
+            self.assertEqual([c["column"] for c in result["columns"]], [healthy["column"]])
+            self.assertTrue(result["errors"])
+            with self.assertRaises(ValueError):
+                materialize(records, self.context, strict=True)
+        first = {**self.records[0], "operation": "collision"}
+        second = {**healthy, "operation": "collision"}
+        result = materialize([first, second, child], self.context)
+        self.assertFalse(result["columns"])
+        self.assertEqual(len(result["errors"]), 3)
+
+    def test_earlier_publication_keeps_name_despite_random_ids_and_extensions(self):
+        early = make_record(self.context, column="zzz", name="roi", scope=["A"], changes={"A_2": "x"}, record_id="zzz")
+        early["at"] = "2026-12-14T00:00:00Z"
+        late = {**early, "column": "aaa", "id": "aaa", "operation": "late", "at": "2026-12-15T00:00:00Z"}
+        child = {**early, "id": "child", "operation": "child", "parent": "zzz", "changes": {"A_2": "y"}, "at": "2026-12-16T00:00:00Z"}
+        records = [late, early, child]
+        result = materialize(records, self.context)
+        self.assertEqual(result, materialize(list(reversed(records)), self.context))
+        self.assertEqual({c["column"]: c["name"] for c in result["columns"]}, {"zzz": "roi", "aaa": "roi_2"})
 
     def test_concurrent_writers_never_overwrite_another_record(self):
         with tempfile.TemporaryDirectory() as tmp:

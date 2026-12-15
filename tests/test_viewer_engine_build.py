@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image
 
 from viewer import build
+from viewer.records import make_record, materialize
 
 
 class BuildTests(unittest.TestCase):
@@ -36,6 +37,7 @@ class BuildTests(unittest.TestCase):
             cache = root / "shared-cache"
             first = build.build_bundle(context, sources, {"scenes": ["A"], "channels": ["CD45"], "cells": {"A": ["A_1"]}}, cache, root / "subset")
             self.assertEqual(first["report"]["written"], 2)
+            record = make_record(first["index"]["context"], column="review", name="Review", scope=["A"], changes={"A_1":"checked"})
             original_reader = build.read_channel
             def selected_reader(path):
                 self.assertNotEqual(Path(path).parent.name, "A", "cached A TIFF was reread")
@@ -47,6 +49,8 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(second["index"]["context"]["scenes"], context["scenes"])
             self.assertEqual(second["report"]["cells"], 3)
             self.assertNotEqual(first["index"]["context"]["cell_index_rev"], second["index"]["context"]["cell_index_rev"])
+            carried = materialize([record], second["index"]["context"], strict=True)
+            self.assertEqual(carried["columns"][0]["values"], {"A_1":"checked"})
             for scene in second["index"]["scenes"].values():
                 self.assertTrue((root / "superset" / scene["geometry"]).is_file())
                 self.assertTrue((root / "superset" / scene["channels"]["CD45"]).is_file())

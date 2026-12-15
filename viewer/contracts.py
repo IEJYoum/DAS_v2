@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import datetime, timezone
 
 MAX_NUMBER = 2**53 - 1
 RECORD_FIELDS = {
@@ -23,7 +24,7 @@ def text(value, label, *, opaque=False):
 def validate_context(context):
     fields = {"contract", "version", "dataset", "cell_index_rev", "scenes"}
     if not isinstance(context, dict) or set(context) != fields:
-        raise ValueError("context fields do not match dasv.context")
+        raise ValueError("context fields do not match")
     if context["contract"] != "dasv.context" or type(context["version"]) is not int or context["version"] != 1:
         raise ValueError("unsupported context contract/version")
     text(context["dataset"], "dataset")
@@ -43,19 +44,20 @@ def validate_context(context):
     return context
 
 
-def validate_record(record, context):
+def validate_record(record, context, *, allow_external=False):
     validate_context(context)
     if not isinstance(record, dict) or set(record) != RECORD_FIELDS:
-        raise ValueError("record fields do not match dasv.record")
+        raise ValueError("record fields do not match")
     if record["contract"] != "dasv.record" or type(record["version"]) is not int or record["version"] != 1:
         raise ValueError("unsupported record contract/version")
     for key in ("id", "operation", "column"):
         text(record[key], key, opaque=True)
     for key in ("name", "by", "at"):
         text(record[key], key)
-    for key in ("dataset", "cell_index_rev"):
-        if record[key] != context[key]:
-            raise ValueError("record has incompatible " + key)
+    if record["dataset"] != context["dataset"]:
+        raise ValueError("record has incompatible dataset")
+    text(record["cell_index_rev"], "cell_index_rev")
+    publication_time(record["at"])
     if record["parent"] is not None:
         text(record["parent"], "parent", opaque=True)
     if record["parent"] == record["id"]:
@@ -69,13 +71,16 @@ def validate_record(record, context):
         raise ValueError("scope must contain distinct scenes")
     allowed = set()
     for scene in scope:
-        if not isinstance(scene, str) or scene not in context["scenes"]:
+        text(scene, "scope scene")
+        if not allow_external and scene not in context["scenes"]:
             raise ValueError("unknown scope scene: " + str(scene))
-        allowed.update(context["scenes"][scene])
+        allowed.update(context["scenes"].get(scene, []))
+    loaded = {obs for ids in context["scenes"].values() for obs in ids}
     if not isinstance(record["changes"], dict) or not record["changes"]:
         raise ValueError("record needs explicit changes")
     for obs, value in record["changes"].items():
-        if obs not in allowed:
+        text(obs, "obs ID")
+        if obs not in allowed and (not allow_external or obs in loaded):
             raise ValueError("unknown/out-of-scope obs ID: " + str(obs))
         if value is None:
             continue  # Explicit unset; an absent key means unchanged.
@@ -83,10 +88,22 @@ def validate_record(record, context):
             (kind == "text" and isinstance(value, str))
             or (kind == "boolean" and type(value) is bool)
             or (kind == "number" and type(value) in (int, float)
-                and math.isfinite(value) and abs(value) <= MAX_NUMBER)
+                and abs(value) <= MAX_NUMBER and math.isfinite(value))
         )
         if not valid:
             raise ValueError("invalid " + kind + " value for " + obs)
         if isinstance(value, str):
             value.encode("utf-8")
     return record
+
+
+def publication_time(value):
+    """UTC milliseconds for display ordering only, never record identity."""
+    text(value, "at")
+    if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z", value):
+        raise ValueError("at must be an ISO UTC timestamp with at most milliseconds")
+    try:
+        delta = datetime.fromisoformat(value.replace("Z", "+00:00")) - datetime(1970, 1, 1, tzinfo=timezone.utc)
+        return (delta.days * 86400 + delta.seconds) * 1000 + delta.microseconds // 1000
+    except ValueError as exc:
+        raise ValueError("invalid at timestamp") from exc

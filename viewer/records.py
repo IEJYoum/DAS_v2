@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from .contracts import validate_context, validate_record
+from .contracts import publication_time, validate_context, validate_record
 
 
 def make_record(context, *, column, name, changes, scope, value_type="text",
@@ -23,7 +23,8 @@ def make_record(context, *, column, name, changes, scope, value_type="text",
         "operation": operation or uuid4().hex, "dataset": context["dataset"],
         "cell_index_rev": context["cell_index_rev"], "column": column, "name": name,
         "value_type": value_type, "parent": parent, "scope": list(scope),
-        "changes": dict(changes), "by": by, "at": datetime.now(timezone.utc).isoformat(),
+        "changes": dict(changes), "by": by,
+        "at": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
     }
     return validate_record(record, context)
 
@@ -35,43 +36,66 @@ def semantic_key(record, parent):
             return {"number": struct.pack(">d", 0.0 if value == 0 else float(value)).hex()}
         return value
     return json.dumps([
-        record["dataset"], record["cell_index_rev"], record["column"], record["name"],
+        record["dataset"], record["column"], record["name"],
         record["value_type"], parent, sorted(record["scope"]),
         [[key, number(value)] for key, value in sorted(record["changes"].items())],
     ], ensure_ascii=False, separators=(",", ":"))
 
 
-def materialize(records, context):
-    """Return all leaf versions, preserving sibling forks and exact row identities."""
+def materialize(records, context, *, strict=False):
+    """Project valid lineages onto loaded cells; quarantine errors, never lose records.
+
+    Dataset identity vouches for external cells; their membership cannot be checked
+    by a subset bundle. Locally created edits use strict loaded-cell validation.
+    """
     validate_context(context)
-    pending, definitions = {}, {}
+    pending, definitions, errors, rejected = {}, {}, [], set()
+    def reject(record_id, column, reason):
+        if record_id is None or record_id not in rejected:
+            if record_id is not None:
+                rejected.add(record_id)
+            errors.append({"column": column, "records": [record_id], "reason": reason})
     for record in records:
-        validate_record(record, context)
-        definition = (record["name"], record["value_type"])
-        if record["column"] in definitions and definitions[record["column"]] != definition:
-            raise ValueError("column ID reused with different name/type: " + record["column"])
-        definitions[record["column"]] = definition
+        try:
+            validate_record(record, context, allow_external=True)
+        except (ValueError, TypeError) as exc:
+            identity = record if isinstance(record, dict) else {}
+            reject(identity.get("id") if isinstance(identity.get("id"), str) else None,
+                   identity.get("column"), str(exc))
+            continue
+        definitions.setdefault(record["column"], set()).add((record["name"], record["value_type"]))
         if record["id"] in pending and pending[record["id"]] != record:
-            raise ValueError("record ID reused with different content: " + record["id"])
+            reject(record["id"], None, "record ID reused with different content")
         pending[record["id"]] = record
+    for record in pending.values():
+        if len(definitions[record["column"]]) > 1:
+            reject(record["id"], record["column"], "column ID reused with different name/type")
+    all_records = dict(pending)
+    pending = {key: r for key, r in pending.items() if key not in rejected}
     aliases, nodes, signatures, operations = {}, {}, {}, {}
     while pending:
         progressed = False
-        for record_id in sorted(list(pending)):
+        for record_id in sorted(list(pending), key=lambda key: (publication_time(pending[key]["at"]), key)):
             record = pending[record_id]
             raw_parent = record["parent"]
+            if raw_parent in rejected:
+                reject(record_id, record["column"], "quarantined ancestor")
+                del pending[record_id]
+                progressed = True
+                continue
             if raw_parent is not None and raw_parent not in aliases:
                 continue
             parent = aliases.get(raw_parent)
             if parent is not None:
                 prior = nodes[parent]["record"]
                 if any(record[k] != prior[k] for k in ("column", "name", "value_type")):
-                    raise ValueError("parent column/name/type mismatch: " + record_id)
+                    reject(record_id, record["column"], "parent column/name/type mismatch")
+                    del pending[record_id]
+                    progressed = True
+                    continue
             signature = semantic_key(record, parent)
             operation = record["operation"]
-            if operation in operations and operations[operation] != signature:
-                raise ValueError("operation ID reused with different edit: " + operation)
-            operations[operation] = signature
+            operations.setdefault(operation, []).append((record_id, signature))
             canonical = signatures.get(signature)
             if canonical is None:
                 canonical = record_id
@@ -83,18 +107,35 @@ def materialize(records, context):
             del pending[record_id]
             progressed = True
         if not progressed:
-            raise ValueError("missing parent or cycle: " + ", ".join(sorted(pending)))
+            for record_id, record in pending.items():
+                reject(record_id, record["column"], "missing parent or cycle")
+            break
+    for edits in operations.values():
+        if len({signature for _, signature in edits}) > 1:
+            for record_id, _ in edits:
+                reject(record_id, all_records[record_id]["column"], "operation ID reused with different edit")
+    # Include descendants and semantic aliases of a quarantined revision.
+    changed = True
+    while changed:
+        changed = False
+        for record_id, record in all_records.items():
+            if record_id not in rejected and (record["parent"] in rejected or aliases.get(record_id) in rejected):
+                reject(record_id, record["column"], "quarantined ancestor or alias")
+                changed = True
+    nodes = {key: node for key, node in nodes.items() if key not in rejected}
+    aliases = {key: value for key, value in aliases.items() if key not in rejected}
     parents = {node["parent"] for node in nodes.values()}
     def lineage(node):
-        path = [node["record"]["id"]]
+        path = [(publication_time(node["record"]["at"]), node["record"]["id"])]
         while node["parent"] is not None:
             node = nodes[node["parent"]]
-            path.append(node["record"]["id"])
+            path.append((publication_time(node["record"]["at"]), node["record"]["id"]))
         return tuple(reversed(path))
     tips = sorted((node for key, node in nodes.items() if key not in parents),
-                  key=lambda node: (node["record"]["column"], lineage(node)))
+                  key=lineage)
     reserved = {node["record"]["name"] for node in tips}
     used, columns = set(), []
+    loaded = {obs for ids in context["scenes"].values() for obs in ids}
     for node in tips:
         record = node["record"]
         name, suffix = record["name"], 2
@@ -106,12 +147,16 @@ def materialize(records, context):
         columns.append({"column": record["column"], "revision": record["id"],
                         "name": name, "base_name": record["name"],
                         "value_type": record["value_type"],
-                        "values": dict(sorted(node["values"].items()))})
-    return {"columns": columns, "aliases": dict(sorted(aliases.items()))}
+                        "values": {key: value for key, value in sorted(node["values"].items()) if key in loaded},
+                        "out_of_scope": sum(key not in loaded for key in node["values"])})
+    errors.sort(key=lambda error: (error["records"][0] or "", error["reason"]))
+    if strict and errors:
+        raise ValueError("; ".join(error["reason"] + ": " + str(error["records"][0]) for error in errors))
+    return {"columns": columns, "aliases": dict(sorted(aliases.items())), "errors": errors}
 
 
 def encode_record(record, context):
-    validate_record(record, context)
+    validate_record(record, context, allow_external=True)
     payload = json.dumps(record, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     return json.dumps({"contract": "dasv.file", "version": 1, "payload": payload,
                        "sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest()},
@@ -128,7 +173,7 @@ def decode_record(text, context):
         raise ValueError("record payload must be text")
     if hashlib.sha256(envelope["payload"].encode("utf-8")).hexdigest() != envelope["sha256"]:
         raise ValueError("record integrity check failed")
-    return validate_record(json.loads(envelope["payload"]), context)
+    return validate_record(json.loads(envelope["payload"]), context, allow_external=True)
 
 
 def write_record(store, record, context):

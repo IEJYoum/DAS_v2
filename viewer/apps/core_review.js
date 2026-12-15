@@ -6,7 +6,7 @@
     if (!request) throw new Error('No request supplied. Launch this core host through viewer.pilot.');
     const publications = [];
     const engine = DASV.createSession(request.context, {
-      records: request.records || [], snapshot: request.snapshot || null,
+      records: request.records || [], snapshot: request.snapshot || null, errors: request.errors || [],
       publish: async records => {
         publications.push(records);
         return {status: 'publication_requested', ids: records.map(r => r.id)};

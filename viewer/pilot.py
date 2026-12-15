@@ -1,6 +1,6 @@
 """Headless core pilot. No permission dialog, old viewer, or web server.
 
-python -m viewer.pilot --request REQUEST.json --store STORE --out RESULT.json
+python -m viewer.pilot --bundle BUNDLE --request REQUEST.json --store STORE --out RESULT.json
     [--session SESSION.json] [--browser PATH]
 
 This first batch supports label/session/save operations, not image capture/mail.
@@ -51,7 +51,7 @@ def browser_request(request, *, browser=None, timeout=60):
         script = "window.DASV_REQUEST = JSON.parse(" + json.dumps(payload, ensure_ascii=False).replace("</", "<\\/") + ");\n"
         (root / "request.js").write_text(script, encoding="utf-8")
         completed = subprocess.run([
-            browser, "--headless", "--disable-gpu", "--no-first-run", "--allow-file-access-from-files",
+            browser, "--headless", "--disable-gpu", "--no-first-run",
             "--user-data-dir=" + str(root / "browser-profile"), "--dump-dom", "--virtual-time-budget=10000",
             (root / "index.html").as_uri(),
         ], capture_output=True, encoding="utf-8", errors="replace", timeout=timeout,
@@ -62,13 +62,28 @@ def browser_request(request, *, browser=None, timeout=60):
         return json.loads(html.unescape(match.group(1)))
 
 
-def _execute_session(request, store, *, session_path=None, browser=None):
-    required = {"contract", "version", "context", "records", "commands"}
+def load_context(bundle):
+    """Bundle owns identity/scope; a command request never copies its cell index."""
+    if bundle is None:
+        raise ValueError("pilot requires an explicit bundle")
+    path = Path(bundle)
+    index = json.loads((path / "index.json" if path.is_dir() else path).read_text(encoding="utf-8"))
+    if (not isinstance(index, dict) or set(index) != {"contract", "version", "context", "scenes", "capabilities"}
+            or index["contract"] != "dasv.bundle" or type(index["version"]) is not int or index["version"] != 1):
+        raise ValueError("invalid bundle index contract")
+    context = validate_context(index["context"])
+    if not isinstance(index["scenes"], dict) or set(index["scenes"]) != set(context["scenes"]):
+        raise ValueError("bundle scene index differs from context")
+    return context
+
+
+def _execute_session(request, store, *, bundle=None, session_path=None, browser=None, strict=False):
+    required = {"contract", "version", "commands"}
     if not isinstance(request, dict) or set(request) != required or request["contract"] != "dasv.pilot" or type(request["version"]) is not int or request["version"] != 1:
         raise ValueError("invalid pilot request contract")
-    context = validate_context(request["context"])
-    if not isinstance(request["records"], list) or not isinstance(request["commands"], list):
-        raise ValueError("pilot records/commands must be arrays")
+    context = load_context(bundle)
+    if not isinstance(request["commands"], list):
+        raise ValueError("pilot commands must be an array")
     for command in request["commands"]:
         if not isinstance(command, dict) or not {"name", "args", "operation"} <= set(command) <= {"name", "args", "operation", "dryRun"}:
             raise ValueError("invalid command request fields")
@@ -76,21 +91,28 @@ def _execute_session(request, store, *, session_path=None, browser=None):
         if "dryRun" in command and type(command["dryRun"]) is not bool:
             raise ValueError("dryRun must be boolean")
     disk = load_store(store, context)
-    if disk["errors"]:
-        raise ValueError("store contains invalid committed records: " + str(disk["errors"]))
-    current = request["records"] + disk["records"]
+    diagnostics = list(disk["errors"])
+    current = disk["records"]
     snapshot = None
     if session_path and Path(session_path).exists():
         snapshot = json.loads(Path(session_path).read_text(encoding="utf-8"))
-        if not isinstance(snapshot, dict) or not isinstance(snapshot.get("committed"), list):
+        if (not isinstance(snapshot, dict) or not isinstance(snapshot.get("committed"), list)
+                or not isinstance(snapshot.get("pending"), list)):
             raise ValueError("invalid saved session")
-        snapshot["committed"] += current
+        disk_ids = {r["id"] for r in current}
+        missing = [r for r in snapshot["committed"] if not isinstance(r, dict) or r.get("id") not in disk_ids]
+        if missing:
+            diagnostics.append({"reason": "previously committed records missing from store; retained as pending for explicit save",
+                                "records": [r.get("id") if isinstance(r, dict) else None for r in missing]})
+            snapshot["pending"].extend(missing)
+        snapshot["committed"] = current
         current = snapshot["committed"] + snapshot["pending"]
-    materialize(current, context)
-    if snapshot is not None:
-        snapshot["committed"] = list({r["id"]: r for r in snapshot["committed"]}.values())
-    current = list({r["id"]: r for r in current}.values())
-    result = browser_request({**request, "records": current, "snapshot": snapshot}, browser=browser)
+    materialize(current, context, strict=strict)
+    if strict and diagnostics:
+        raise ValueError("store errors: " + str(diagnostics))
+    # Do not deduplicate conflicting IDs before the browser can quarantine them.
+    result = browser_request({**request, "context": context, "records": current,
+                              "snapshot": snapshot, "errors": diagnostics}, browser=browser)
     if "snapshot" not in result:
         return result
     receipts, written = [], {}
@@ -118,7 +140,6 @@ def _execute_session(request, store, *, session_path=None, browser=None):
                 outcome["status"] = "written" if len(matching) == len(outcome["ids"]) and all(r["status"] != "failed" for r in matching) else "partial_failure"
                 if outcome["status"] == "partial_failure":
                     entry["ok"] = False
-    state["committed"] = list({r["id"]: r for r in state["committed"]}.values())
     for entry in result["commands"]:
         updated = next((e for e in state["history"] if e["n"] == entry["n"]), None)
         if updated is not None:
@@ -128,19 +149,22 @@ def _execute_session(request, store, *, session_path=None, browser=None):
     result["receipts"] = receipts
     result["store_pending"] = disk["pending"]
     result["saved_state"] = materialize(state["committed"] + state["pending"], context)
+    result["errors"] = diagnostics + result["saved_state"]["errors"]
+    result["error_count"] = len(result["errors"])
+    result["degraded"] = bool(result["errors"])
     if session_path:
         atomic_write_json(session_path, state)
     return result
 
 
-def execute(request, store, *, session_path=None, browser=None):
+def execute(request, store, *, bundle=None, session_path=None, browser=None, strict=False):
     """One owner per mutable pilot snapshot; shared records remain lock-free.
 
     Refuse a competing process rather than overwrite its unsaved session state.
     Crash-left reservations require explicit recovery, never automatic stealing.
     """
     if session_path is None:
-        return _execute_session(request, store, browser=browser)
+        return _execute_session(request, store, bundle=bundle, browser=browser, strict=strict)
     path = Path(session_path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     reservation = path.with_name(path.name + ".busy")
@@ -149,7 +173,7 @@ def execute(request, store, *, session_path=None, browser=None):
     except FileExistsError:
         raise ValueError("pilot session is busy or needs explicit recovery: " + str(path))
     try:
-        return _execute_session(request, store, session_path=path, browser=browser)
+        return _execute_session(request, store, bundle=bundle, session_path=path, browser=browser, strict=strict)
     finally:
         reservation.rmdir()
 
@@ -157,14 +181,16 @@ def execute(request, store, *, session_path=None, browser=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--request", required=True)
+    parser.add_argument("--bundle", required=True)
     parser.add_argument("--store", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--session")
     parser.add_argument("--browser")
+    parser.add_argument("--strict", action="store_true", help="Fail on any store/lineage error instead of operating on healthy columns")
     args = parser.parse_args(argv)
     try:
         result = execute(json.loads(Path(args.request).read_text(encoding="utf-8")),
-                         args.store, session_path=args.session, browser=args.browser)
+                         args.store, bundle=args.bundle, session_path=args.session, browser=args.browser, strict=args.strict)
     except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
         result = {"ok": False, "error": str(exc)}
     atomic_write_json(args.out, result)
