@@ -60,7 +60,8 @@ point. prefab_recipes/proof_zscore_boxplot.json shows load -> nested processing
   context. Relative paths generally use the active project, not the recipe's
   directory; loading another project can change that context.
 - Use ordinary JSON. Variables, interpolation, includes and recipe references
-  are not framework features. A requested operation marked replayable:false
+  are not framework features. JSON has no comments: put one in an optional
+  "note" string on any step; --check accepts it and runs never read it. A requested operation marked replayable:false
   needs a port; inventing an ID/answer will not make it executable.
 
 Check, then execute when the task calls for it

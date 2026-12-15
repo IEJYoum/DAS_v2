@@ -204,9 +204,11 @@ def check(recipe, *, project=None, interactive=False, menus=None, menu_id="home"
             if not isinstance(row, dict) or not isinstance(row.get("do"), str):
                 errors.append(f"{where}: expected an object with a string 'do'")
                 continue
-            unknown = set(row) - {"do", "with", "steps", "legacy_args", "source"}
+            unknown = set(row) - {"do", "with", "steps", "legacy_args", "source", "note"}
             if unknown:
                 errors.append(f"{where}: unknown step fields: {sorted(unknown)}")
+            if "note" in row and not isinstance(row["note"], str):
+                errors.append(f"{where}: note must be a string (a comment; never executed)")
             if "source" in row and not isinstance(row["source"], dict):
                 errors.append(f"{where}: source must be an object with recipe provenance")
             action = entries.get(row["do"])

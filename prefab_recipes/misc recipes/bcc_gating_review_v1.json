@@ -1,0 +1,75 @@
+{
+  "name": "bcc_gating_review_v1",
+  "description": "BCC liver/lung test ROIs (31 ROIs, 406,686 cells in her Classified_CSV). Features are threshold-relative: <marker>_log2gate = log2(CellProfiler mean / her V4 threshold for that ROI), so 0 = her gate in every ROI; values below threshold/1024 are clipped to -10 (exact zeros). Triplets (built before this recipe, because data editing imports are not replayable): bcc_v1_gate = 22 log2gate columns + her labels ('class'), CNN tree labels (predicted_*), Maxey matrix labels; bcc_v1_gate_conf = the same + CNN path_score and per-node probabilities. Per-class plots repeat over the CNN call (predicted_class) and include the cells where she agrees, so no her-label permutations are needed. Order: UMAP on gate features only (before confidence), then confidence-triplet histograms, ROI and matrix barplots, sorted heatmaps and pseudoimages per CNN class, then whole-dataset pseudoimages colored by her label and by the CNN call.",
+  "steps": [
+    {
+      "note": "controler.startup_load_prepared_data: gate-relative features only, no CNN confidence columns",
+      "do": "home.load_prepared_data",
+      "with": {"folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet", "stem": "bcc_v1_gate"}
+    },
+    {
+      "note": "UMAP per CNN class: one embedding per predicted_class group, colored by each category below (plus one highlight PNG per category value)",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\v1\\A_umap_by_cnn_class",
+        "repeat_column": "predicted_class",
+        "key_strings": [],
+        "categories": ["class", "Primary Celltype: Matrix", "Immune Subtype: Matrix", "slide_scene", "CD163_func", "CCR2_func", "HLAII_func"],
+        "autoclean": "n"
+      },
+      "steps": [
+        {"note": "IFvisualization2.showUmap -> support/embedding_utils.compute_embedding (umap-learn); features z-scored first", "do": "ifv.embedding", "with": {"method": "umap", "normalize": "y"}}
+      ]
+    },
+    {
+      "note": "controler.startup_load_prepared_data: same cells + CNN confidence (path_score, prob_<model>_<class>; 0 where a node was not reached)",
+      "do": "home.load_prepared_data",
+      "with": {"folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet", "stem": "bcc_v1_gate_conf"}
+    },
+    {
+      "note": "Per CNN class, grouped by her label: histograms of every feature (0 = her gate), her labels per ROI, sorted heatmap, pseudoimages",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\v1\\B_by_cnn_class",
+        "repeat_column": "predicted_class",
+        "key_strings": [],
+        "categories": ["class"],
+        "autoclean": "n"
+      },
+      "steps": [
+        {"note": "IFvisualization2.hist: one PNG per feature (22 log2gate + path_score + 12 probabilities), one curve per her label; summary lists quartiles per label", "do": "ifv.hist"},
+        {"note": "IFvisualization2.barplot: x = ROI, stacks = her label (are disagreements concentrated in some ROIs?)", "do": "ifv.barplot", "with": {"bin_columns": ["slide_scene"], "dendrogram": "n"}},
+        {"note": "IFvisualization2.sortedMap: cells sorted by her label; features z-scored", "do": "ifv.annotation_sorted", "with": {"layers": [], "normalize": "y", "manual_order": "n"}},
+        {"note": "IFvisualization2.spatialLite: one pseudoimage per ROI of this CNN class's cells, colored by her label (centroid dots)", "do": "ifv.spatial", "with": {"colors": [], "size_multiplier": 1.0, "outlines": "n"}}
+      ]
+    },
+    {
+      "note": "Per CNN class: Maxey matrix label (default matrices; third opinion for immune / epithelial / stromal) within each of her labels",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\v1\\C_matrix_by_cnn_class",
+        "repeat_column": "predicted_class",
+        "key_strings": [],
+        "categories": ["Primary Celltype: Matrix"],
+        "autoclean": "n"
+      },
+      "steps": [
+        {"note": "IFvisualization2.barplot: x = her label, stacks = Maxey primary celltype", "do": "ifv.barplot", "with": {"bin_columns": ["class"], "dendrogram": "n"}}
+      ]
+    },
+    {
+      "note": "Whole dataset: one pseudoimage per ROI colored by her label, and one colored by the CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\v1\\D_pseudoimages_all",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": ["class", "predicted_class"],
+        "autoclean": "n"
+      },
+      "steps": [
+        {"note": "IFvisualization2.spatialLite (centroid dots)", "do": "ifv.spatial", "with": {"colors": [], "size_multiplier": 1.0, "outlines": "n"}}
+      ]
+    }
+  ]
+}
