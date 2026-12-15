@@ -60,6 +60,7 @@ or a missing column stays quarantined as you have it.
   4. ROI and threshold apps at approximate parity, using commands/records.
   5. Folder writer for human saves.
 
+
 --------------------------------------------------------------------------
 3. DAS BOUNDARY (user, binding; supersedes plan sections 0, 9 and 11 where they differ)
 --------------------------------------------------------------------------
@@ -69,65 +70,61 @@ The user's words:
   this point. User checks mail to get input from Viewer, user decides whether to
   save/overwrite, no new solutions on this side until there's actually a need for
   them. We're here to update the viewer."
+Clarified:
+  "It's fine if we change the format it reads but we're not here to re-engineer DAS
+  or design new functionality ... No new features, not no changes."
 
-So, with zero DAS-side changes:
-  - No new DAS entries.
-  - No native record protocol in DAS, and no record reader there.
-  - No DAS "accept into live session" operation.
-  - No DAS -> viewer mail, no presence.
-  Strike these from the plan:
-    section 0: "no ... legacy CSV converter", as it applies to DAS input;
-    section 9: "DAS acceptance updates its live triplet session", "New DAS
-      integration will adopt the native record protocol";
-    section 11: "connect native mail both ways through explicit DAS entries",
-      "registered recipe/DS pilot actions".
-  At cutover, the only DAS change is the one that already existed in the plan:
-  pointing the viewer-build entry at the new builder.
+The rule: DAS may change where the viewer rework needs it, for example its mail
+reader for a new format. DAS gets no NEW FEATURES, and is not re-engineered to suit
+new viewer-side ambitions.
 
-The viewer -> DAS output is exactly what DAS reads TODAY.
-  a. Annotation mail (DAS: Main Menu "home.roi_mailbox", IFA._check_and_ingest_roi_mailbox):
-     - Folder: the project mailbox, resolved as DAS does in
-       IFA._resolve_roi_mailbox_dir. That is project config value roi_mailbox_dir if
-       set, else <project_root>/_roi_mailbox. The viewer is built knowing this path
-       and the user can reconfigure it.
-     - Filename: must match ifa_roi_patch*.csv. Use unique names,
-       ifa_roi_patch_<UTC yyyymmddThhmmssmmmZ>_<writer id>.csv, not the next number.
-       IFA._roi_mailbox_sort_key orders non-numeric suffixes after numbered files and
-       sorts them lexically, so the timestamp prefix keeps new files in time order.
-       This avoids the old numbering race without touching DAS.
-     - Content (IFA._apply_roi_mailbox_csv_to_obs):
-         UTF-8 CSV with header column,index,label;
-         EXACTLY ONE target column per file;
-         index = exact obs index string (DAS strips whitespace);
-         label = text (DAS applies str());
-         last row wins for a repeated index.
-     - Send what the old viewer sent for a save (the edited cells' assignments). Check
-       visu_html_functions7's export for how it encoded unset/blank, and match it;
-       don't invent new semantics.
-     - Written via:
-         the folder grant (atomic createWritable) for humans;
-         the download fallback (same file, the user moves it);
-         the Python writer for agents (temp + rename).
-  b. Threshold updates (DAS: "home.threshold_updates",
-     controler.import_study_threshold_updates):
-     - The user types the paths of update CSVs. DAS merges them into
-       resources/studythresholds.csv via support.study_thresholds.
-     - The viewer writes an update CSV in the format
-       support.study_thresholds.read_study_threshold_csv reads, into its own folder
-       or the mailbox (or as a download).
-     - The viewer must NOT write resources/studythresholds.csv itself; the old
-       helper's /study_threshold route did. DAS owns that file.
+Out of scope (new DAS functionality); strike these from the plan:
+  - DAS "accept into live session" as a new operation, and live updates of DAS
+    memory;
+  - DAS -> viewer mail or push;
+  - presence and connected status;
+  - new DAS menu entries, recipe/DS pilot actions and receipts;
+  - plan section 9 "DAS acceptance updates its live triplet session";
+  - plan section 11 "connect native mail both ways through explicit DAS entries" and
+    "registered recipe/DS pilot actions".
 
-The viewer's own files are unchanged by this: the immutable record store, sessions,
-selection pins and built table/geometry/image chunks stay as designed. Mail to DAS is
-an EXPORT of materialized values in the formats above. Records stay the viewer's
-internal truth.
+The workflow stays as today:
+  1. The viewer writes mail.
+  2. The user runs DAS Check Mail (home.roi_mailbox).
+  3. DAS applies the mail to obs.
+  4. The user decides whether to save or overwrite.
+  Thresholds keep the same pattern (home.threshold_updates). At cutover, the DAS
+  viewer-build entry points at the new builder.
 
-Getting new DAS columns into the viewer: a table-only rebuild (viewer.columns, no
-images or geometry). That already exists; nothing more for now.
+Mail format: your choice, but take the cheapest route that keeps that workflow.
+  - Default: keep DAS's current reader and write what it reads (zero DAS change):
+      - folder: the project mailbox, resolved as IFA._resolve_roi_mailbox_dir does
+        (project config roi_mailbox_dir, else <project_root>/_roi_mailbox);
+      - name: ifa_roi_patch_<UTC yyyymmddThhmmssmmmZ>_<writer id>.csv;
+          the unique name avoids the old next-number race;
+          IFA._roi_mailbox_sort_key sorts non-numeric suffixes after numbered files,
+          lexically, so the timestamp keeps time order;
+      - content: UTF-8 header column,index,label; exactly one column per file; exact
+        obs index; text label; last row wins (IFA._apply_roi_mailbox_csv_to_obs);
+      - semantics: what the old viewer sent for a save. Match its encoding of
+        blank/unset; don't invent new semantics.
+  - If the viewer genuinely needs more (several columns per file, typed values),
+    changing the DAS mail reader is allowed. Keep it a small reader change behind
+    the same Check Mail action and the same user decision, not a new DAS workflow.
+Thresholds: write an update CSV that support.study_thresholds.read_study_threshold_csv
+reads, into the viewer's own folder or the mailbox (or as a download). The user
+imports it through home.threshold_updates. The viewer does not write
+resources/studythresholds.csv itself, as the old helper's /study_threshold route did;
+it writes only to the mailbox and its own files.
 
-This also removes work: the mail contract, the DAS-facing parts of C5, presence, the
-DAS acceptance receipts and the native mail tests are not needed. Keep the viewer's
-mail output small: one writer function per format, with golden files checked against
-IFA._apply_roi_mailbox_csv_to_obs and read_study_threshold_csv. The tests may import
-those readers, but must not modify them.
+Writers: the folder grant (atomic createWritable) for humans, the download fallback
+(same file), and the Python writer for agents (temp + rename).
+
+The viewer's own files are unchanged by this: the record store, sessions, pins and
+built table/geometry/image chunks stay as designed. Mail to DAS is an EXPORT of
+materialized values. New DAS columns reach the viewer by a table-only rebuild
+(viewer.columns), which already exists.
+
+This removes work: the two-way native mail contract, presence, DAS acceptance
+receipts and their tests. Keep mail output to one writer function per format, with
+golden files checked against DAS's actual reader.
