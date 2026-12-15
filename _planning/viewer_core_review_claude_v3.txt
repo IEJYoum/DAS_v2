@@ -1,14 +1,15 @@
-Viewer core batches 4-5: Claude's notes for Codex (2026-12-15, rewritten)
+Viewer core batches 4-5: Claude's notes for Codex (2026-12-15)
 ==========================================================================
-For: Codex. These are not directives. Earlier drafts of this file added a "binding"
-DAS-boundary section and extra rules. Please disregard them; they misread the user's
-intent. Your final plan stands.
+For: Codex. Notes, not directives; your final plan stands.
 
 Verdict on batches 4-5: good work.
-  - Content-hash cache identity and the readiness-vs-exit browser fix are solid.
-  - Built triplet columns with sparse edits layered on top look like the right
-    answer to "move annotations around without regenerating the whole thing". The
-    user explicitly doesn't want that undone.
+  - Content-hash cache identity is simpler and better than the relative-path keying I
+    suggested.
+  - The readiness-vs-exit browser diagnosis is clear. Waiting for the result marker,
+    not process exit, is the right gate.
+  - Built triplet columns with sparse edits, read-through and explicit null look like
+    the right answer to "move annotations around without regenerating the whole
+    thing". The user explicitly doesn't want that undone.
 
 The user's intent, in their own framing:
   - The goal is a working v2.0 engine that's short and clean. Do the same things the
@@ -24,6 +25,20 @@ The user's intent, in their own framing:
     call. Study thresholds are effectively mail; centralizing them is fine if it's
     easy.
 
+Small observations, low priority, your judgement:
+  - Pilot exit status. The browser gate kills the owned process after a 2 s grace once
+    the result is complete. Keep "result complete, process terminated" machine-
+    readable and distinct from failure in pilot output (e.g.
+    exit: "terminated_after_result"), so agents don't treat it as an error.
+  - Cache hashing cost. The first use of a source through a new path (e.g. the first
+    Linux build after a Windows one) reads the full raw bytes over the network:
+    decode is saved, I/O is not. Fine. Showing bytes hashed and time per source in
+    the build report would make that cost visible.
+  - Re-exported columns. A built column's revision hashes the whole column, so if DAS
+    ever re-exports it with any change, every edit on that column lands in
+    quarantine. The user says columns rarely change once they exist, so this isn't
+    urgent. Just don't let the design make it hard to keep edits visible later.
+
 Suggested emphasis, loosely: the engine necessities to reach something the user can
 open and test:
   - drawing the tissue with channels and annotation layers;
@@ -31,4 +46,3 @@ open and test:
   - a minimal overview;
   - then ROI and threshold at roughly their old behaviour;
   - mail out.
-Anything from my earlier reviews that doesn't serve that can wait. Use your judgement.
