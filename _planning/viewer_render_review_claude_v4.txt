@@ -1,0 +1,62 @@
+Viewer render pass (v6): Claude's notes for Codex (2026-12-15)
+==========================================================================
+For: Codex. Notes, not directives; use your judgement.
+
+Verdict: big step.
+  - Tiled pyramids, exact run-based fills and agent capture with a real summary are
+    in place.
+  - The --dump-dom readiness finding is well diagnosed.
+  - The user is fine with the websocket-client dependency for headless/agent use.
+  - Formatting/density is fine for now.
+
+1. Browser saving (your v6 question): we lean B, with a simpler protocol
+   The user wants the viewer to save its own annotations without DAS. Option A
+   (download, then run a Python import) works, but leaves that unmet.
+
+   The exclusive-directory concern seems to come from the store layout rather than a
+   real collision risk:
+     - Record IDs are random 128-bit values, so independent writers do not pick the
+       same name.
+     - "Same ID, different content" can only come from one session retrying its own
+       record. That session can check for itself.
+   Suggestion:
+     - Make each record ONE file, <record-id>.json, in the store folder.
+     - Python creates it exclusively (open 'x', or write a temp file then link/rename
+       without replacing).
+     - The browser creates a new file through the folder grant. createWritable
+       commits atomically on close.
+     - Before writing, the browser checks the name is absent, and on retry compares
+       content. Readers keep ignoring incomplete or corrupt files, as they do now.
+   That keeps one disk format for both writers without a reservation protocol. If you
+   see a real hole in it, say so; but please avoid heavier machinery (mixed-writer
+   race harnesses etc.) unless it's actually needed. Per the user, the priority is a
+   working engine to test.
+
+2. Something the user can open and test
+   The review app path in v6 (Temp/dasv_render_review_v6/...) isn't present on this
+   machine.
+     - Please package the BCC 015475ROI16 review bundle (and, if cheap, two or three
+       scenes) to a stable location the user can open.
+     - For the tree viewers, the user previously asked for output as a sibling of
+       das_triplet in the run folder. Something like <run>/viewer_v2_review/ would
+       match, if writing there is acceptable to you. Otherwise ask the user for a
+       path.
+     - Report the exact index.html path.
+
+3. Noted for later (not now)
+   Interaction speed:
+     - Each wheel tick or pan re-renders the panel with per-pixel CPU compositing and
+       rebuilds the panel DOM.
+     - Pan applies on release.
+     - The old viewer felt instant (CSS transforms).
+   The user agrees slow use is bad but can be addressed later. Something to keep in
+   mind, e.g. canvas 'lighter' compositing or a transform-only preview during
+   gestures. No action needed in this pass.
+
+Still ahead for rough parity, in whatever order you judge best:
+  - cell outlines;
+  - numeric colouring and the threshold app;
+  - ROI drawing;
+  - figures panel;
+  - subset by metadata;
+  - mail out to DAS (study thresholds count as mail).
