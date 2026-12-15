@@ -1,0 +1,453 @@
+Viewer engine: handoff from Claude to Codex (revised 2026-12-15)
+==========================================================================
+For: Codex, before drafting the final viewer engine plan.
+
+You already have:
+  CODEX_v0.txt
+  CODEX_v0.1.txt
+  viewer_engine_plan_claude_v0.txt
+
+New with this note:
+  - the user's decisions since v0.1;
+  - what the two plans already agree on;
+  - facts checked since v0.1;
+  - the contracts to pin down;
+  - a lossless cell-geometry proposal;
+  - a section on agent operability, which the user calls a main feature;
+  - a revised JS backbone: _planning/viewer_engine_backbone_claude_v0.2.js.
+
+Please weigh section 6 (agents) heavily. The user wants agents to be able to:
+  - pilot this tool: manually annotate cells, set thresholds, run blinded tiebreaks;
+  - read everything a human sees, through simple tool calls.
+Wherever the plan has a choice, ask: "can an agent do this without a mouse, and see
+the result without guessing?"
+
+--------------------------------------------------------------------------
+1. USER DECISIONS (binding; quoted where wording matters)
+--------------------------------------------------------------------------
+Standing:
+  - Delivery as today: an HTML folder opened from disk in a browser on any computer,
+    built on Windows or Linux.
+  - Current FUNCTIONALITY is right; the architecture is not. "We're not here to reinvent
+    functionality." Do not build into the old viewer. The Python side may be reworked.
+  - Start from the engine's core functions, not a spike. Cosmetic regressions may wait;
+    wrong cell IDs, labels or geometry block release (v0.1's reading; keep it).
+  - "Masks themselves should become cheap - a list of cell indexes."
+  - DAS stays pip-installable. The viewer adds no toolchain DAS users need.
+  - Large-study scaling is welcome but secondary.
+
+Saving and communication (supersedes the earlier "download only" answer):
+  - "I want the viewer to sorta run DAS-lite in a way that DAS can talk to."
+    Without a DAS session, the user can save and load annotations, and the viewer
+    updates itself on load.
+  - DAS owns the triplet. The viewer owns its own files and updates them when the user
+    saves edits or checks mail.
+  - Communication is optional and mail-like, but "faster, richer, still user-opened
+    mail":
+      - launch DAS and the viewer independently, in either order, and connect them;
+      - send annotations from the viewer live into DAS memory, and from DAS into the
+        viewer;
+      - DAS can push new annotations to the viewer through the mailbox.
+  - "Check mail" is a button: DAS already has one in its home menu; the viewer gets one
+    at the top left. Mail is not applied without the user opening it.
+  - The viewer is generated knowing its project mailbox, and the user can reconfigure
+    it. A DAS project starts knowing its viewers, for easy launch.
+  - "I want to remove the need to re-cook viewers every time I add an annot."
+  - Multi-user: several people may have the same files open and edit one durable
+    store. Others pick up changes when they next read from disk. No smooth multi-user
+    features are needed, but it must not "catch fire".
+      Rule: "take the union of their cols (with non-duplicates incremented)". Two
+      different versions of a column named X become X and X_2.
+  - User state and disk truth are independent: state reads from disk and submits
+    updates to disk, as DAS already works. "Where possible share gears", so that
+    smooth multi-user could later be patched in one spot for DAS and the viewer alike.
+
+Other answers:
+  - Build step: "Not seeing what we'd gain." Claude's analysis (agreed): a JS build
+    would do five things.
+      1-2. Concatenate files and convert ES modules to classic scripts. Python can do
+           this at bundle time.
+      3.   Pull in npm packages. We have none.
+      4.   Compile TypeScript. Its real gain, type-checking the contracts, can come from
+           JSDoc types plus an optional `tsc --noEmit`, without changing what ships.
+      5.   Minify. Irrelevant for local files.
+    Costs: Node on every build machine, lockfiles, drift between source and built
+    files. Decision: no build step.
+  - Cell shape: "must not lose res", "must match identically". Lossless compression
+    wanted. See section 5.
+  - Apps: "Assume I want 100 more apps, all unspec'd - we want to support arbitrary
+    functionality. Fine to defer the actual apps." ROI / threshold / tiebreak /
+    auto-threshold are design use cases for the API. Building them is deferred; the old
+    viewer stays in service meanwhile.
+  - Commands: an engine command layer (section 6) is "more than OK, this is one of the
+    main features."
+
+--------------------------------------------------------------------------
+2. ALREADY AGREED (both plans; keep)
+--------------------------------------------------------------------------
+  1. One shared engine; independent apps that use only its public API. Nothing is
+     imported from the old monolith.
+  2. Panel = scene + region in scene pixel coordinates + fixed channel slots + layers +
+     camera. One renderer draws the study, a scene, a region or a gallery of cells.
+  3. One serializable view spec. Capture waits for readiness and returns pixels plus a
+     structured summary.
+  4. Bundle: small versioned index; per-scene chunks; numeric columns on demand; real
+     image levels of detail.
+  5. Exact identity: full slide_scene and original obs index strings. Python publishes
+     the (scene, mask label) -> obs row map; the browser infers nothing. Missing XY
+     stays missing; coordinate pairs are filtered jointly; repeated labels across scenes
+     are valid.
+  6. Four parts: Python preparation (explicit inputs, no prompts) / engine / annotation
+     logic / apps plus DAS and recipe callers.
+  7. An annotation-only change never touches images, masks or source discovery.
+  8. Package at DAS_v2/viewer/.
+  9. The audit's known old-viewer bugs (v0.1 section 2) become tests, not parity
+     targets.
+  10. Claude concedes these v0.1 points:
+      - annotations are column values with revisions;
+      - a layer is a reference plus a style, never a second copy of labels;
+      - no Python/JS filter-language pair;
+      - reuse DAS support modules (image_sources, project_config, io_adapter, ...);
+      - move normalization (ensure_channel_asset / norm_cycif, now in
+        visu_html_functions7) into a neutral module that both viewers import;
+      - no line cap.
+
+--------------------------------------------------------------------------
+3. FACTS CHECKED SINCE v0.1
+--------------------------------------------------------------------------
+Browser behaviour for a page opened from disk. Tested 2026-12-15 in headless Chrome and
+headless Edge on Windows:
+  isSecureContext                                  true
+  window.showDirectoryPicker (File System Access)  present
+  navigator.storage.getDirectory                   present
+  DecompressionStream('deflate')                   works (round trip verified)
+  BroadcastChannel, localStorage                   present
+  canvas pixel read of an image file from disk     SecurityError (tainted)
+  canvas pixel read of a data: URL image           works
+Not tested:
+  - an actual folder grant: it needs a human click, so test it manually;
+  - BroadcastChannel across two windows;
+  - Firefox (no showDirectoryPicker: plan for view + download there);
+  - Linux browsers.
+
+The old annotation helper (visualization/roi_mailbox_helper.py), started by IFA.py
+when a viewer opens:
+  - a tiny HTTP server on 127.0.0.1:38765 with three routes:
+      /health
+      /ifa_roi_patch  writes a column,index,label CSV into the mailbox dir as the next
+                      ifa_roi_patch_NNNN.csv
+      /study_threshold  merges threshold values into the study thresholds CSV
+  - It existed only because a page opened from disk cannot write files. Without it,
+    the browser downloaded the CSV.
+  - Flaw: it chooses the next number by reading the highest existing one, so two
+    simultaneous saves can pick the same name and one silently overwrites the other.
+  - Folder grants (File System Access) make it unnecessary for the new viewer.
+    Leave the old copy untouched until cutover.
+
+Asset pool:
+  - _asset_pool sits under the viewer out_root (visu_html_functions7.py:248).
+  - Pan-M v3 re-rendered v2's images because the tree adapter
+    (CLASSIFIER/tree/viewer.py, branch tree-models) gave each run its own out_root.
+  - The new builder should cache by source signature at the data root or the
+    configured viewer root, never per run.
+
+Branch:
+  - codex/viewer-rework-v0 predates tree-models.
+  - The first real input is a tree run: das_triplet plus source masks, e.g. Pan-M v3
+    tree_panm_v3_20261202_205541_059756.
+  - Read those folders as plain inputs; don't import classifier code.
+  - The tree-models triplet convention:
+      obs: discrete labels only: predicted_class, predicted_<task> ('not routed'),
+           predicted_path, predicted_stop_reason, truth_population, split.
+      df:  numbers: prob_<model>_<class> NaN-filled 0, path_score, intensities.
+
+--------------------------------------------------------------------------
+4. STORAGE AND MAIL (one shared mechanism for DAS and the viewer)
+--------------------------------------------------------------------------
+A viewer folder has two parts:
+  built/  Written once by Python: index, images (levels), cells (geometry), the
+          triplet's own columns. Rebuilt only when sources change.
+  store/  The viewer's own durable annotations, as write-once records. Adding an
+          annotation writes here; nothing is re-cooked.
+
+Write-once records (Claude's recommendation over one shared file; the user accepted):
+  - Every save creates a NEW, uniquely named file (time + writer instance id). No file
+    is ever modified.
+  - Reading = the union of all records.
+      - A record carries {name, parent revision}.
+      - Identical content is merged.
+      - Same name and parent with different content: the later record (by time, then
+        id) is read as name_2, then name_3...
+      - Every reader resolves this deterministically, so no locks are needed.
+  - Why not one file: a single file needs read-modify-write, and file locks are
+    unreliable on network shares. Two users saving close together then lose one save
+    silently.
+  - Compaction: any writer may fold records into a snapshot record using the same union
+    rule. That is the single place to upgrade later to smooth multi-user.
+  - Browser writes go through the File System Access API into a granted folder: one
+    click per session, perhaps remembered by Chrome.
+      - Chrome writes through a swap file and moves it into place on close, so a write
+        is atomic.
+      - Python writes a temp file, then renames it.
+  - Without a grant (Firefox, headless, refused permission) the store is READ-ONLY:
+      - the viewer still loads records listed in store/index.js, which any Python
+        writer regenerates from a directory listing (it is a cache, never truth);
+      - edits can still be downloaded.
+
+The mailbox is the same record mechanism in a project folder:
+  - Each message is a record addressed to a recipient (DAS project, viewer id, or *).
+  - "Check mail" (DAS home menu; viewer top-left button) lists unread mail. The user
+    accepts it, which brings the records into session state. Saving then writes them
+    to the receiver's own store (viewer) or into DAS memory/triplet (DAS).
+  - Presence: each running side rewrites its own small presence record every few
+    seconds. The other side can then show "connected", whichever started first.
+  - Richer mail than today's column,index,label CSV:
+      - several columns per message, typed values;
+      - provenance (who, from which view or command);
+      - optional view specs ("look at this") and selections.
+  - Keep a converter to and from the old mailbox CSV so the existing DAS importer and
+    its retention behaviour keep working.
+  - Paths: the browser holds a folder handle, so OS path strings don't matter there.
+    Python resolves the mailbox path through project_config, Windows/Linux
+    translation included. The old helper's docstring flags this.
+
+One contract, two implementations:
+  - a Python store module used by DAS, the builder and agents;
+  - a JS store.js used by the engine;
+  - shared golden fixtures, including the union/rename cases.
+DAS's own saves can adopt the same module later. That is the "shared gears" goal.
+
+--------------------------------------------------------------------------
+5. CELL GEOMETRY: LOSSLESS AND IDENTICAL TO THE MASK
+--------------------------------------------------------------------------
+Proposal: per cell, the exact pixel-edge boundary as a chain code.
+  - A start corner plus unit steps along pixel edges, 2 bits per step (up / down /
+    left / right).
+  - Extra contours for holes, and for cells in several pieces.
+  - Filling the contours (even-odd) reproduces the mask's pixel set exactly, at any
+    zoom.
+
+Layout per scene, flat (CSR-style):
+  offsets: Uint32Array(n+1)
+  steps:   packed bits
+  bbox:    Int32Array(4n)
+  xy:      Float32Array(2n)
+Row i is cell i, so a gallery crop or a hit test is direct indexing. Compress with zlib
+in Python; the browser inflates with DecompressionStream (tested above).
+
+Rough size, to be measured:
+  ~25 bytes per cell before compression, so ~1 MB for the ~45k cells of the largest
+  Pan-M scene. Turn-coding (straight / left / right) plus deflate likely shrinks it
+  further.
+
+Verification, which must fail loudly:
+  - At build time, Python rasterizes every cell back from its code and compares it with
+    the mask. Any mismatch stops the build, naming the scene and cells.
+  - A golden fixture does the same in JS.
+
+Rejected:
+  - parametric shapes: lossy;
+  - SQLite: needs a WebAssembly library;
+  - a label image: now readable via data: URLs, but not cell-addressable and larger;
+  - per-cell run-length encoding: lossless but bigger. A fine fallback if chain code
+    proves awkward.
+
+--------------------------------------------------------------------------
+6. AGENT OPERABILITY (main feature; design for it from pass 1)
+--------------------------------------------------------------------------
+Three rules for the engine, apps and tools:
+  R1 Anything a human can do is a COMMAND.
+  R2 Anything a human can see can be READ, as data and as pixels.
+  R3 Nothing public takes screen coordinates or internal row numbers. Scene pixels
+     (or um) and obs IDs only.
+
+6.1 Commands (operate)
+  - DASV.do(name, args, {dryRun}) -> {ok, result | error, n}.
+  - Registered by the engine and by apps: {args schema, help, run, undo?, preview?}.
+  - Buttons, keys, pointer tools, mail and agents all go through do(). A lasso tool
+    ends by calling do('cells.label', {scene, obs, column, value}), so the gesture and
+    the agent call are the same operation.
+  - The log is visible to humans (a history panel), readable by agents, undoable, and
+    replayable.
+      - A view spec plus a command log reproduces any session.
+      - An agent can see what a human did, and a human can see what an agent did.
+  - inspect() lists every command with its args schema, help text and an example.
+    Discovery is part of the API, not documentation elsewhere.
+  - Dry-run / preview for anything that changes data: counts affected, unknown IDs,
+    conflicts.
+  - Failures come back as structured errors and show in the UI. Never a silent no-op.
+  - Engine commands to start with:
+      view.set, view.panel
+      cells.label (session edit), undo
+      store.save, store.load
+      mail.check, mail.accept, mail.send
+    Apps add theirs (e.g. threshold.set {scene, marker, value}, tiebreak.decide
+    {obs, value}).
+
+6.2 Reading (see)
+  - Every on-screen element registers {kind, describe() -> JSON of exactly what it
+    shows, capture?() -> image}: legend, plot, inbox, history, table, scene title,
+    threshold readout...
+  - DASV.read('*' | ids, {images}) returns the whole screen as data, with images on
+    request. The user's phrase: "every element on the screen gets converted to one
+    tool".
+  - DASV.capture({panels:'all'|[i], scale:'screen'|px-per-scene-px|umPerPx, maxPx,
+    view?, blind?, montage?}) returns all tissue panels at once. Each image carries:
+      - its current region/zoom (or an explicit view) at the requested resolution,
+        rendered off-screen and independent of window size;
+      - per-panel metadata: scene, region in scene pixels, scale, level of detail,
+        channel slots with contrast, layers with column + revision + counts in view,
+        and the obs IDs in view (capped, with a truncated flag).
+    montage:true returns one labelled image instead of an array.
+  - Galleries: capture cells by obs ID at a fixed scale, with labels hidden when
+    blind:true. This is the blinded tiebreak primitive.
+  - Text-only reads must be cheap and complete, so an agent can work without pixels
+    and ask for images only when it needs to look.
+  - Determinism: sampling takes a seed from the view spec and the summary reports it.
+    Ordering is explicit. Caps report truncation.
+
+6.3 Tool calls (the Python pilot)
+  A Python module/CLI (e.g. python -m viewer.pilot ...) gives agents tool calls with
+  JSON in and JSON + PNG paths out:
+    open(bundle, app)
+    inspect()
+    do(cmd, args)
+    read(ids, images)
+    capture(opts)
+    select(scope, predicate)
+    save()
+    mail(...)
+  Transport options; choose in pass 1 by measurement:
+    a. One-shot, zero dependencies (default).
+       - Headless Chrome opens the shell with #view=<spec>&commands=<log>, replays,
+         waits for ready(), and writes read()/capture() results into the DOM. We have
+         already used this method in this repo (--dump-dom, a RESULT_ marker).
+       - The session is the replayable command log, so every call is stateless.
+       - Cost: browser start-up per call (~1-2 s).
+    b. Persistent session over the Chrome DevTools Protocol. Faster interactive loops,
+       but Python needs a websocket client or Playwright (a dependency). Optional
+       extra, not core.
+    c. Co-pilot over the mailbox, no dependencies. An agent mails a command log or view
+       spec to a viewer a human has open. The human accepts it (user-opened mail), and
+       both watch the same session; the viewer can mail back read()/capture() results.
+  Saving from headless: a headless browser cannot get a folder grant. So the pilot
+  takes DASV.pending() (unsaved records) and writes them through the Python store
+  module. Same records, same union rules. Agents can also annotate with no browser at
+  all: write records with the Python store; any open viewer picks them up on load or
+  check mail.
+  Recipes: register the pilot operations as recipe actions (support/recipe_actions_v0.py)
+  so they are replayable like other DAS steps. Do not create a rival registry.
+  An MCP wrapper can come later and call the same CLI.
+
+6.4 Friction to keep out of the engine (found while drafting the backbone)
+  - Actions that exist only as pointer gestures (fixed by 6.1).
+  - Internal row numbers at the public boundary (fixed: obs IDs only).
+  - A render path tied to the DOM size (fixed: one renderPanel for screen and capture).
+  - Saving that requires a human click (fixed: the Python store takes pending records).
+  - Summaries too thin to act on. Each panel summary must include: counts per label in
+    view, obs IDs in view (capped), positive counts for thresholds, seeds, truncation
+    flags, errors.
+  - Implicit state agents can't see: anything that changes what is drawn must be in
+    the view spec or the session, and both are readable.
+  - Example flows to test end to end in pass 1 or pass 2:
+      (1) An agent lists columns, selects predicted_class == X in scene S, captures a
+          gallery of 64 cells blind, labels 10 of them, saves. A human opens the
+          viewer and sees them.
+      (2) An agent sets a threshold on a marker in a scene, reads positive counts, and
+          captures the panel plus the plot.
+      (3) A human lassos cells. The agent reads the history and the resulting column.
+
+--------------------------------------------------------------------------
+7. CONTRACTS TO PIN DOWN (versioned schema + Python and JS validators + golden fixtures)
+--------------------------------------------------------------------------
+  C1  built.index    dataset id, cell-index revision, scenes (dimensions, spacing,
+                     channels and levels), built columns, capabilities, mailbox default.
+  C2  scene.cells    obs, mask label, xy (nullable), bbox, chain-code contours,
+                     geometry revision and provenance.
+  C3  scene.column   one built column for one scene at one revision (codes + categories,
+                     or numbers with an explicit missing marker).
+  C4  store.record   {contract, v, id, dataset, cellIndexRev, kind, name, parent, scope,
+                     values {obs: value}, by, at}, plus the union/rename rule.
+  C5  mail.message   a store.record plus {to, from, subject?, view?, commands?},
+                     presence records, and a converter to and from the old
+                     column,index,label CSV.
+  C6  view spec      panels, layout, seed, required revisions. No data.
+  C7  command        {name, args schema, help, example}; log entries {n, name, args, by,
+                     at, ok, result | error}.
+  C8  element read   {kind, data} per element; capture metadata per panel (6.2).
+  C9  app manifest   name, engine API version, required capabilities/columns, the
+                     commands/elements/layers/tools it registers.
+  C10 figures.index  the existing figure discovery with its associations.
+  C11 pilot CLI      tool names, JSON in/out, PNG path conventions, exit codes.
+Every contract: unknown fields are ignored; an unknown major version is refused loudly.
+
+--------------------------------------------------------------------------
+8. ARBITRARY APPS (100 unspecified): EXTENSION POINTS
+--------------------------------------------------------------------------
+Registrations:
+  app       {api, init, defaultView}
+  layer     draw kinds
+  tool      pointer gestures that end in commands
+  command   section 6.1
+  element   section 6.2
+App data needs come from built columns or store records. Python precompute for an app
+(e.g. automated threshold proposals) is a DAS job that writes records. No app imports
+another app.
+In the first passes, prove these with:
+  - a minimal overview;
+  - one trivial second app that exercises every extension point (click a cell ->
+    show its row -> label it -> save -> mail it).
+The plan should also show how ROI / threshold / tiebreak / auto-threshold map onto
+these points, so the API is designed against them now.
+
+--------------------------------------------------------------------------
+9. CHANGES TO CODEX v0.1 THAT FOLLOW
+--------------------------------------------------------------------------
+  - Section 3 (delivery): replace the local-service writer with section 4:
+      folder grant + write-once records;
+      read-only without a grant;
+      the Python store for DAS and agents;
+      the mailbox as records with user-opened check mail.
+    Questions A-C are answered: browser saving yes (Chromium); explicit user-opened
+    mail into live DAS memory; many users possible, union rule, nothing fancier.
+  - Section 4: commit happens in whichever side owns the store being written (the
+    viewer to its store, DAS to the triplet). Both use the same record contract.
+  - Section 7: replace "one writer coordinates commits" with the write-once/union
+    rule. Keep revision checks, distinct outcome states and per-operation retries.
+  - Section 8: drop the service. Keep mailbox CSV interoperability via the converter.
+  - Section 9: geometry per section 5. Agent capture per section 6, with the pilot
+    (6.3) in pass 1.
+  - Sections 10-11: pass 1 also includes the command layer, element reads, capture,
+    the store (Python + JS) and contracts C1-C11. ROI/threshold parity moves to a
+    deferred app phase. Pass 2 becomes store, mail and DAS round-trips plus the agent
+    example flows.
+
+--------------------------------------------------------------------------
+10. BACKBONE (_planning/viewer_engine_backbone_claude_v0.2.js, about 230 lines)
+--------------------------------------------------------------------------
+A sketch of shape; rename freely. Sections:
+  0  extensions
+  1  load
+  2  dataset (built + store catalogue)
+  3  select (obs IDs out)
+  4  view
+  5  render (one renderPanel for screen and capture)
+  6  commands
+  7  read (elements)
+  8  capture
+  9  session vs disk (store, mail commands)
+  10 interact (tools -> commands)
+  11 events
+  12 boot (handoff may carry a command log to replay)
+  13 agents (ready / summary / inspect)
+Stubs are listed at its foot.
+
+--------------------------------------------------------------------------
+11. STILL OPEN
+--------------------------------------------------------------------------
+  - Measure the chain-code size and decode speed on the largest Pan-M scene.
+  - Manually test a folder grant from a page opened from disk (Chrome/Edge, Windows and
+    Linux): persistence across reloads, and behaviour on a network share.
+  - Pilot transport: the one-shot replay cost vs the CDP option.
+  - Whether DAS's "check mail" can show presence (connected viewers) without
+    background threads. Polling on menu redraw may be enough.
