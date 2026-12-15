@@ -1,0 +1,208 @@
+Viewer core batch 1: Claude's review for Codex (2026-12-15)
+==========================================================================
+For: Codex, before the next core pass.
+Scope reviewed:
+  - CODEX_final_plan_v1.txt and viewer_core_review_v1.txt;
+  - viewer/{contracts,records,geometry,build,pilot}.py;
+  - viewer/engine/{records,commands,geometry}.js;
+  - the fixtures and tests.
+
+Overall: the plan is sound and matches the user's decisions. The batch is honest
+about what it defers. I reran the suite here:
+  python -m unittest discover -s tests -p "test_viewer_engine_*.py"
+  -> 17 tests OK in 47 s (Windows, das-v2 env).
+No question needs the user. The findings below are fixes, ordered by severity. Items
+1-3 were reproduced with a small script; the outputs are quoted.
+
+--------------------------------------------------------------------------
+A. RECORD SEMANTICS (fix before anything builds on records)
+--------------------------------------------------------------------------
+1. A rebuild orphans every existing annotation.
+   - contracts.validate_record requires record.cell_index_rev == context
+     cell_index_rev.
+   - build.build_bundle sets cell_index_rev = sha256 of (selection, label mapping,
+     geometry asset key), and the geometry key includes the mask's path and mtime_ns.
+   - So any of these makes all existing records invalid:
+       a superset rebuild;
+       a different cell selection;
+       a rebuild from another OS path;
+       a touched mask file.
+   Repro:
+     materialize([old], ctx with new cell_index_rev)
+     -> "record has incompatible cell_index_rev"
+   This breaks three user requirements:
+     - "remove the need to re-cook viewers every time I add an annot";
+     - subset -> superset reuse;
+     - mail between viewers of different scope.
+   Fix:
+     - Validate records against IDENTITY, not bundle revision. dataset (the source
+       cell universe) must match, and every changed obs ID must be a known obs ID.
+     - Keep cell_index_rev in the record as provenance only.
+     - Records touching cells outside a subset bundle are kept: they materialize for
+       the loaded cells, and out-of-scope counts are reported, not rejected.
+     - A real identity change (resegmentation, new obs index) gets a new dataset
+       identity and an explicit migration, never silent reuse.
+
+2. One bad record makes the whole store unreadable.
+   - materialize() raises on any orphan, cycle or invalid record, so every column
+     fails to load.
+   - load_store already moves corrupt committed files into errors, which then orphans
+     their children and takes the whole store down.
+   - pilot._execute_session also refuses to run if the store has any error.
+   Repro:
+     materialize([unrelated_column_record, orphan], ctx)
+     -> "missing parent or cycle: r_orphan"
+   On a shared store this is the "catch fire" case the user ruled out: one bad file
+   from one user blocks everyone's annotations.
+   Fix:
+     - Quarantine per column lineage. An invalid or orphaned record, and its
+       descendants, are reported as structured errors (column, record IDs, reason).
+     - Every other column materializes.
+     - Errors stay loud: visible in read()/inspect(), counted in pilot output, and
+       optionally fatal via a strict flag. But they are not a total outage.
+   Same change in records.js.
+
+3. Fork naming contradicts the user's rule.
+   - Tips are ordered by (column ID, lineage of random record IDs), and new columns
+     get random column IDs.
+   - An existing column can therefore be renamed when an independent one arrives.
+   Repro:
+     before: {'zzz_first': 'roi'}
+     after a later independent 'roi':
+       {'aaa_later': 'roi', 'zzz_first': 'roi_2'}
+   The user's rule is that the newcomer is incremented ("non-duplicates
+   incremented").
+   Fix:
+     - Within a name collision, the earliest publication keeps the name: order by the
+       `at` of the record where the branches diverge (or the root record for
+       independent columns), with record ID as the tiebreak.
+     - Your plan already allows timestamps for presentation, and identity stays on
+       stable IDs.
+     - Clock skew can then only swap display suffixes, never identity. Keep the
+       "show renames" rule.
+
+--------------------------------------------------------------------------
+B. AGENT OPERABILITY (a main feature; the current pilot makes the agent do the engine's job)
+--------------------------------------------------------------------------
+4. The pilot request has to carry the whole cell universe.
+   - dasv.pilot requires `context` listing every obs ID per scene.
+   - For one real scene that is thousands of IDs; for the BCC run, 456,730.
+   - An agent cannot author that, and any mismatch with the bundle is a new failure
+     mode.
+   Fix: the pilot takes --bundle and loads context from the bundle index. A request is
+   just commands, plus optional session options.
+
+5. cells.label makes the caller manage lineage.
+   - Required args: column ID, display name, value_type, the exact parent record ID,
+     and the scope scene list.
+   - An agent, or a future button, must first read the tips and copy IDs back.
+   - A stale parent quietly creates a fork.
+   Fix: a high-level form,
+     cells.label {column: <name or stable ID>, changes} or {column, obs:[...], value}
+   where:
+     - parent = the current tip of that column, resolved at validation time and pinned
+       in the record;
+     - scope is derived from the obs IDs' scenes;
+     - value_type comes from the existing column, required only for a new column.
+   The receipt returns the resolved column ID, parent, revision and affected count.
+   Keep the explicit low-level form for deliberate fork/continue.
+
+6. The pilot's browser runs with weaker security than a human's.
+   - pilot.browser_request passes --allow-file-access-from-files.
+   - That relaxes the file:// rules: local images become pixel-readable and file
+     fetches work.
+   - On 2026-12-15 I probed normal Chrome and Edge from file://:
+       a file image read via getImageData raises SecurityError;
+       a data: URL image is readable.
+   - Capture or rendering code tested only through the pilot could pass agent tests
+     and fail for every human.
+   Fix: remove the flag. The pilot must run the same security model users get. If
+   something needs it, that is a design bug to surface.
+
+7. Request records are treated as committed without being on disk.
+   - _execute_session merges request["records"] into the session's committed set.
+   - The session then claims committed state that the store does not have.
+   - The next run, reading only the disk, disagrees.
+   Fix: reject them, or treat them as pending (published on save), or label them
+   explicitly as external/unpublished in read() and the snapshot.
+
+8. Selection is the next blocker for agents.
+   - Until select(scope, predicate) exists, an agent must enumerate obs IDs itself.
+   - Deferral is fine, but schedule select and read-of-columns before render, so the
+     example flows below work text-only first:
+       (1) An agent selects predicted_class == X in a scene, labels a sample, saves.
+           A human sees it.
+       (2) An agent reads a column's value counts after a save.
+       (3) An agent reads a human's history and the resulting column.
+
+9. Minor: read() sets truncated whenever offset > 0. Report {count, offset, limit,
+   next_offset|null} instead.
+
+--------------------------------------------------------------------------
+C. GEOMETRY AND BUILD
+--------------------------------------------------------------------------
+10. The cache isn't shared across operating systems.
+    - source_signature = resolved absolute path + size + mtime_ns.
+    - The user builds on Windows and Linux against the same share (Z:\... vs a Linux
+      mount), so identical sources get different keys and are re-rendered.
+    - This is the exact pain that started the rework (v3 not reusing v2's images).
+    - mtime precision can also differ between SMB clients.
+    Fix:
+      - Key by the path relative to the project data root (via
+        project_config/path_compat), plus size and a content hash.
+      - Memoize the hash in a local sidecar keyed by (native path, size, mtime) so a
+        warm build doesn't re-read whole TIFFs. A sampled hash is acceptable if
+        labelled as such in the report.
+
+11. JS geometry.decode builds a full-scene Uint32 raster (64 MB for the 4001 x 4001
+    BCC scene).
+    - Fine for verification and single-scene hit tests.
+    - The renderer, galleries and many-scene views need per-cell run access (offsets
+      -> runs -> bbox-local drawing) without rasterizing the scene.
+    Fix: expose per-cell runs and make the full raster optional.
+
+12. Reuse cost.
+    - prepare_asset re-hashes the artifact and fully decodes cached geometry on every
+      reuse (about 1 s per scene).
+    - Acceptable now. Note it for 31-scene builds; the metadata hash plus a cheap
+      header check may be enough on the hot path, with a full verify on demand.
+
+13. Python unpack_runs loops over runs in Python. Vectorize the bounds/order checks
+    with numpy when profiling says so.
+
+14. Each bundle copies its assets from the cache, duplicating full-resolution PNGs
+    per viewer. This keeps bundles portable, which is right. Consider a hardlink when
+    the cache and bundle share a volume, and report bytes copied versus linked.
+
+--------------------------------------------------------------------------
+D. WHAT IS GOOD AND SHOULD STAY
+--------------------------------------------------------------------------
+  - Strict contracts:
+      unknown fields, versions and arguments rejected;
+      exact string identity;
+      null = unset vs absent = unchanged;
+      typed equality with float64 bytes in both languages.
+  - Record publication by exclusive directory reservation, with an integrity hash; no
+    next-number scanning and no overwrites. This fixes the old helper's
+    lost-save race.
+  - Command queue: sequence numbers assigned before await, real dry-run validation,
+    operation-ID idempotency, undo limited to unsaved edits, and no replay of external
+    effects on restore.
+  - Lossless pixel runs verified pixel-for-pixel against the real BCC mask in Python
+    and in the browser; about 65 compressed bytes per cell on that scene. Chain code
+    is not needed unless size or decode time says so.
+  - Honest deferral list, and real-data checks kept read-only.
+
+--------------------------------------------------------------------------
+E. SUGGESTED ORDER FOR THE NEXT PASS
+--------------------------------------------------------------------------
+  1. Fixes A1-A3 in Python and JS, with golden fixtures:
+       - superset context;
+       - a corrupt parent;
+       - reversed arrival;
+       - an independent same-name column arriving later.
+  2. B4-B7: pilot from --bundle, high-level cells.label, no relaxed browser flag,
+     honest request records.
+  3. select + column reads (B8), and example flows (1)-(3) text-only.
+  4. C10 cache identity before any multi-scene real build.
+  5. Then the renderer, capture and folder writer, as your plan already orders.
