@@ -3,7 +3,8 @@
 python -m viewer.pilot --bundle BUNDLE --request REQUEST.json --store STORE --out RESULT.json
     [--session SESSION.json] [--browser PATH]
 
-This first batch supports label/session/save operations, not image capture/mail.
+Runs registered core commands, including selection/render/capture, with explicit
+Python record publication. Mail export is the separate viewer.mail adapter.
 """
 from __future__ import annotations
 

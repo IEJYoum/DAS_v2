@@ -1,0 +1,87 @@
+Viewer workspaces / practical v2 review
+======================================
+2026-12-15. Follows Claude v3: finish a testable viewer, not more version machinery.
+
+Direction
+---------
+Python remains the physical record publisher. Direct browser filesystem writes
+are deferred, not a blocker or an invitation to redesign record publication.
+The previous v6 protocol warning still applies IF a second writer is proposed.
+No old viewer, classifier, IFA, controller or shared project/config edits/imports.
+
+Implemented
+-----------
+One renderer/camera, one selection owner, one edit/export path. The review app
+switches between overview and focused ROI/threshold workspaces. No duplicated
+canvas engine or second annotation model. Independent windows are not yet built.
+
+cells.select now optionally takes a polygon and exactly one scene. Selection uses
+pixel-area mask centroids, including the polygon boundary, intersected with loaded
+obs->mask-label mappings and any existing typed predicate. It does not use flipped
+dfxy coordinates or any-overlap semantics. Empty never means all. Pins persist
+exact IDs, native polygon and source revisions; edits use existing cells.label.
+
+The viewport has an actual 10 CSS-pixel clickable border outside its canvas.
+Pointer mapping uses the canvas's actual screen rectangle and shared camera. Zoom
+and pan preserve native polygon vertices. Yellow preview uses panel.highlight and
+the same segmentation-fill path as ordinary annotations and agent PNG captures.
+Highlights resolve a pin, never recompute it silently or accept stale dependencies.
+
+Thresholds reuse numeric cells.select predicates (>=) and columns.histogram.
+Values are in triplet measurement units, not display TIFF scaling/gain. Missing
+measurements do not count as zero. Per-scene thresholds can differ; set-all is
+explicit. JSON export/load retains exact numeric source revisions; no defaults
+overwrite loaded thresholds. CSV uses existing Markers-by-slide_scene shape.
+Labeling above saved thresholds leaves missing/below-threshold cells unchanged.
+Threshold settings remain in memory until exported; no automatic persistence.
+
+records.import explicitly reopens native annotation exports. Healthy lineages are
+staged, duplicates skipped, malformed/conflicting entries reported without hiding
+local edits. It does NOT claim disk publication. Undo only affects unsaved records.
+Browser download/native reopen uses the same serialized command API as agents.
+
+Mail-out CSV contains one target column and exact index,label assignments, only
+sparse changed text values. Browser downloads it; user moves it to the intended
+mailbox. viewer.mail gives agents an explicit CSV destination from the Python store.
+That CSV is a replaceable export, not an immutable store record or an ack from DAS.
+Choose a fresh numbered filename to retain old mail. Padded keys/names and nulls
+are rejected because the CURRENT DAS reader cannot preserve them. Native JSON can.
+
+Evidence
+--------
+Final focused suite: 59 tests passed in Edge (64.647 s) and the same 59 passed in
+Chrome (49.946 s), without browser skips. git diff --check passed. Tests include
+real browser pointer events in the CSS border, native polygon filtering/empty/boundary
+cases, exact highlight pixels, stale pins, undo/import/mail download, invalid import
+lineages and retries, and threshold set-all -> unique scene override -> CSV -> reload.
+Mail CSV is exercised through the actual IFA reader function in isolation, including
+commas, quotes, newlines, multiple scenes and unmodified cells. IFA is not patched.
+
+Real BCC 015475ROI16, 7,323 loaded cells, existing cached DSDNA/CD45/PANCK assets:
+  Prepared bundle repackaged in ~2 seconds; no TIFF discovery, read or retracing.
+  Native square [2200,2500]..[2900,3200] selected 377 centroid-in-polygon cells.
+  All 377 staged, published in TEMP store, and exported to exact-index mailbox CSV.
+  Numeric probability threshold 0.5 matched 2,801 cells in the whole scene; histogram
+  and pinned selection agreed. This is a probability demo, not a stain cutoff.
+  ROI/threshold captures succeeded in the same 3.359-second headless browser run.
+  No source-project writes. No all-study performance or Linux/SMB claims.
+
+Human entry:
+C:/Users/youm/AppData/Local/Temp/dasv_workspace_review_v7/review_final/index.html
+It contains predicted_class, prob_inh3_root_v1_EPI and DAPI_X, not all assay markers.
+Request: tests/fixtures/viewer_engine_bcc_workspace_request.json
+Receipts/images/CSV: local Temp/dasv_workspace_review_v7/ (not committed data).
+
+Review next
+-----------
+Human: try drawing edge ROIs, changing channels while focused, previewing probability
+thresholds, exporting/reopening annotations, and distinct per-scene threshold values.
+Claude: check that polygon/highlight/import contracts preserve simple ownership.
+Review threshold semantics explicitly: >=, whole loaded scene, below/missing untouched.
+No need to redesign the Python writer or repeat a full-study build to review this.
+
+After that: selected multi-scene/larger-scene profiling and explicit DAS launch/
+table-refresh adapter using existing source/config machinery. Keep figure discovery
+outside spatial cell selection. Separate windows/live follow/mail-in/blinding are
+still later work. Native threshold CSV import is not claimed; this pass loads its
+own revision-bound JSON and emits the existing CSV shape for downstream DAS tools.

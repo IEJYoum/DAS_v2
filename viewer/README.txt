@@ -15,6 +15,7 @@ Implemented
   Explicit small-scene/channel/cell preparation and shared derivative cache.
   Read-only scene column chunks; lazy Float64/categorical reads and sparse edits over built sources.
   Tiled channel LOD, lossless per-cell runs, shared native-camera screen/PNG renderer.
+  Polygon ROI selection, threshold histograms/previews and sparse DAS mailbox export.
 
 Run focused tests from DAS_v2, in the DAS environment:
   python -m unittest discover -s tests -p "test_viewer_engine_*.py" -v
@@ -127,7 +128,8 @@ save is claimed. Publish its native export through:
 The existing immutable Python writer owns publication; imports do not alter DAS obs.
 
 view.set {panels:[{id,scene,region:"full"|[x,y,w,h],size:[w,h],slots:[{channel,color,gain}],
-  overlay:null|{column,opacity,revision?,colors?:[{value,color}]}],columns:1}
+  overlay:null|{column,opacity,revision?,colors?:[{value,color}]},
+  highlight?:null|{selection,color,opacity}}],columns:1}
 view.refresh follows the selected annotation branch; an ambiguous fork fails rather
 than selecting another. view.capture {panel:"all"|id,token?:exact_render_token} uses
 the same canvases as the human page. Captures are native-region/LOD/revision aware.
@@ -135,14 +137,52 @@ Pass --capture-dir to the pilot (CLI defaults beside --out); PNGs are content-ad
 not stored in history/snapshots. Capture delivery failures do not discard save receipts.
 Snapshots restore view definitions, not external saves/imports. Camera padding is
 10 output pixels; the UI rescales pointer coordinates through the actual canvas
-rectangle. Exact CSS-pixel ROI padding is still a future ROI-adapter requirement.
-Out-of-image native coordinates remain valid for later tools.
+rectangle. The interactive viewport adds a fixed 10 CSS-pixel clickable border;
+polygon vertices can be outside the native image, at any zoom.
 Optional explicit palettes support DAS/allcolors handoff. Defaults are deterministic,
-not a copy of the old viewer's palette. Numeric threshold overlays remain separate work.
+not a copy of the old viewer's palette. Selection previews use the same mask-fill
+layer whether selected by ROI, a text filter or a numeric threshold.
+
+ROI / Threshold Workspaces
+  Focus / ROI on a scene opens its larger view. Start Polygon, click vertices,
+  Preview Polygon, then Label Selected Cells. Optional exact-text filtering limits
+  the ROI to that annotation subset. Empty selection never means all cells.
+  cells.select accepts polygon:[[x,y],...] with exactly one scene in scope. The
+  rule is mask pixel-area centroid inside/on polygon, not any-boundary overlap or
+  exported dfxy coordinates. Only explicitly loaded obs->mask-label mappings count.
+  Polygons use even/odd filling; zero-area/invalid polygons are rejected.
+  Thresholds select numeric triplet values >= the chosen value, not image pixels
+  or display gain. columns.histogram {column,scope,bins?,threshold?} is the same
+  bounded histogram/count API for agents. Null/unassigned cells are excluded.
+  Set / Preview saves this scene's threshold; Set All explicitly replaces it for
+  all loaded scenes. Blank is unset, zero is valid. Label Above Saved Thresholds
+  labels above-threshold cells only; below/missing cells are unchanged.
+  Threshold JSON keeps exact column revisions and per-scene values. CSV exports
+  Markers-by-slide_scene for existing DAS study-threshold tooling. No auto-restore
+  or defaults overwrite loaded values. Download thresholds before closing.
+  Apply View changes channels/overlay without leaving the focused workspace.
+
+Annotations / Mail Out
+  Download Pending Edits preserves native revisions. Reopen that JSON in this
+  page, or records.import {records:[native_envelope_strings]}, to stage healthy
+  lineages without rebuilding images. Duplicate IDs/content are not staged twice;
+  bad entries are reported, local conflicts rejected. This is not disk publication.
+  Download Annotation Mail CSV exports sparse changes of the annotation column
+  named in the input, with column,index,label and exact obs indexes. Move it into
+  the intended project's mailbox, then explicitly check mail in DAS. No live DAS
+  mutation or delivery is implied by a browser download.
+  For agents, publish native records via Python first, then export that column:
+    python -m viewer.mail --bundle BUNDLE --store STORE --column "ROI annotation"
+      --out PROJECT/_roi_mailbox/ifa_roi_patch_0001.csv
+  --out is explicit and replaceable; choose a new numbered name to retain old mail.
+  Only changed text annotations are exported, not all untouched built values.
+  Padded column/index names and explicit nulls are rejected: the existing DAS
+  reader trims names/indexes and cannot preserve typed nulls. Native JSON remains
+  available. Mail CSV is not a lossless substitute for the native record store.
 
 Not implemented or claimed
-  ROI drawing/threshold applications, spatial selection tools,
-  blinding, mail, app extension manifests, live follow, browser folder writer,
+  Independent ROI/threshold windows, advanced spatial tools,
+  blinding, mail-in/live DAS updates, app extension manifests, live follow, browser folder writer,
   complete real-data build adapter and production bundle loader.
   Command-log execution replay is deliberately not exposed. Sessions restore
   validated state without rerunning historical commands or external effects.
@@ -181,5 +221,5 @@ Review limits / physical assumptions
   still deferred. Capture mosaics are bounded to 4096/16M pixels; batch PNG payloads
   are capped at 96 MiB. Larger-study profiling is not implied by a one-scene smoke.
 
-See _planning/viewer_render_review_v6.txt for evidence and the browser-publication
-protocol decision requiring review before direct browser writes are implemented.
+See _planning/viewer_workspace_review_v7.txt for the current usable-workspace review.
+Direct browser shared-store writes are deferred; Python remains the physical writer.

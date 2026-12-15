@@ -50,7 +50,7 @@
       try{const result=await tiles.get(key);while(tiles.size>96)tiles.delete(tiles.keys().next().value);return result;}catch(e){tiles.delete(key);throw e;}
     }
     function validate(panel){
-      C.fields(panel,['id','scene','region','size','slots','overlay'],'panel');C.text(panel.id,'panel ID',true);
+      C.fields(panel,['id','scene','region','size','slots','overlay',...(C.own(panel,'highlight')?['highlight']:[])],'panel');C.text(panel.id,'panel ID',true);
       if(!C.own(context.scenes,panel.scene)||!scenes[panel.scene]?.channels) throw new Error('scene has no prepared visual assets: '+panel.scene);
       const region=panel.region==='full'?[0,0,...scenes[panel.scene].size]:panel.region;
       camera(region,panel.size);
@@ -71,9 +71,13 @@
         }
         if(!Number.isFinite(panel.overlay.opacity)||panel.overlay.opacity<0||panel.overlay.opacity>1) throw new Error('invalid overlay opacity');
       }
+      if(C.own(panel,'highlight')&&panel.highlight!==null){
+        C.fields(panel.highlight,['selection','color','opacity'],'highlight');C.text(panel.highlight.selection,'selection',true);color(panel.highlight.color);
+        if(!Number.isFinite(panel.highlight.opacity)||panel.highlight.opacity<0||panel.highlight.opacity>1)throw new Error('invalid highlight opacity');
+      }
       return {...structuredClone(panel),region:region.slice()};
     }
-    async function renderPanel(panel,styles){
+    async function renderPanel(panel,styles,highlight=[]){
       const spec=validate(panel),scene=scenes[spec.scene],transform=camera(spec.region,spec.size);
       const canvas=document.createElement('canvas');[canvas.width,canvas.height]=spec.size;
       const target=canvas.getContext('2d',{willReadFrequently:true}),buffer=new Float32Array(canvas.width*canvas.height*3);
@@ -99,24 +103,26 @@
       const output=target.createImageData(canvas.width,canvas.height);
       for(let i=0;i<buffer.length/3;i++){for(let c=0;c<3;c++) output.data[i*4+c]=Math.min(255,Math.round(buffer[i*3+c]));output.data[i*4+3]=255;}
       target.putImageData(output,0,0);
-      let visibleCells=0;const legend=new Map();
-      if(spec.overlay!==null){
+      let visibleCells=0,highlighted=0;const legend=new Map();
+      async function fill(cells,opacity,onVisible){
         const mask=await geometry(spec.scene);
         target.save();target.setTransform(transform.scale,0,0,transform.scale,transform.x,transform.y);
-        target.beginPath();target.rect(...spec.region);target.clip();target.globalAlpha=spec.overlay.opacity;
-        for(const style of styles){
+        target.beginPath();target.rect(...spec.region);target.clip();target.globalAlpha=opacity;
+        for(const style of cells){
           target.fillStyle=style.color;
           const cell=V.geometry.cell(mask,style.label),runs=cell.runs,b=cell.bounds,[x,y,w,h]=spec.region;
           if(b[2]<=x||b[0]>=x+w||b[3]<=y||b[1]>=y+h)continue;
           let counted=false;
           for(let i=0;i<runs.length;i+=3) if(runs[i]+1>y&&runs[i]<y+h&&runs[i+2]>x&&runs[i+1]<x+w){
-            if(!counted){visibleCells++;counted=true;const entry=legend.get(style.value)||{value:style.value,color:style.color,count:0};entry.count++;legend.set(style.value,entry);}target.fillRect(runs[i+1],runs[i],runs[i+2]-runs[i+1],1);
+            if(!counted){counted=true;onVisible(style);}target.fillRect(runs[i+1],runs[i],runs[i+2]-runs[i+1],1);
           }
         }
         target.restore();
       }
+      if(spec.overlay!==null)await fill(styles,spec.overlay.opacity,style=>{visibleCells++;const entry=legend.get(style.value)||{value:style.value,color:style.color,count:0};entry.count++;legend.set(style.value,entry);});
+      if(spec.highlight)await fill(highlight,spec.highlight.opacity,()=>highlighted++);
       return {canvas,meta:{panel:spec.id,scene:spec.scene,region:spec.region,size:spec.size,lod:levels,tiles:tileCount,cells:visibleCells,styles:styles.length,overlay:spec.overlay,
-        channels:spec.slots.map(slot=>({...slot,provenance:slot.channel===null?null:scene.channels[slot.channel]})),legend:Array.from(legend.values()).sort((a,b)=>C.compare(String(a.value),String(b.value)))}};
+        highlight:spec.highlight||null,highlighted,channels:spec.slots.map(slot=>({...slot,provenance:slot.channel===null?null:scene.channels[slot.channel]})),legend:Array.from(legend.values()).sort((a,b)=>C.compare(String(a.value),String(b.value)))}};
     }
     return {validate,renderPanel,geometry,stats:()=>({tiles:tiles.size,tile_limit:96,pyramids:pyramids.size,geometries:geometries.size,geometry_limit:8})};
   }

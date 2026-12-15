@@ -2,7 +2,7 @@ Fresh viewer engine - final implementation plan / internal review
 ================================================================
 Date: 2026-12-15
 Branch: codex/viewer-rework-v0
-Status: Shared renderer/review app implemented; next review gate in viewer_render_review_v6.txt.
+Status: Usable shared ROI/threshold workspaces; current evidence in viewer_workspace_review_v7.txt.
 Supersedes the drafts in _planning/_archive/viewer_engine_20261215/.
 
 0. Binding decisions and scope
@@ -19,8 +19,8 @@ files, Python and the current scientific/image dependencies. Optional developer
 type checking must not become a runtime/build requirement.
 
 The engine supports arbitrary independent apps through a small explicit API.
-Full ROI, threshold, tiebreak and auto-threshold apps are deferred. Their semantics
-inform the core contracts and tests; do not rebuild them all in the first pass.
+Minimal ROI/threshold workspaces now use the shared engine and controls. Independent
+windows, tiebreak and auto-threshold apps remain deferred.
 Cosmetic omissions may wait. Wrong cells, geometry, labels or save semantics may not.
 
 Agent operation is a principal feature, not later automation of mouse gestures.
@@ -399,21 +399,24 @@ asset/table producer, tiled image pyramids, shared screen/capture native camera,
 view revision tokens, branch-safe annotation refresh and a disk-opened review app.
 Snapshots are version 3, including view definitions; no compatibility reader.
 Live headless readiness now uses CDP/websocket-client, not one-shot --dump-dom.
-Direct browser shared-store publication remains a genuine protocol review gate:
-getDirectoryHandle(create=true) is not exclusive mkdir; do not weaken the Python
-writer's ownership guarantee. Export/import through Python is implemented instead.
-See viewer_render_review_v6.txt before implementing browser writes or a helper.
+Direct browser shared-store publication is deferred, not a blocker for a usable
+viewer. Python remains the physical writer; browser export/import is explicit.
+Do not mistake getDirectoryHandle(create=true) for exclusive mkdir. Review a new
+writer boundary only if direct browser writes become necessary.
 No cutover or source-array migration is implied by the review application.
 Keep these reviewable seams separate instead of hiding them inside renderer work.
-Then complete dataset preparation/LOD, shared panel renderer, agent capture and
-browser folder load/save in the minimal review app. Human performs the real grant
-test; agents can already save through Python. Run one selected real scene, then
-two, then a larger scene; no full-study rebuild as routine debugging.
+ROI polygons now select mask centroids through cells.select, then reuse existing
+pins/edits/highlight/capture. Thresholds reuse numeric predicates and a bounded
+columns.histogram API; per-scene values export/reload explicitly, without defaults.
+Native records reopen through records.import. Mail-out CSV matches the existing
+DAS reader without changing DAS. The adapter also serves agents via viewer.mail.
+Human review of these workspaces precedes cutover; physical folder grants are no
+longer a prerequisite for testing. Run selected scenes, not a routine full rebuild.
 
-Then: connect native mail both ways through explicit DAS entries, live-follow
-observation and registered recipe/DS pilot actions. Prove an independent second
-small app uses only public engine operations. Build the actual overview/ROI/
-threshold/tiebreak apps later on that API, not alongside separate bespoke cores.
+Next: real-user workspace review, selected multi-scene/large-scene profiling, then
+an explicit DAS launch/table-refresh adapter. Reuse current sources/config owners.
+Mail-in/live follow/independent windows are later integration work, not separate
+engines. Figures remain outside the spatial cell-selection owner.
 
 Reuse existing figure discovery semantics only through a neutral producer of new
 figure records, with multi-scope association intact; no old viewer import. Main

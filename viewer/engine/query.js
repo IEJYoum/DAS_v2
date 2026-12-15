@@ -76,11 +76,11 @@
     C.fields(value, ['count', 'seed'], 'sample');
     if (!Number.isSafeInteger(value.count) || value.count < 1 || !Number.isInteger(value.seed) || value.seed < 0 || value.seed > 0xffffffff) throw new Error('sample requires positive count and uint32 seed');
   }
-  function select(context, rows, columns, args, id, readValue) {
+  function select(context, rows, columns, args, id, readValue,eligible=null) {
     const selected = scope(rows, args.scope), terms = predicates(columns, args.predicate);
     const sample = C.own(args, 'sample') ? args.sample : null;
     sampleOptions(sample);
-    let obs = selected.obs.filter(obs => terms.every(term => matches(obs, term, readValue)));
+    let obs = selected.obs.filter(obs => (eligible===null||eligible.has(obs))&&terms.every(term => matches(obs, term, readValue)));
     const matched = obs.length;
     if (sample !== null) {
       if (sample.count > matched) throw new Error('sample count exceeds matching cells');
@@ -96,16 +96,17 @@
     const dependencies = new Map(terms.map(t => [t.column.revision, {column:t.column.column, revision:t.column.revision}]));
     return {id, cell_index_rev:context.cell_index_rev, scope:selected.scenes, predicate:structuredClone(args.predicate),
       columns:Array.from(dependencies.values()).sort((a, b) => C.compare(a.revision, b.revision)), sample,
-      matched, obs};
+      matched, obs,...(C.own(args,'polygon')?{polygon:structuredClone(args.polygon)}:{})};
   }
   function validateSelection(pin) {
-    C.fields(pin, ['id', 'cell_index_rev', 'scope', 'predicate', 'columns', 'sample', 'matched', 'obs'], 'selection');
+    C.fields(pin, ['id', 'cell_index_rev', 'scope', 'predicate', 'columns', 'sample', 'matched', 'obs',...(C.own(pin,'polygon')?['polygon']:[])], 'selection');
     C.text(pin.id, 'selection', true); C.text(pin.cell_index_rev, 'selection revision');
     for (const field of ['scope', 'obs']) {
       if (!Array.isArray(pin[field]) || new Set(pin[field]).size !== pin[field].length) throw new Error('invalid selection ' + field);
       for (const value of pin[field]) C.text(value, 'selection ' + field);
     }
     if (!pin.scope.length || !Number.isSafeInteger(pin.matched) || pin.matched < pin.obs.length) throw new Error('invalid selection counts/scope');
+    if(C.own(pin,'polygon')){V.geometry.polygon(pin.polygon);if(pin.scope.length!==1)throw new Error('polygon selection needs exactly one scene');}
     if (!Array.isArray(pin.columns)) throw new Error('invalid selection columns');
     for (const column of pin.columns) {
       C.fields(column, ['column', 'revision'], 'selection column');
@@ -125,7 +126,7 @@
       out_of_scope:pin.obs.filter(id => !rows.sceneFor.has(id)).length,
       stale:pin.columns.some(c => !revisions.has(c.revision)),
       obs:pin.obs.slice(offset, offset + limit), offset, limit,
-      next_offset:offset + limit < pin.obs.length ? offset + limit : null};
+      next_offset:offset + limit < pin.obs.length ? offset + limit : null,...(C.own(pin,'polygon')?{polygon:structuredClone(pin.polygon),rule:'mask-centroid'}:{})};
   }
   function page(args) {
     const offset = C.own(args, 'offset') ? args.offset : 0, limit = C.own(args, 'limit') ? args.limit : 100;
@@ -174,6 +175,18 @@
       rows:rows.slice(paging.offset, paging.offset + paging.limit), count:rows.length, ...paging,
       next_offset:paging.offset + paging.limit < rows.length ? paging.offset + paging.limit : null};
   }
+  function histogram(rows,column,args,readValue){
+    if(column.value_type!=='number')throw new Error('histogram requires a numeric column');
+    const selected=scope(rows,args.scope),bins=C.own(args,'bins')?args.bins:32;
+    if(!Number.isInteger(bins)||bins<1||bins>128)throw new Error('histogram bins must be in 1-128');
+    if(C.own(args,'threshold')&&(!Number.isFinite(args.threshold)||Math.abs(args.threshold)>Number.MAX_SAFE_INTEGER))throw new Error('threshold must be a finite safe number');
+    let min=Infinity,max=-Infinity,missing=0,above=0;
+    for(const id of selected.obs){const {present,value}=readValue(column,id);if(!present||value===null){missing++;continue;}min=Math.min(min,value);max=Math.max(max,value);if(C.own(args,'threshold')&&value>=args.threshold)above++;}
+    const counts=new Array(bins).fill(0),range=max-min;
+    for(const id of selected.obs){const {present,value}=readValue(column,id);if(present&&value!==null)counts[range===0?0:Math.min(bins-1,Math.floor((value-min)/range*bins))]++;}
+    return {column:column.column,revision:column.revision,name:column.name,scope:selected.scenes,total:selected.obs.length,missing,
+      min:min===Infinity?null:min,max:max===-Infinity?null:max,counts,...(C.own(args,'threshold')?{threshold:args.threshold,above,rule:'>='}:{})};
+  }
   V.query = {index, resolve, scope, select, validateSelection, selectionSummary, readColumn, history, page,
-    required:(columns,predicate)=>predicates(columns,predicate).map(term=>term.column)};
+    histogram,required:(columns,predicate)=>predicates(columns,predicate).map(term=>term.column)};
 })(window);

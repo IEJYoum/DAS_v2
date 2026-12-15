@@ -31,7 +31,12 @@
     V.records.materialize(committed.concat(pending), context,{bases:built.bases});
     const registry = new Map(), publicationRequested = new Set();
     const state = () => V.records.materialize(committed.concat(pending), context,{bases:built.bases});
-    const visual=V.view.create(context,copy(scenes),built,state,()=>committed.concat(pending),snapshot===null?null:snapshot.view,columnRoot);
+    const visual=V.view.create(context,copy(scenes),built,state,()=>committed.concat(pending),snapshot===null?null:snapshot.view,columnRoot,id=>{
+      const pin=selections.get(id);if(!pin)throw new Error('unknown selection: '+id);
+      const summary=V.query.selectionSummary(pin,rows,state().columns);
+      if(summary.stale||summary.out_of_scope)throw new Error('selection is stale or outside loaded scope; select again');
+      return pin;
+    });
     const canRender=Object.values(scenes).some(scene=>scene.geometry&&typeof scene.geometry==='object'&&scene.channels);
     const api = {};
     api.command = (name, def) => {
@@ -136,14 +141,22 @@
       run:r=>visual.capture(r.args,r.operation)
     });
     api.command('cells.select', {
-      args:['scope', 'predicate', 'sample'], required:['scope', 'predicate'],
+      args:['scope', 'predicate', 'sample','polygon'], required:['scope', 'predicate'],
       help:'Pin matching loaded IDs and source revisions. Predicate terms are ANDed. Empty matches never mean all.',
-      schema:{scope:'distinct scene IDs or explicit all', predicate:'all or 1-32 AND terms {column,op,value}; op: eq | in | gt | gte | lt | lte | missing | present; missing/present omit value', sample:'optional {count,seed}; positive count and uint32 seed'},
+      schema:{scope:'distinct scene IDs or explicit all', predicate:'all or 1-32 AND terms {column,op,value}; op: eq | in | gt | gte | lt | lte | missing | present; missing/present omit value', sample:'optional {count,seed}; positive count and uint32 seed',polygon:'optional 3-512 native [x,y] vertices; one scene only; selects mask centroids including boundary'},
       example:{scope:[firstScene],predicate:'all'},
       validate:async(a, operation) => {
         const columns=state().columns, scope=V.query.scope(rows,a.scope);
+        let eligible=null;
+        if(C.own(a,'polygon')){
+          V.geometry.polygon(a.polygon);if(scope.scenes.length!==1)throw new Error('polygon selection needs exactly one scene');
+          const scene=scope.scenes[0];if(!scenes[scene]?.geometry)throw new Error('polygon selection requires prepared geometry');
+          const labels=V.geometry.polygonLabels(await visual.geometry(scene),a.polygon),mapping=scenes[scene].labels;
+          if(!Array.isArray(mapping)||mapping.length!==context.scenes[scene].length)throw new Error('scene label mapping differs from loaded cells');
+          eligible=new Set(context.scenes[scene].filter((id,i)=>labels.has(mapping[i])));
+        }
         await built.ensure(V.query.required(columns,a.predicate),scope.scenes);
-        return V.query.select(context, rows, columns, a, operation,built.value);
+        return V.query.select(context, rows, columns, a, operation,built.value,eligible);
       },
       preview:pin => V.query.selectionSummary(pin, rows, state().columns, 0, 10),
       run:pin => {
@@ -181,6 +194,13 @@
       example:{column:'Review'},
       validate:a => V.query.history(state(), committed.concat(pending), pending, a), preview:r => r, run:r => r
     });
+    api.command('columns.histogram',{
+      args:['column','scope','bins','threshold'],required:['column','scope'],
+      schema:{column:'numeric column ID or exact alias',scope:'distinct scenes or all',bins:'1-128, default 32',threshold:'optional finite threshold; count values >= threshold'},
+      example:{column:'Signal',scope:[firstScene],bins:32},help:'Read bounded numeric histogram/counts in measurement units, not normalized display-image units.',
+      validate:async a=>{const source=V.query.resolve(state().columns,a.column),scope=V.query.scope(rows,a.scope);await built.ensure([source],scope.scenes);return V.query.histogram(rows,source,a,built.value);},
+      preview:r=>r,run:r=>r
+    });
     api.command('cells.patch', {
       args: ['column', 'name', 'value_type', 'parent', 'scope', 'changes'], help: 'Preview or stage an exact-ID partial column edit.',
       schema: {column:'opaque stable column ID', name:'nonempty display name', value_type:'text | number | boolean',
@@ -188,6 +208,33 @@
         changes:'object mapping exact obs IDs to typed scalar values; null explicitly unsets'},
       example: {column:'manual',name:'Review',value_type:'text',parent:null,scope:[firstScene],changes:{[firstObs]:'label'}},
       validate: validateEdit, preview: previewEdit, run: stageEdit
+    });
+    api.command('records.import',{
+      args:['records'],schema:{records:'native SHA-verified envelope strings; stage healthy lineages, never claim disk publication'},example:{records:[]},
+      help:'Explicitly reopen native annotation exports without rebuilding images. Existing local edits remain; bad entries are reported and not staged.',
+      validate:async a=>{
+        if(!Array.isArray(a.records))throw new Error('records must be an envelope array');
+        const decoded=[],failures=[],existing=new Map(committed.concat(pending).map(r=>[r.id,r]));let duplicates=0;
+        for(let position=0;position<a.records.length;position++)try{
+          const record=await V.records.decode(a.records[position],context);
+          if(existing.has(record.id)){if(!C.equal(existing.get(record.id),record))throw new Error('record ID conflicts with local content');duplicates++;}
+          else decoded.push(record);
+        }catch(e){failures.push({position,error:e.message});}
+        const combined=V.records.materialize(committed.concat(pending,decoded),context,{bases:built.bases});
+        const valid=new Map(decoded.filter(r=>C.own(combined.aliases,r.id)).map(r=>[r.id,r]));
+        for(const failure of combined.errors)if(failure.records.some(id=>decoded.some(r=>r.id===id)))failures.push(failure);
+        // Parent-first staging keeps ordinary last-unsaved-edit undo valid after a reversed export.
+        const ordered=[],known=new Set([...existing.keys(),...built.bases.map(b=>b.revision)]);
+        while(valid.size){let progressed=false;
+          for(const [id,record]of valid)if(record.parent===null||known.has(record.parent)){
+            ordered.push(record);known.add(id);valid.delete(id);progressed=true;
+          }
+          if(!progressed)throw new Error('import lineage could not be ordered');
+        }
+        return {records:ordered,duplicates,errors:failures};
+      },
+      preview:r=>({staged:0,eligible:r.records.length,duplicates:r.duplicates,errors:r.errors}),
+      run:r=>{pending.push(...r.records);return {staged:r.records.length,duplicates:r.duplicates,errors:r.errors};}
     });
     api.command('cells.label', {
       args:['column', 'changes', 'obs', 'value', 'value_type', 'selection'], required:['column'],

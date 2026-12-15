@@ -26,9 +26,9 @@
     if (length !== count * 12) throw new Error('compressed run length does not match declaration');
     const bytes = new Uint8Array(length); let cursor = 0;
     for (const chunk of chunks) {bytes.set(chunk, cursor); cursor += chunk.length;}
-    const view = new DataView(bytes.buffer), runs = new Uint32Array(count*3), bounds = [];
+    const view = new DataView(bytes.buffer), runs = new Uint32Array(count*3), bounds = [],centers=[];
     for (let cell = 0; cell < labels.length; cell++) {
-      let minX = width, minY = height, maxX = 0, maxY = 0, previous = null;
+      let minX = width, minY = height, maxX = 0, maxY = 0, previous = null,area=0,sumX=0,sumY=0;
       for (let i = offsets[cell]; i < offsets[cell + 1]; i++) {
         const y = view.getUint32(i * 12, true), x0 = view.getUint32(i * 12 + 4, true), x1 = view.getUint32(i * 12 + 8, true);
         if (y >= height || x0 >= x1 || x1 > width || (previous && (y < previous[0] || (y === previous[0] && x0 <= previous[1])))) {
@@ -36,9 +36,11 @@
         }
         previous = [y, x0]; minX = Math.min(minX, x0); minY = Math.min(minY, y);
         maxX = Math.max(maxX, x1); maxY = Math.max(maxY, y + 1);
+        const length=x1-x0;area+=length;sumX+=length*(x0+x1)/2;sumY+=length*(y+.5);
         runs.set([y,x0,x1],i*3);
       }
       bounds.push([minX, minY, maxX, maxY]);
+      centers.push([sumX/area,sumY/area]);
     }
     if (JSON.stringify(bounds) !== JSON.stringify(geometry.bounds)) throw new Error('cell bounds do not match runs');
     const order=Uint32Array.from({length:count},(_,i)=>i);
@@ -47,7 +49,7 @@
       const a=order[i-1]*3,b=order[i]*3;
       if(runs[a]===runs[b] && runs[b+1]<runs[a+2]) throw new Error('overlapping pixel runs');
     }
-    return {width,height,labels:labels.slice(),offsets:offsets.slice(),bounds,runs,order};
+    return {width,height,labels:labels.slice(),offsets:offsets.slice(),bounds,centers,runs,order};
   }
   function cell(geometry,label) {
     if(!Number.isInteger(label)) throw new Error('mask label must be an integer');
@@ -76,5 +78,22 @@
     }
     return {...decoded,mask};
   }
-  V.geometry = {decode,decodeRuns,cell,hit};
+  function polygon(points){
+    if(!Array.isArray(points)||points.length<3||points.length>512||points.some(p=>!Array.isArray(p)||p.length!==2||p.some(n=>!Number.isFinite(n))))throw new Error('polygon needs 3-512 finite native [x,y] vertices');
+    let area=0;for(let i=0;i<points.length;i++){const a=points[i],b=points[(i+1)%points.length];area+=a[0]*b[1]-b[0]*a[1];}
+    if(!Number.isFinite(area)||Math.abs(area)<1e-12)throw new Error('polygon has zero or invalid area');
+    return points;
+  }
+  function inside(point,points){
+    let result=false;const [x,y]=point;
+    for(let i=0,j=points.length-1;i<points.length;j=i++){
+      const [ax,ay]=points[j],[bx,by]=points[i],dx=bx-ax,dy=by-ay;
+      if(Math.abs(dx*(y-ay)-dy*(x-ax))<=1e-9*Math.hypot(dx,dy)&&x>=Math.min(ax,bx)-1e-9&&x<=Math.max(ax,bx)+1e-9&&y>=Math.min(ay,by)-1e-9&&y<=Math.max(ay,by)+1e-9)return true;
+      if((ay>y)!==(by>y)&&x<(bx-ax)*(y-ay)/(by-ay)+ax)result=!result;
+    }return result;
+  }
+  function polygonLabels(geometry,points){
+    polygon(points);return new Set(geometry.labels.filter((label,i)=>inside(geometry.centers[i],points)));
+  }
+  V.geometry = {decode,decodeRuns,cell,hit,polygon,inside,polygonLabels};
 })(window);

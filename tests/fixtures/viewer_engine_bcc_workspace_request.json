@@ -1,0 +1,14 @@
+{
+  "contract":"dasv.pilot","version":1,
+  "commands":[
+    {"name":"cells.select","operation":"roi","args":{"scope":["015475ROI16"],"predicate":"all","polygon":[[2200,2500],[2900,2500],[2900,3200],[2200,3200]]}},
+    {"name":"view.set","operation":"roi-view","args":{"columns":1,"panels":[{"id":"detail","scene":"015475ROI16","region":[2200,2500,700,700],"size":[768,768],"slots":[{"channel":"DSDNA","color":"#0000ff","gain":1},{"channel":"CD45","color":"#ff0000","gain":1},{"channel":"PANCK","color":"#00ff00","gain":1}],"overlay":{"column":"predicted_class","opacity":0.3},"highlight":{"selection":"roi","color":"#ffff00","opacity":0.7}}]}},
+    {"name":"view.capture","operation":"roi-preview","args":{"panel":"detail"}},
+    {"name":"cells.label","operation":"roi-label","args":{"column":"QA ROI smoke","selection":"roi","value":"selected","value_type":"text"}},
+    {"name":"store.save","operation":"roi-save","args":{}},
+    {"name":"columns.histogram","operation":"probability-histogram","args":{"column":"prob_inh3_root_v1_EPI","scope":["015475ROI16"],"threshold":0.5}},
+    {"name":"cells.select","operation":"above","args":{"scope":["015475ROI16"],"predicate":[{"column":"prob_inh3_root_v1_EPI","op":"gte","value":0.5}]}},
+    {"name":"view.set","operation":"threshold-view","args":{"columns":1,"panels":[{"id":"detail","scene":"015475ROI16","region":[2200,2500,700,700],"size":[768,768],"slots":[{"channel":"DSDNA","color":"#0000ff","gain":1},{"channel":"CD45","color":"#ff0000","gain":1},{"channel":"PANCK","color":"#00ff00","gain":1}],"overlay":{"column":"predicted_class","opacity":0.3},"highlight":{"selection":"above","color":"#ffff00","opacity":0.7}}]}},
+    {"name":"view.capture","operation":"threshold-preview","args":{"panel":"detail"}}
+  ]
+}

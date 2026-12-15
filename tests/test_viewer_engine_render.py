@@ -20,15 +20,16 @@ from viewer.records import load_store
 from viewer.browser import run_html
 
 
-def fixture(root,large=False):
-    tables=build_table_bundle(triplet(root),['A'],REQUESTED,dataset='render',cache_root=root/'cache',out=root/'tables')
+def fixture(root,large=False,scenes=None):
+    scenes=scenes or ['A']
+    tables=build_table_bundle(triplet(root),scenes,REQUESTED,dataset='render',cache_root=root/'cache',out=root/'tables')
     context=tables['index']['context'];shape=(33,65) if large else (4,4)
     mask=np.zeros(shape,dtype=np.uint32);mask[:2,:2]=1;mask[2:4,2:4]=2;mask[3,:2]=3
     red=np.zeros(shape,dtype=np.uint8);red[:2,:2]=255
     green=np.zeros(shape,dtype=np.uint8);green[2:4,2:4]=255
     for name,array in [('mask',mask),('Red',red),('Green',green)]:Image.fromarray(array).save(root/(name+'.tif'))
-    assets=build_bundle(context,{'A':{'mask':root/'mask.tif','channels':{c:root/(c+'.tif') for c in ('Red','Green')},'labels':{'A_1':1,'A_2':2,'A_3':3}}},
-                        {'scenes':['A'],'channels':['Red','Green']},root/'cache',root/'prepared')
+    sources={scene:{'mask':root/'mask.tif','channels':{c:root/(c+'.tif') for c in ('Red','Green')},'labels':dict(zip(context['scenes'][scene],[1,2,3]))} for scene in scenes}
+    assets=build_bundle(context,sources,{'scenes':scenes,'channels':['Red','Green']},root/'cache',root/'prepared')
     packaged=package_bundle(assets['out'],table_bundle=tables['out'],cache_root=root/'cache',out=root/'review',tile_size=16)
     return packaged,mask
 
