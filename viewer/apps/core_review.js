@@ -7,6 +7,7 @@
     const publications = [];
     const engine = DASV.createSession(request.context, {
       records: request.records || [], snapshot: request.snapshot || null, errors: request.errors || [],
+      columns:request.columns || [], columnRoot:request.column_root || document.baseURI,
       publish: async records => {
         publications.push(records);
         return {status: 'publication_requested', ids: records.map(r => r.id)};

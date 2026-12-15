@@ -25,7 +25,7 @@ class BrowserCoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             sources = "".join('<script src="' + (ENGINE / name).as_uri() + '"></script>'
-                              for name in ("contracts.js", "records.js", "geometry.js", "query.js", "commands.js"))
+                              for name in ("contracts.js", "records.js", "columns.js", "geometry.js", "query.js", "commands.js"))
             payload = json.dumps(data, ensure_ascii=False, allow_nan=False)
             input_script = "const INPUT = JSON.parse(" + json.dumps(payload, ensure_ascii=False).replace("</", "<\\/") + ");\n"
             (root / "probe.js").write_text(input_script + """

@@ -52,6 +52,8 @@ def validate_record(record, context, *, allow_external=False):
         raise ValueError("unsupported record contract/version")
     for key in ("id", "operation", "column"):
         text(record[key], key, opaque=True)
+    if record["id"].startswith("built_"):
+        raise ValueError("built_ record IDs are reserved for source revisions")
     for key in ("name", "by", "at"):
         text(record[key], key)
     if record["dataset"] != context["dataset"]:
@@ -107,3 +109,26 @@ def publication_time(value):
         return (delta.days * 86400 + delta.seconds) * 1000 + delta.microseconds // 1000
     except ValueError as exc:
         raise ValueError("invalid at timestamp") from exc
+
+
+def validate_bases(bases):
+    if not isinstance(bases, list):
+        raise ValueError("built bases must be an array")
+    seen, definitions = set(), {}
+    for base in bases:
+        if not isinstance(base, dict) or set(base) != {"column", "name", "value_type", "revision"}:
+            raise ValueError("invalid built base fields")
+        text(base["column"], "column", opaque=True)
+        text(base["name"], "name")
+        if base["value_type"] not in ("text", "number", "boolean"):
+            raise ValueError("unsupported value_type")
+        if not isinstance(base["revision"], str) or not re.fullmatch(r"built_[0-9a-f]{64}", base["revision"]):
+            raise ValueError("invalid built revision")
+        if base["revision"] in seen:
+            raise ValueError("duplicate built revision")
+        seen.add(base["revision"])
+        definition=(base["name"],base["value_type"])
+        if base["column"] in definitions and definitions[base["column"]]!=definition:
+            raise ValueError("inconsistent built column definition")
+        definitions[base["column"]]=definition
+    return bases

@@ -17,6 +17,7 @@ from pathlib import Path
 from support.filesystem_utils import atomic_write_json
 from .browser import run_html
 from .contracts import text, validate_context
+from .columns import bases, validate_columns
 from .records import load_store, materialize, write_record
 
 ROOT = Path(__file__).resolve().parent
@@ -37,26 +38,32 @@ def browser_request(request, *, browser=None, timeout=60):
         return result
 
 
-def load_context(bundle):
+def load_bundle(bundle):
     """Bundle owns identity/scope; a command request never copies its cell index."""
     if bundle is None:
         raise ValueError("pilot requires an explicit bundle")
     path = Path(bundle)
-    index = json.loads((path / "index.json" if path.is_dir() else path).read_text(encoding="utf-8"))
-    if (not isinstance(index, dict) or set(index) != {"contract", "version", "context", "scenes", "capabilities"}
+    path = (path / "index.json" if path.is_dir() else path).resolve()
+    index = json.loads(path.read_text(encoding="utf-8"))
+    required={"contract", "version", "context", "scenes", "capabilities"}
+    if (not isinstance(index, dict) or not required <= set(index) <= required | {"columns"}
             or index["contract"] != "dasv.bundle" or type(index["version"]) is not int or index["version"] != 1):
         raise ValueError("invalid bundle index contract")
     context = validate_context(index["context"])
     if not isinstance(index["scenes"], dict) or set(index["scenes"]) != set(context["scenes"]):
         raise ValueError("bundle scene index differs from context")
-    return context
+    validate_columns(index.get("columns",[]),context)
+    return index,path
 
 
 def _execute_session(request, store, *, bundle=None, session_path=None, browser=None, strict=False):
     required = {"contract", "version", "commands"}
     if not isinstance(request, dict) or set(request) != required or request["contract"] != "dasv.pilot" or type(request["version"]) is not int or request["version"] != 1:
         raise ValueError("invalid pilot request contract")
-    context = load_context(bundle)
+    index,index_path = load_bundle(bundle)
+    context=index["context"]
+    columns=index.get("columns",[])
+    base_refs=bases(columns)
     if not isinstance(request["commands"], list):
         raise ValueError("pilot commands must be an array")
     for command in request["commands"]:
@@ -82,12 +89,13 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
             snapshot["pending"].extend(missing)
         snapshot["committed"] = current
         current = snapshot["committed"] + snapshot["pending"]
-    materialize(current, context, strict=strict)
+    materialize(current, context, strict=strict,bases=base_refs)
     if strict and diagnostics:
         raise ValueError("store errors: " + str(diagnostics))
     # Do not deduplicate conflicting IDs before the browser can quarantine them.
     result = browser_request({**request, "context": context, "records": current,
-                              "snapshot": snapshot, "errors": diagnostics}, browser=browser)
+                              "snapshot": snapshot, "errors": diagnostics,"columns":columns,
+                              "column_root":index_path.as_uri()}, browser=browser)
     if "snapshot" not in result:
         return result
     receipts, written = [], {}
@@ -123,7 +131,7 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
     result["read"]["history"] = state["history"][-100:]
     result["receipts"] = receipts
     result["store_pending"] = disk["pending"]
-    result["saved_state"] = materialize(state["committed"] + state["pending"], context)
+    result["saved_state"] = materialize(state["committed"] + state["pending"], context,bases=base_refs)
     result["errors"] = diagnostics + result["saved_state"]["errors"]
     result["error_count"] = len(result["errors"])
     result["degraded"] = bool(result["errors"])

@@ -58,8 +58,8 @@
       return {column, op, value:term.value};
     });
   }
-  function matches(id, term) {
-    const has = C.own(term.column.values, id), value = has ? term.column.values[id] : null;
+  function matches(id, term, readValue) {
+    const {present:has,value}=readValue(term.column,id);
     if (term.op === 'missing') return !has || value === null;
     if (term.op === 'present') return has && value !== null;
     if (!has) return false;
@@ -76,11 +76,11 @@
     C.fields(value, ['count', 'seed'], 'sample');
     if (!Number.isSafeInteger(value.count) || value.count < 1 || !Number.isInteger(value.seed) || value.seed < 0 || value.seed > 0xffffffff) throw new Error('sample requires positive count and uint32 seed');
   }
-  function select(context, rows, columns, args, id) {
+  function select(context, rows, columns, args, id, readValue) {
     const selected = scope(rows, args.scope), terms = predicates(columns, args.predicate);
     const sample = C.own(args, 'sample') ? args.sample : null;
     sampleOptions(sample);
-    let obs = selected.obs.filter(obs => terms.every(term => matches(obs, term)));
+    let obs = selected.obs.filter(obs => terms.every(term => matches(obs, term, readValue)));
     const matched = obs.length;
     if (sample !== null) {
       if (sample.count > matched) throw new Error('sample count exceeds matching cells');
@@ -132,23 +132,24 @@
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error('invalid query page');
     return {offset, limit};
   }
-  function readColumn(index, columns, args, counts = false) {
+  function readColumn(index, columns, args, counts, readValue) {
     const column = resolve(columns, args.column), selected = scope(index, args.scope), paging = page(args);
     const header = {column:column.column, revision:column.revision, name:column.name, value_type:column.value_type, scope:selected.scenes};
     let rows;
     if (counts) {
       const values = new Map(); let unset = 0, unassigned = 0;
       for (const id of selected.obs) {
-        if (!C.own(column.values, id)) unassigned++;
-        else if (column.values[id] === null) unset++;
-        else {const value = column.values[id]; values.set(value, (values.get(value) || 0) + 1);}
+        const {present,value}=readValue(column,id);
+        if (!present) unassigned++;
+        else if (value === null) unset++;
+        else values.set(value, (values.get(value) || 0) + 1);
       }
       rows = Array.from(values, ([value, count]) => ({value, count})).sort((a, b) =>
         column.value_type === 'text' ? C.compare(a.value, b.value) : Number(a.value) - Number(b.value));
       Object.assign(header, {total:selected.obs.length, assigned:selected.obs.length - unset - unassigned, unset, unassigned});
     } else return {...header,
       rows:selected.obs.slice(paging.offset, paging.offset + paging.limit).map(obs =>
-        ({obs, present:C.own(column.values, obs), value:C.own(column.values, obs) ? column.values[obs] : null})),
+        ({obs,...readValue(column,obs)})),
       count:selected.obs.length, ...paging,
       next_offset:paging.offset + paging.limit < selected.obs.length ? paging.offset + paging.limit : null};
     return {...header, rows:rows.slice(paging.offset, paging.offset + paging.limit), count:rows.length, ...paging,
@@ -159,6 +160,10 @@
     const byID = new Map(records.map(r => [r?.id, r])), unsaved = new Set(pending.map(r => r?.id)), rows = [];
     let revision = column.revision;
     while (revision !== null) {
+      if(revision.startsWith('built_') && C.own(materialized.aliases,revision)) {
+        rows.push({revision,parent:null,by:'DAS source',at:null,scope:null,affected:null,pending:false,source:'built'});
+        break;
+      }
       const record = byID.get(revision);
       if (!record) throw new Error('column history is missing revision: ' + revision);
       rows.push({revision, operation:record.operation, parent:record.parent, by:record.by, at:record.at,
@@ -169,5 +174,6 @@
       rows:rows.slice(paging.offset, paging.offset + paging.limit), count:rows.length, ...paging,
       next_offset:paging.offset + paging.limit < rows.length ? paging.offset + paging.limit : null};
   }
-  V.query = {index, resolve, scope, select, validateSelection, selectionSummary, readColumn, history, page};
+  V.query = {index, resolve, scope, select, validateSelection, selectionSummary, readColumn, history, page,
+    required:(columns,predicate)=>predicates(columns,predicate).map(term=>term.column)};
 })(window);

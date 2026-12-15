@@ -54,6 +54,7 @@
       'column', 'name', 'value_type', 'parent', 'scope', 'changes', 'by', 'at'], 'record');
     if (value.contract !== 'dasv.record' || value.version !== 1) throw new Error('unsupported record contract/version');
     for (const key of ['id', 'operation', 'column']) text(value[key], key, true);
+    if (value.id.startsWith('built_')) throw new Error('built_ record IDs are reserved for source revisions');
     for (const key of ['name', 'by', 'at']) text(value[key], key);
     if (value.dataset !== ctx.dataset) throw new Error('record has incompatible dataset');
     text(value.cell_index_rev, 'cell_index_rev'); publicationTime(value.at);
@@ -90,5 +91,21 @@
     return dictionary(a) && dictionary(b) && Object.keys(a).length === Object.keys(b).length &&
       Object.keys(a).every(k => own(b, k) && equal(a[k], b[k]));
   }
-  V.contracts = {dictionary, own, compare, text, fields, context, record, equal, publicationTime};
+  function bases(value) {
+    if (!Array.isArray(value)) throw new Error('built bases must be an array');
+    const seen = new Set(), definitions=new Map();
+    for (const base of value) {
+      fields(base, ['column', 'name', 'value_type', 'revision'], 'built base');
+      text(base.column, 'column', true); text(base.name, 'name');
+      if (!['text', 'number', 'boolean'].includes(base.value_type)) throw new Error('unsupported value_type');
+      if (typeof base.revision !== 'string' || !/^built_[0-9a-f]{64}$/.test(base.revision)) throw new Error('invalid built revision');
+      if (seen.has(base.revision)) throw new Error('duplicate built revision');
+      seen.add(base.revision);
+      const definition=[base.name,base.value_type];
+      if(definitions.has(base.column) && !equal(definitions.get(base.column),definition)) throw new Error('inconsistent built column definition');
+      definitions.set(base.column,definition);
+    }
+    return value;
+  }
+  V.contracts = {dictionary, own, compare, text, fields, context, record, equal, publicationTime, bases};
 })(window);

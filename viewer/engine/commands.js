@@ -2,9 +2,10 @@
   'use strict';
   const V = root.DASV, C = V.contracts;
   const copy = x => structuredClone(x);
-  function create(context, {records = [], snapshot = null, publish = null, errors = []} = {}) {
+  function create(context, {records = [], snapshot = null, publish = null, errors = [], columns = [], columnRoot = document.baseURI} = {}) {
     C.context(context); context = copy(context);
     const rows = V.query.index(context);
+    const built=V.columns.create(context,copy(columns),{baseURL:columnRoot});
     let committed = copy(records), pending = [], history = [], next = 0, queue = Promise.resolve();
     const selections = new Map();
     if (snapshot !== null) {
@@ -27,9 +28,9 @@
         C.text(entry.operation, 'history operation', true); seen.add(entry.n);
       }
     }
-    V.records.materialize(committed.concat(pending), context);
+    V.records.materialize(committed.concat(pending), context,{bases:built.bases});
     const registry = new Map(), publicationRequested = new Set();
-    const state = () => V.records.materialize(committed.concat(pending), context);
+    const state = () => V.records.materialize(committed.concat(pending), context,{bases:built.bases});
     const api = {};
     api.command = (name, def) => {
       C.text(name, 'command');
@@ -63,7 +64,7 @@
             if (prior.name !== name || !C.equal(prior.args, input)) throw new Error('operation ID reused with different command');
             return {...copy(prior), duplicate: true};
           }
-          const validated = def.validate(input, operation);
+          const validated = await def.validate(input, operation);
           entry.result = copy(await (dryRun ? def.preview(validated) : def.run(validated)));
           entry.ok = true;
         } catch (err) {
@@ -89,12 +90,13 @@
         columns: materialized.columns.map(column => {
           const pairs = Object.keys(column.values).sort(C.compare).map(k => [k, column.values[k]]);
           return {...column, values: Object.fromEntries(pairs.slice(offset, offset + limit)),
+            values_are:column.base===null?'column':'overrides',
             count: pairs.length, offset, limit, next_offset: offset + limit < pairs.length ? offset + limit : null};
         }), selections:Array.from(selections.values(), pin => copy(V.query.selectionSummary(pin, rows, materialized.columns, offset, limit))),
-        history: copy(history.slice(-limit)), history_count: history.length,
+        built:built.stats(), history: copy(history.slice(-limit)), history_count: history.length,
         history_truncated: history.length > limit, errors: copy(errors.concat(materialized.errors))};
     };
-    api.inspect = () => ({api: 1, capabilities: {records: true, session: true, select: true, column_queries: true, render: false, capture: false, mail: false,
+    api.inspect = () => ({api: 1, capabilities: {records: true, session: true, select: true, column_queries: true, built_columns:true, render: false, capture: false, mail: false,
       publish: typeof publish === 'function'}, errors: copy(errors.concat(state().errors)),
       commands: Array.from(registry, ([name, def]) => ({name, args: copy(def.schema), required: copy(def.required || def.args), help: def.help, example: copy(def.example)}))});
     const firstScene = Object.keys(context.scenes)[0], firstObs = context.scenes[firstScene][0];
@@ -102,7 +104,7 @@
       const record = {contract: 'dasv.record', version: 1, id: crypto.randomUUID(), operation,
         dataset: context.dataset, cell_index_rev: context.cell_index_rev, ...copy(a), by: 'engine', at: new Date().toISOString()};
       C.record(record, context);
-      const result = V.records.materialize(committed.concat(pending, [record]), context);
+      const result = V.records.materialize(committed.concat(pending, [record]), context,{bases:built.bases});
       const failure = result.errors.find(e => e.records.includes(record.id));
       if (failure) throw new Error(failure.reason);
       return record;
@@ -115,7 +117,11 @@
       help:'Pin matching loaded IDs and source revisions. Predicate terms are ANDed. Empty matches never mean all.',
       schema:{scope:'distinct scene IDs or explicit all', predicate:'all or 1-32 AND terms {column,op,value}; op: eq | in | gt | gte | lt | lte | missing | present; missing/present omit value', sample:'optional {count,seed}; positive count and uint32 seed'},
       example:{scope:[firstScene],predicate:'all'},
-      validate:(a, operation) => V.query.select(context, rows, state().columns, a, operation),
+      validate:async(a, operation) => {
+        const columns=state().columns, scope=V.query.scope(rows,a.scope);
+        await built.ensure(V.query.required(columns,a.predicate),scope.scenes);
+        return V.query.select(context, rows, columns, a, operation,built.value);
+      },
       preview:pin => V.query.selectionSummary(pin, rows, state().columns, 0, 10),
       run:pin => {
         if (selections.has(pin.id)) throw new Error('selection ID already exists');
@@ -137,7 +143,12 @@
         help:counts ? 'Count typed values, explicit unsets and unassigned cells in a scope.' : 'Read a bounded page including explicit missingness in a scope.',
         schema:{column:'stable ID or exact display alias', scope:'distinct scene IDs or explicit all', offset:'nonnegative page offset; default 0', limit:'1-1000 rows; default 100'},
         example:{column:'Review',scope:'all'},
-        validate:a => V.query.readColumn(rows, state().columns, a, counts), preview:r => r, run:r => r
+        validate:async a => {
+          const columns=state().columns,scope=V.query.scope(rows,a.scope);
+          V.query.page(a);
+          await built.ensure([V.query.resolve(columns,a.column)],scope.scenes);
+          return V.query.readColumn(rows,columns,a,counts,built.value);
+        }, preview:r => r, run:r => r
       });
     }
     api.command('columns.history', {

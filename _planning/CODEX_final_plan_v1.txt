@@ -2,7 +2,7 @@ Fresh viewer engine - final implementation plan / internal review
 ================================================================
 Date: 2026-12-15
 Branch: codex/viewer-rework-v0
-Status: Core batches implemented; latest evidence in viewer_core_review_v4.txt.
+Status: Core batches implemented; latest evidence in viewer_core_review_v5.txt.
 Supersedes the drafts in _planning/_archive/viewer_engine_20261215/.
 
 0. Binding decisions and scope
@@ -374,7 +374,7 @@ implemented against record sources; those seeded test records are NOT the intend
 triplet representation. Pins live in session version 2 with cells.forget. Scene
 row order is indexed once. Portable cache identity is implemented; see review v4.
 
-Next: built column sources and sparse edit-over-built, BEFORE geometry/rendering:
+Implemented: built column sources and sparse edit-over-built (review v5):
   - DAS triplet arrays become read-only per-scene chunks, aligned to explicit scene
     row order. Categorical codes/categories, Float64 numeric arrays and explicit
     missingness; numeric chunks load on demand. Never make full df/obs columns into
@@ -393,7 +393,10 @@ Next: built column sources and sparse edit-over-built, BEFORE geometry/rendering
     never silently retarget edits to newer DAS data or guess a latest base.
   - Make a selected-scene table build for BCC 015475ROI16 without TIFF discovery,
     image decoding, full-study generation or source-data writes.
-Then geometry per-cell run access; only then renderer/capture/folder writer.
+Real selected-scene tables and agent/save smoke now pass for BCC 015475ROI16.
+Next: geometry per-cell run access; only then renderer/capture/folder writer and
+an explicit combined asset/table producer. No cutover or source-array migration
+is implied by a successful table-only build.
 Keep these reviewable seams separate instead of hiding them inside renderer work.
 Then complete dataset preparation/LOD, shared panel renderer, agent capture and
 browser folder load/save in the minimal review app. Human performs the real grant

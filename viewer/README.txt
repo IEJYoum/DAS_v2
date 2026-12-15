@@ -13,6 +13,7 @@ Implemented
   Headless label/save/reopen through an installed Chromium browser; no folder grant.
   Typed cell queries, pinned selections, seeded samples and bounded column/history reads.
   Explicit small-scene/channel/cell preparation and shared derivative cache.
+  Read-only scene column chunks; lazy Float64/categorical reads and sparse edits over built sources.
 
 Run focused tests from DAS_v2, in the DAS environment:
   python -m unittest discover -s tests -p "test_viewer_engine_*.py" -v
@@ -41,6 +42,8 @@ Core APIs
   build.build_bundle(context, sources, selection, cache_root, out): explicit
     source paths and obs->mask-label mapping, not file-pattern discovery.
   build.preflight_tree_triplet(run, scenes): streaming read-only input check.
+  columns.build_table_bundle(paths, scenes, columns, dataset=...,cache_root=...,out=...):
+    aligned CSV input -> table-only bundle; no TIFF/image processing.
   engine: DASV.createSession(context, options), then inspect/do/read/pending/snapshot.
   pilot.execute: browser engine operations plus Python publication receipts.
 
@@ -89,16 +92,30 @@ Old version-1 core snapshots are intentionally rejected; use a fresh session pat
 cells.forget {selection:"pick"} releases a pin, not records or edit history. Use a
 new selection operation ID if choosing again; retrying an old operation returns
 its historical receipt, not a new pin. Scene/all-cell order is indexed once per session.
-Queries currently use record-store test/input columns. Triplet sources will be
-read-only per-scene columnar chunks, with sparse records reading through to the
-chunk revision they edit. Do not serialize full triplet columns into edit records.
-That integration is the next pass; no claim of a complete viewer UI.
+Queries use one value accessor over read-only scene chunks plus sparse record edits.
+Numeric chunks are Float64 arrays; text/boolean chunks are Uint32 codes/categories.
+Chunks are compressed, content-hashed classic-script sidecars loaded on demand
+under ordinary file:// permissions. No bulk source data in records or snapshots.
+cells.label on a built column pins its built revision as parent; unchanged cells
+read through, while null explicitly clears. read().columns values_are="overrides"
+for built columns: use columns.read/count for source-inclusive values. read().built
+reports loaded chunks/array bytes without triggering more loads.
+
+Prepare tables (one line, line breaks for readability):
+  python -m viewer.columns --obs DATA_obs.csv --df DATA_df.csv --dfxy DATA_dfxy.csv
+    --scene SCENE_ID --column obs:text:predicted_class --column df:number:Signal
+    --dataset EXPLICIT_DATASET_ID --cache CACHE_DIR --out NEW_BUNDLE_DIR
+Use that bundle with the same viewer.pilot CLI. Source column hashes cover the
+full requested columns, not selected scenes; subset->superset keeps base identity.
+CSV blanks mean missing; literal empty text remains supported by the chunk codec
+and edit records, but CSV blanks cannot distinguish it. Types are explicit.
+Changed source revisions do not silently rebase edits. Missing old bases quarantine
+those edits until an explicit migration/reference is supplied. No compatibility reader.
 
 Not implemented or claimed
   Tissue renderer, image LOD, capture/PNG pilot output, spatial selection tools,
   blinding, mail, app extension manifests, live follow, browser folder writer,
   complete real-data build adapter and production bundle loader.
-  Chunk-backed source columns/edit-over-built are next, not implemented yet.
   Command-log execution replay is deliberately not exposed. Sessions restore
   validated state without rerunning historical commands or external effects.
 
@@ -125,8 +142,9 @@ Review limits / physical assumptions
   Pilot results include browser timing/exit diagnostics. Unreleased scratch locks
   warn explicitly, without masking a completed command or its original failure.
   Full scene geometry can be reused across selected cell sets. Loaded context and
-  session snapshots are currently explicit selected-row data, not final columnar
-  large-study storage. Validation/materialization costs need later profiling.
+  session selections still retain explicit IDs; source columns are columnar and not
+  stored in snapshots. Materialization merges sparse changes at tips, not full data
+  per revision. Full-study query costs, pin compaction and eviction need profiling.
   Core bundle preparation currently emits full-resolution PNGs, not image LOD.
 
-See _planning/viewer_core_review_v4.txt for the latest review scope and evidence.
+See _planning/viewer_core_review_v5.txt for the latest review scope and evidence.

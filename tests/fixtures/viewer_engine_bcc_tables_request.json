@@ -1,0 +1,11 @@
+{
+  "contract": "dasv.pilot", "version": 1,
+  "commands": [
+    {"name": "columns.count", "operation": "bcc-counts", "args": {"column": "predicted_class", "scope": ["015475ROI16"]}},
+    {"name": "columns.read", "operation": "bcc-probabilities", "args": {"column": "prob_inh3_root_v1_EPI", "scope": ["015475ROI16"], "limit": 3}},
+    {"name": "columns.read", "operation": "bcc-coordinates", "args": {"column": "DAPI_X", "scope": ["015475ROI16"], "limit": 3}},
+    {"name": "cells.select", "operation": "bcc-picked", "args": {"scope": ["015475ROI16"], "predicate": [{"column": "prob_inh3_root_v1_EPI", "op": "gte", "value": 0}], "sample": {"count": 3, "seed": 42}}},
+    {"name": "cells.label", "operation": "bcc-label", "args": {"column": "engine_smoke", "selection": "bcc-picked", "value": "checked", "value_type": "text"}},
+    {"name": "store.save", "operation": "bcc-save", "args": {}}
+  ]
+}

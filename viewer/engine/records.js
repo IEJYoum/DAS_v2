@@ -12,10 +12,17 @@
       record.value_type, parent, record.scope.slice().sort(C.compare),
       Object.keys(record.changes).sort(C.compare).map(k => [k, number(record.changes[k])])]);
   }
-  function materialize(records, context, {strict = false} = {}) {
+  function materialize(records, context, {strict = false, bases = []} = {}) {
     C.context(context);
+    C.bases(bases);
+    const baseIDs=new Set(bases.map(base=>base.revision));
     const pending = new Map(), definitions = new Map(), errors = [], rejected = new Set();
+    for (const base of bases) {
+      if (!definitions.has(base.column)) definitions.set(base.column, new Set());
+      definitions.get(base.column).add(JSON.stringify([base.name, base.value_type]));
+    }
     const reject = (id, column, reason) => {
+      if(baseIDs.has(id)){errors.push({column,records:[id],reason}); return;}
       if (id === null || !rejected.has(id)) {
         if (id !== null) rejected.add(id);
         errors.push({column, records:[id], reason});
@@ -27,6 +34,7 @@
       }
       if (!definitions.has(record.column)) definitions.set(record.column, new Set());
       definitions.get(record.column).add(JSON.stringify([record.name, record.value_type]));
+      if (record.parent === null && bases.some(b => b.column === record.column)) reject(record.id, record.column, 'built column edit needs a base parent');
       if (pending.has(record.id) && !C.equal(pending.get(record.id), record)) reject(record.id, null, 'record ID reused with different content');
       pending.set(record.id, record);
     }
@@ -36,6 +44,10 @@
     const allRecords = new Map(pending);
     for (const id of rejected) pending.delete(id);
     const aliases = new Map(), nodes = new Map(), signatures = new Map(), operations = new Map();
+    for (const base of bases) {
+      aliases.set(base.revision, base.revision);
+      nodes.set(base.revision, {record:{...base,id:base.revision,at:'0001-01-01T00:00:00Z',changes:{}},parent:null,base:base.revision});
+    }
     while (pending.size) {
       let progressed = false;
       for (const id of Array.from(pending.keys()).sort((a, b) => C.publicationTime(pending.get(a).at) - C.publicationTime(pending.get(b).at) || C.compare(a, b))) {
@@ -57,13 +69,13 @@
         let canonical = signatures.get(signature);
         if (canonical === undefined) {
           canonical = id;
-          const values = {...(parent === null ? {} : nodes.get(parent).values), ...record.changes};
-          nodes.set(id, {record, parent, values}); signatures.set(signature, id);
+          nodes.set(id, {record, parent, base:parent === null ? null : nodes.get(parent).base}); signatures.set(signature, id);
         }
         aliases.set(id, canonical); pending.delete(id); progressed = true;
       }
       if (!progressed) {
-        for (const [id, record] of pending) reject(id, record.column, 'missing parent or cycle');
+        for (const [id, record] of pending) reject(id, record.column,
+          record.parent?.startsWith('built_') ? 'missing built source revision: '+record.parent : 'missing parent or cycle');
         break;
       }
     }
@@ -99,15 +111,20 @@
     const loaded = new Set(Object.values(context.scenes).flat());
     const columns = tips.map(node => {
       const record = node.record; let name = record.name, suffix = 2;
+      const values = new Map(); let ancestor = node;
+      while (ancestor !== null) {
+        for (const [key, value] of Object.entries(ancestor.record.changes)) if (!values.has(key)) values.set(key, value);
+        ancestor = ancestor.parent === null ? null : nodes.get(ancestor.parent);
+      }
       if (used.has(name)) {
         while (used.has(record.name + '_' + suffix) || reserved.has(record.name + '_' + suffix)) suffix++;
         name = record.name + '_' + suffix;
       }
       used.add(name);
       return {column: record.column, revision: record.id, name, base_name: record.name,
-        value_type: record.value_type,
-        values: Object.fromEntries(Object.keys(node.values).filter(k => loaded.has(k)).sort(C.compare).map(k => [k, node.values[k]])),
-        out_of_scope: Object.keys(node.values).filter(k => !loaded.has(k)).length};
+        value_type: record.value_type, base:node.base,
+        values: Object.fromEntries(Array.from(values).filter(([k]) => loaded.has(k)).sort((a,b)=>C.compare(a[0],b[0]))),
+        out_of_scope: Array.from(values.keys()).filter(k => !loaded.has(k)).length};
     });
     errors.sort((a, b) => C.compare(a.records[0] || '', b.records[0] || '') || C.compare(a.reason, b.reason));
     if (strict && errors.length) throw new Error(errors.map(e => e.reason + ': ' + e.records[0]).join('; '));

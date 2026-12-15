@@ -1,0 +1,100 @@
+Fresh viewer core - built column sources and sparse edit-over-built
+=================================================================
+Date: 2026-12-15
+Scope: Claude review v2 point 1. Old viewer and DAS entry points remain untouched.
+
+Ownership and entry functions
+-----------------------------
+viewer/columns.py:
+  build_table_bundle(paths, scenes, columns, dataset=..., cache_root=..., out=...)
+  Explicit aligned obs/df/dfxy CSV paths and typed column requests; no prompting,
+  image source discovery, TIFF reading, geometry construction or classifier import.
+  encode_chunk/decode_chunk/chunk_script/read_chunk/validate_columns share fixtures.
+  CLI: python -m viewer.columns; --column TABLE:TYPE:NAME, repeat --scene/--column.
+viewer/engine/columns.js:
+  create/ensure/value are the shared source access path. Ordinary script sidecars
+  load on demand, integrity hash checked before bounded decode into Float64Array
+  or Uint32Array categorical codes. No fetch permission relaxation or toolchain.
+  A single source value accessor reads sparse overrides first, then the base array.
+viewer/records.py + engine/records.js:
+  materialize(..., bases=...) accepts metadata only for virtual source roots.
+  Both implementations preserve ancestry/forks and materialize sparse changes at
+  leaf tips, no full dictionary copied into each intermediate revision.
+pilot.load_bundle validates optional column descriptors, supplies their explicit
+root URL, and passes bases to both materializers. Existing public command shapes
+are unchanged. Async validators load required chunks within the command queue.
+
+Contracts and safety
+--------------------
+Column identity hashes dataset/table/name. Base revision hashes the complete
+requested column over the aligned source universe, including exact IDs/scenes and
+typed values. It does NOT hash only the bundle subset. Thus adding scenes retains
+the same parent reference while newly requested chunks are added explicitly.
+Source CSV row reordering conservatively changes the base revision; no implicit
+sort/rejoin of different input orders. Every triplet index/row width is checked.
+
+Bundle optional columns descriptors: column/name/type/revision/scenes. Each scene
+ref names a content-hash .js path, row-index digest and count. Chunk payloads are
+dasv.column v1: source scene, row digest, count/type/codec/categories, compressed
+base64 bytes. Numeric values are Float64 LE; NaN means source missingness. Category
+code 0 means missing, positive codes index sorted typed categories. Source missing
+rows are present/null, not unassigned. CSV blanks mean missing (quoted empty text
+cannot be distinguished after CSV parsing); the general codec supports empty text.
+
+Record parent may be built_<source digest>; edit IDs cannot use built_ namespace.
+Virtual bases are metadata, never written as annotation records. Unchanged values
+read through; explicit null must NOT read through. New annotations keep null-parent
+behavior. A supplied invalid record cannot invalidate a trusted source root by
+spoofing its ID. Source names reserve their original baseline names; source roots
+sort before viewer-created roots, with an internal minimum timestamp for ordering
+only. columns.history reports built provenance with null time/count, not invented
+historical measurements or a fabricated real record.
+
+Changing a source base does not retarget old edits. Missing-base edits/descendants
+remain quarantined with the exact missing revision reported. This pass supports
+the current supplied base catalogue, not automatic retention/migration of every
+past DAS table revision. A later explicit migration/archive must preserve that rule.
+No backward-compatible readers or full-data-in-records import route were added.
+
+Source arrays never enter snapshots. read().columns reports sparse overrides and
+values_are="overrides" for built columns; columns.read/count returns actual base+
+edit values. read().built reports loaded chunk count/typed-array bytes. A missing
+unrequested chunk does not prevent unrelated column reads; requesting it fails
+explicitly. Catalogue corruption is a required-input error, not silent fallback.
+Session v2 and record v1 remain; only record IDs gain the reserved source prefix.
+
+Real-data evidence (all output under local Temp/dasv_table_review_v5)
+------------------------------------------------------------------
+BCC tree_inhouse_v3_bcc_test_20261207_213831_780492; source triplet read-only.
+Streamed/aligned 456,730 rows, emitted only 7,323 cells for 015475ROI16.
+Columns: obs predicted_class; df prob_inh3_root_v1_EPI; dfxy DAPI_X.
+Three sidecars total 131,901 bytes; loaded native arrays total 146,460 bytes.
+Coordinates retain fractional values, e.g. 2123.6711409395975, 2998.02331002331.
+Real headless commands counted classes, read probability/coordinate pages, pinned
+a seeded three-cell sample and saved one new annotation record containing exactly
+three assignments (IDs 015475ROI16_1580/_2661/_4804). No source records were copied.
+Zero errors or pending edits; browser result ready in 1.328 s. This is a core table
+smoke, NOT a generated tissue viewer or biological interpretation.
+Warm table preparation reused all three chunks, wrote none, took 17.359 s. It still
+streams/validates aligned CSVs and hashes complete requested columns; no claim of
+constant-time table preparation. No source-project files were changed.
+Real pilot request fixture: tests/fixtures/viewer_engine_bcc_tables_request.json.
+
+Verification / remaining work
+------------------------------
+Command: python -m unittest discover -s tests -p "test_viewer_engine_*.py" -v
+Final results: 44 tests passed in Edge (44.046 s), 44 in Chrome (34.915 s), ordinary
+file:// security. Cases include binary
+Python/JS equality/precision, empty/false/null, lazy load, row/digest failures,
+sparse built edits, competing branches/read-through, save/reopen, browser subset->
+superset carryover, missing unrequested chunks, changed-base quarantine and spoofed
+base-ID protection. Existing record, geometry, cache and transport gates remain.
+No full DAS suite, Linux, SMB writes or real browser folder grant was exercised.
+
+Next: direct per-cell geometry runs, then renderer/capture and combined bundles.
+Still deferred: full application UI, mail, blinding/live follow, folder writer,
+historical-base migration, pin compaction, array eviction, and full-study memory/
+predicate profiling. Array reads are indexed per row; not a new expression engine
+or a claim of vectorized query performance. The CSV producer holds only selected
+scene values in Python lists until encoding; it is not an out-of-core full-study
+writer. No source-column GUI/DAS adapter yet.

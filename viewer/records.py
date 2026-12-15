@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from .contracts import publication_time, validate_context, validate_record
+from .contracts import publication_time, validate_bases, validate_context, validate_record
 
 
 def make_record(context, *, column, name, changes, scope, value_type="text",
@@ -42,15 +42,22 @@ def semantic_key(record, parent):
     ], ensure_ascii=False, separators=(",", ":"))
 
 
-def materialize(records, context, *, strict=False):
+def materialize(records, context, *, strict=False, bases=None):
     """Project valid lineages onto loaded cells; quarantine errors, never lose records.
 
     Dataset identity vouches for external cells; their membership cannot be checked
     by a subset bundle. Locally created edits use strict loaded-cell validation.
     """
     validate_context(context)
+    bases = validate_bases([] if bases is None else bases)
+    base_ids={base["revision"] for base in bases}
     pending, definitions, errors, rejected = {}, {}, [], set()
+    for base in bases:
+        definitions.setdefault(base["column"], set()).add((base["name"], base["value_type"]))
     def reject(record_id, column, reason):
+        if record_id in base_ids:
+            errors.append({"column":column,"records":[record_id],"reason":reason})
+            return  # Invalid edit input cannot invalidate a trusted built source.
         if record_id is None or record_id not in rejected:
             if record_id is not None:
                 rejected.add(record_id)
@@ -64,6 +71,8 @@ def materialize(records, context, *, strict=False):
                    identity.get("column"), str(exc))
             continue
         definitions.setdefault(record["column"], set()).add((record["name"], record["value_type"]))
+        if record["parent"] is None and any(b["column"] == record["column"] for b in bases):
+            reject(record["id"], record["column"], "built column edit needs a base parent")
         if record["id"] in pending and pending[record["id"]] != record:
             reject(record["id"], None, "record ID reused with different content")
         pending[record["id"]] = record
@@ -73,6 +82,11 @@ def materialize(records, context, *, strict=False):
     all_records = dict(pending)
     pending = {key: r for key, r in pending.items() if key not in rejected}
     aliases, nodes, signatures, operations = {}, {}, {}, {}
+    for base in bases:
+        revision = base["revision"]
+        aliases[revision] = revision
+        nodes[revision] = {"record":{**base, "id":revision, "at":"0001-01-01T00:00:00Z", "changes":{}},
+                           "parent":None, "base":revision}
     while pending:
         progressed = False
         for record_id in sorted(list(pending), key=lambda key: (publication_time(pending[key]["at"]), key)):
@@ -99,16 +113,16 @@ def materialize(records, context, *, strict=False):
             canonical = signatures.get(signature)
             if canonical is None:
                 canonical = record_id
-                values = dict(nodes[parent]["values"]) if parent is not None else {}
-                values.update(record["changes"])
-                nodes[canonical] = {"record": record, "parent": parent, "values": values}
+                nodes[canonical] = {"record": record, "parent": parent,
+                                    "base":nodes[parent]["base"] if parent is not None else None}
                 signatures[signature] = canonical
             aliases[record_id] = canonical
             del pending[record_id]
             progressed = True
         if not progressed:
             for record_id, record in pending.items():
-                reject(record_id, record["column"], "missing parent or cycle")
+                reason="missing built source revision: "+record["parent"] if isinstance(record["parent"],str) and record["parent"].startswith("built_") else "missing parent or cycle"
+                reject(record_id, record["column"], reason)
             break
     for edits in operations.values():
         if len({signature for _, signature in edits}) > 1:
@@ -138,6 +152,11 @@ def materialize(records, context, *, strict=False):
     loaded = {obs for ids in context["scenes"].values() for obs in ids}
     for node in tips:
         record = node["record"]
+        values, ancestor = {}, node
+        while ancestor is not None:
+            for key, value in ancestor["record"]["changes"].items():
+                values.setdefault(key, value)
+            ancestor = nodes[ancestor["parent"]] if ancestor["parent"] is not None else None
         name, suffix = record["name"], 2
         if name in used:
             while record["name"] + "_" + str(suffix) in used | reserved:
@@ -147,8 +166,9 @@ def materialize(records, context, *, strict=False):
         columns.append({"column": record["column"], "revision": record["id"],
                         "name": name, "base_name": record["name"],
                         "value_type": record["value_type"],
-                        "values": {key: value for key, value in sorted(node["values"].items()) if key in loaded},
-                        "out_of_scope": sum(key not in loaded for key in node["values"])})
+                        "base":node["base"],
+                        "values": {key: value for key, value in sorted(values.items()) if key in loaded},
+                        "out_of_scope": sum(key not in loaded for key in values)})
     errors.sort(key=lambda error: (error["records"][0] or "", error["reason"]))
     if strict and errors:
         raise ValueError("; ".join(error["reason"] + ": " + str(error["records"][0]) for error in errors))
