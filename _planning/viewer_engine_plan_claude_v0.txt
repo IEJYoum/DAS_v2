@@ -1,0 +1,173 @@
+Viewer engine plan, Claude v0 (2026-12-14)
+==========================================================================
+Written without reading _planning/CODEX_v0.txt.
+
+Goal: replace the DAS HTML viewer with a small viewer ENGINE that several APPS run on
+(overview, ROI annotation, thresholding, and new ones: automated thresholding, single-cell
+tiebreaker). Same delivery as today: a folder you open in any browser from disk, built on
+Windows or Linux. The current viewer keeps working, untouched, until the new one replaces
+it; the new one is NOT built into it and imports nothing from it.
+
+--------------------------------------------------------------------------
+0. PRINCIPLES
+--------------------------------------------------------------------------
+E-1 One idea at every scale. Everything on screen is a PANEL: (scene, region, channels,
+    cell layers). The whole study is many panels at scene extent; one ROI is one panel;
+    the tiebreaker is a gallery of panels the size of one cell. One renderer, so "cheap for
+    one cell" and "scales to the study" are the same code with different regions.
+E-2 Engine knows nothing about ROIs, thresholds or trees. Apps add features only through
+    the engine API. Apps never talk to each other directly; they share a view spec and the
+    annotation layers. This is the "independent-ish without bespoke rules" contract.
+E-3 Annotations are data, not pixels. An overlay is a set of cell IDs with a label and a
+    colour, drawn by the engine from shared cell geometry. Nothing is pre-rendered per
+    subset; adding a layer never needs a rebuild.
+E-4 State is a serializable VIEW SPEC (JSON). The GUI, the URL, app-to-app hand-off and
+    agent snapshots all use the same spec. What an agent asks for is exactly what a human
+    sees.
+E-5 Load in chunks, on demand. A small study index, then per-scene pieces when a panel
+    needs them. Nothing study-wide is held in memory beyond the index.
+E-6 Static and dependency-free. Opens from disk (file://); no server, no build step, no
+    new Python or JS packages. Consequences, accepted:
+      - data files are script sidecars (`DASV.receive(key, payload)`), the only way a page
+        opened from disk can load data; this is the "crude SQL" made deliberate;
+      - no JS modules (they do not load from disk): plain <script src> files sharing one
+        namespace, DASV;
+      - the browser may draw local images but not read their pixels, so cell picking and
+        overlays use geometry (centroids, outlines), never mask pixels.
+E-7 Explicit inputs, loud failures (P-3 of the tree plan). The Python builder takes
+    explicit arguments; prompting, project-config lookup and recipe answers live in a thin
+    caller. Missing/mismatched inputs stop with a message; no centroid fallbacks or guesses.
+E-8 Every stage emits text for agents and an image for humans: the builder writes a build
+    report; the engine exposes a summary() of what each panel drew; snapshots return both.
+
+--------------------------------------------------------------------------
+1. THE STUDY BUNDLE (data contract; written by Python, read by the engine)
+--------------------------------------------------------------------------
+<bundle>/
+  index.js            study index: bundle version; scenes [{id, width, height, um_per_px,
+                      channels [{marker, levels}], cell_count, metadata (slide, patient,
+                      pathology ...)}]; column catalogue [{name, kind categorical|numeric,
+                      categories}]; annotation index pointer; figures index pointer.
+  scenes/<scene>/
+    ch_<marker>_L<k>.png   8-bit normalized grayscale, level k = full size / 2^k, down to
+                           <= 512 px. The engine picks the level from on-screen size (LOD).
+                           v0: one image per level; the level descriptor already carries a
+                           tile grid so very large scenes can be tiled later without a
+                           contract change.
+    cells.js          per cell: id, centroid, bbox, outline (simplified polygon, integer
+                      delta encoding). Geometry is shipped once and reused by every layer.
+    obs.js            categorical columns as code arrays + categories (small).
+    num_<column>.js   one numeric column (df values, probabilities) per file, loaded when a
+                      plot, threshold or colour-by asks for it.
+  annotations/
+    index.js          list of layers with versions; re-read to pick up new layers.
+    <layer>.js        {id, name, source (das|viewer:roi|viewer:threshold|agent|...),
+                      created, label column/value or explicit cell ID sets per scene,
+                      colour}. DAS, apps and agents all write this one format.
+  figures/index.js    discovered figures (as today) with their tags.
+  apps/               the engine and app files (copied, not generated).
+  overview.html, roi.html, threshold.html, tiebreak.html   thin shells.
+  build_report.txt / build_report.json
+
+Caches: channel levels and cell geometry are cached by source-file signature + settings
+in a shared pool per data root (not per run), so a new triplet only rewrites obs/num
+chunks and layers. (Today's per-run pools are why v3 re-rendered v2's images.)
+
+--------------------------------------------------------------------------
+2. ENGINE (JS, shared by every app)
+--------------------------------------------------------------------------
+Small files with one job each; target well under 3k lines for the whole engine.
+  load      load(key) -> Promise via script tag; cache; de-duplicate; loud errors with
+            the missing file named.
+  state     view spec object; get/set/subscribe; URL hash sync; open another app with a
+            spec; cross-window updates via the storage event (the current viewer already
+            hands data between disk pages through localStorage).
+  cellsets  per-scene typed ID arrays; from column == value, numeric range, layer,
+            polygon; union / intersect / difference; counts. One small filter grammar
+            (column, op, value; AND/OR), also implemented in Python with shared test
+            vectors so DAS and the viewer agree.
+  stage     draws panels on canvas: picks image level, tints and adds channels
+            (colour, contrast, on/off), draws layers as dots (zoomed out) or outlines /
+            fills (zoomed in), camera per panel (zoom, pan, linked or independent),
+            hit-testing a cell from geometry, emits "drawn" with what was drawn.
+  layout    arranges panels: single, grid, slide coordinates, gallery of cell crops.
+  plots     scatter / histogram of a cell set over 1-2 columns, with a threshold line.
+  annotate  read layers, live reload of annotations/index.js; write a layer: Chrome/Edge
+            File System Access into annotations/ (folder granted once per session);
+            fallback download of the same file for other browsers.
+  ui        a dozen helpers: element builder, panel chrome, select, swatch toggle, eye
+            toggle, key bindings.
+  snapshot  DASV.ready() resolves when every requested image and layer is drawn;
+            DASV.summary() returns text: panels, levels used, layers and cell counts in
+            view, errors. Used by headless capture and by tests.
+
+--------------------------------------------------------------------------
+3. APPS (each: one HTML shell + one JS file, engine API only)
+--------------------------------------------------------------------------
+  overview   scene grid (all / subset by metadata such as pathology), channel slots with
+             swatch on/off, layer picker with eye toggle, zoom/pan, figures panel, open
+             a scene in another app. Parity target: today's main viewer.
+  roi        polygon / lasso on a panel -> cell set -> label -> write layer; edit an
+             existing column's values as a manual_revision_ layer.
+  threshold  one scene; marker pickers; scatter + histogram; threshold -> preview layer;
+             save thresholds; shows AUTOMATED proposals (computed in Python, delivered as
+             a layer + values) for accept / adjust.
+  tiebreak   gallery of single-cell panels from a cell list (e.g. disagreements between
+             two callers), labels hidden by default; keys choose a class; decisions
+             written as a layer. Agents get the same gallery as a snapshot PNG + cell IDs
+             and answer by writing a layer.
+Later apps (single-cell detail, neighbourhoods, ...) follow the same pattern.
+
+--------------------------------------------------------------------------
+4. PYTHON (new package; replaces the viewer build in call_visu_html_7 +
+   visu_html_functions7)
+--------------------------------------------------------------------------
+  bundle.build(triplet, scenes{scene: {images{marker: path}, mask}}, out, options)
+      explicit inputs; validates triplet/scene/mask/ID agreement and stops on mismatch;
+      writes levels, geometry, chunks, index, report. Deliberately ported (not imported):
+      the display normalization, mask ID matching, figure discovery; rewritten: the rest.
+  annotations   read/write layer files; validate IDs against the bundle; ingest a layer
+      into a DAS obs column (the manual_revision_ / mailbox flow); write a DAS column
+      into the bundle as a layer. One module used by DAS, the builder and agents.
+  thresholds    automated threshold proposals per marker per scene, written as a layer.
+  snapshot      render a view spec with headless Chrome/Chromium (already shown to work
+      here) -> PNG + summary text. Chrome must exist on the machine (unknown on Linux).
+  recipes       viewer.build, viewer.add_layer, viewer.ingest_layer, viewer.snapshot,
+      viewer.thresholds. GUI prompts become a thin caller of the same functions.
+
+--------------------------------------------------------------------------
+5. PHASES (each ends with a working viewer, a snapshot test and a build report)
+--------------------------------------------------------------------------
+V0  Contract + vertical slice: bundle builder for one study (Pan-M v3 tree run);
+    engine load/state/stage/ui/snapshot; overview showing one scene with channels and one
+    layer; headless snapshot test. Proves the contract end to end before anything wide.
+V1  Overview at working parity: many scenes, layouts, LOD, subset by metadata, layer
+    picker, figures panel. Old and new viewers compared on the same run.
+V2  Annotation layers both ways: DAS writes, viewer reloads; viewer writes, DAS ingests.
+V3  Threshold app (+ Python proposals), ROI app.
+V4  Tiebreak app; snapshot recipe action for agents.
+V5  Retire the old viewer (archive; no backwards compatibility).
+Regressions against the old viewer are acceptable and patched when found.
+
+--------------------------------------------------------------------------
+6. CHECKS TO RUN EARLY (inside V0/V2, not a separate spike)
+--------------------------------------------------------------------------
+- Cell outline volume for the largest Pan-M scene (~45k cells) drawn on a 2D canvas at
+  interactive speed; if not, dots at low zoom and outlines only in view.
+- Script-sidecar reload of annotations/index.js from disk picks up a newly written file.
+- File System Access folder write from a page opened from disk in Chrome/Edge (V2).
+- Branch note: codex/viewer-rework-v0 branches from main before tree-models; the tree run
+  folders (das_triplet, export.json, source masks) are the first input, so V0 either
+  merges tree-models or reads those folders as plain inputs.
+
+--------------------------------------------------------------------------
+7. DECISIONS FOR THE USER
+--------------------------------------------------------------------------
+D1 Package location/name for the new code (proposal: DAS_v2/viewer/ with engine/, apps/,
+   python modules alongside).
+D2 2D canvas (proposal; simpler, enough for single scenes and galleries) vs WebGL (faster
+   for whole-study outlines; more code). Revisit only if V1 is too slow.
+D3 Layer file format: explicit cell ID sets (proposal) vs references to obs columns plus
+   a value; the proposal stores both forms, with IDs authoritative.
+D4 Whether the overview needs per-panel independent pan by default (linked zoom with
+   independent pan, as in the current patch, is the proposal).
