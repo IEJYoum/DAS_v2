@@ -1,0 +1,80 @@
+Fresh viewer core - text-only agent queries
+==========================================
+Date: 2026-12-15
+Scope: Claude B8. Existing viewer/DAS/project data remain untouched.
+
+Implemented
+-----------
+viewer/engine/query.js owns scope validation, typed predicates, deterministic
+sampling, column resolution, bounded values/counts and normalized edit ancestry.
+commands.js registers cells.select, columns.read, columns.count, columns.history;
+cells.label can consume a selection ID. Python still invokes the same JS engine,
+not a second implementation of selection logic.
+
+Literal agent flow (request still just contract/version/commands):
+  cells.select, operation="pick", args={scope:["A"],
+    predicate:[{column:"predicted_class",op:"eq",value:"EPI"}],
+    sample:{count:1,seed:5}}
+  cells.label, operation="label", args={column:"Review",selection:"pick",
+    value:"agent_checked",value_type:"text"}
+  store.save, operation="save", args={}
+  columns.count, operation="counts", args={column:"Review",scope:"all"}
+Follow-up requests read new human edits and their column history without saves
+being replayed. No HITL, permission picker, image processing or viewer regeneration.
+
+Boundaries
+----------
+Column data come only from the existing validated record store/materializer.
+No separate registry, inferred source column, DataFrame mirror or new writer.
+Source/triplet column ingestion remains explicit producer/adapter work, not hidden
+inside a query. These tests seed source columns through make_record/write_record.
+
+scope is distinct scenes or explicit "all"; predicate is explicit "all" or a
+nonempty AND list, capped at 32 terms. eq/in preserve scalar types; ordered
+comparisons require numeric columns. missing means absent OR explicit unset;
+eq:null matches explicit unset only. Zero, false and empty text are real values.
+No eval, regex, coercion, arbitrary code or empty=all. sample count/uint32 seed
+are explicit; insufficient matches fail rather than silently changing the request.
+
+Select pins the complete sorted IDs, source revisions, scope and predicate once.
+Its ID is the operation ID, so agents author a follow-up command without copying
+a returned UUID. Preview receipts contain at most ten IDs plus exact totals and
+pagination. Labels use the full stored pin, never a truncated response. Dry-run
+does not store a pin or edit. Retry IDs retain existing idempotency semantics.
+
+Pins are session state, not annotation records. Session version is now 2 with
+strict selections validation; version 1 snapshots are rejected, not converted.
+Restore does not rerun selection or sample. Revision drift marks a pin stale;
+stale/out-of-loaded-scope/empty pins cannot label. Reselect explicitly. A superset
+does not expand an old pin. Undo remains last unsaved annotation edit, not selection.
+
+columns.read pages loaded cells, including missingness. columns.count aggregates
+the full requested scope before pagination and separates unset from unassigned.
+columns.history follows the selected branch and semantic parent aliases, returns
+producer/time/scope/affected/pending metadata, and never replays commands. Query
+results describe the revision/session at query time; Python publications are still
+acknowledged after the browser command batch, as in earlier core passes.
+
+Review / verification
+---------------------
+New cases: typed/combined filters, scene scope, numeric bounds, false/zero/empty/null,
+count/read pagination, seed reproducibility under reversed inputs, empty/invalid
+requests, dry-run, revision drift/undo, narrower-scope restore, corrupt pin shape,
+1,205 matches with a ten-ID preview, full-label counts, agent save/reopen plus an
+independently published human edit and readable history. Existing forked/aliased
+record fixtures also test the history reader.
+Verification: python -m unittest discover -s tests -p "test_viewer_engine_*.py" -v
+28 tests passed in 40.581 s (Windows/das-v2 Python/Edge, normal file:// security).
+An earlier query-only run hit the existing intermittent 45 s Edge timeout; its
+subsequent query-only rerun and the full suite passed. No automatic retry, longer
+timeout or relaxed file-access flag was added. Full DAS/Linux/SMB/grant tests and
+large-study profiling were not run. All filesystem tests used temporary fixtures.
+
+Remaining
+---------
+Portable source/cache identity (Claude C10) is next; no large real build yet.
+Then per-cell geometry run access before renderer/capture work. No LOD, blinding,
+mail, browser folder writer, live human follow, full triplet adapter or tissue UI
+is claimed. Query/materializer costs on the complete 456k-cell study are not yet
+profiled; this is not final columnar/paged storage. Pins are retained explicitly
+in sessions; later UI can add explicit pin disposal if actual usage warrants it.

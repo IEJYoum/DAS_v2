@@ -11,6 +11,7 @@ Implemented
   Lossless pixel-run geometry, deflated on disk, verified in Python and JS.
   Serialized commands, real dry-run validation, inspect/read/undo, snapshot restore.
   Headless label/save/reopen through an installed Chromium browser; no folder grant.
+  Typed cell queries, pinned selections, seeded samples and bounded column/history reads.
   Explicit small-scene/channel/cell preparation and shared derivative cache.
 
 Run focused tests from DAS_v2, in the DAS environment:
@@ -65,8 +66,30 @@ the errors. materialize(..., strict=True) is available for validation gates.
 The disk store, not the snapshot, establishes committed status. Missing previously
 saved records are retained as pending with a warning; never republished on restore.
 
+Agent Queries
+  cells.select {scope:["A"], predicate:[{column:"predicted_class",op:"eq",value:"EPI"}]}
+    with operation="pick" stores a pinned selection named "pick". Optional
+    sample:{count:5,seed:0} selects a repeatable sample (fails if fewer than 5 match).
+  cells.label {column:"Review",selection:"pick",value:"checked",value_type:"text"}
+    labels every pinned ID, not just the bounded preview. Then store.save.
+  columns.read / columns.count {column:"Review",scope:"all",offset:0,limit:100}
+    return exact counts and next_offset. read distinguishes absent from explicit null;
+    count reports typed non-null values plus unset/unassigned totals separately.
+  columns.history {column:"Review",limit:100} reads current-tip edit provenance,
+    newest first, not command replay. It follows semantic parent aliases.
+Predicate terms are ANDed; operators: eq, in, gt/gte/lt/lte, missing, present.
+Use explicit "all" for all loaded scenes or all cells. No eval, string coercion,
+regex or implicit empty=all. missing includes absent/null; eq:null only matches
+explicit null. Zero, false and empty text are present. Ordered comparisons are numeric.
+Selections pin exact IDs and source revisions, persist with session version 2,
+and are not recomputed on restore. Changed source revisions or out-of-scope IDs
+block selection-based edits: select again. Superset rebuilds do not expand old pins.
+Old version-1 core snapshots are intentionally rejected; use a fresh session path.
+Queries use existing record-store columns, not a parallel data table. Automatic
+triplet-column ingestion is still adapter work. No claim of a complete viewer UI.
+
 Not implemented or claimed
-  Tissue renderer, image LOD, capture/PNG pilot output, selection predicates,
+  Tissue renderer, image LOD, capture/PNG pilot output, spatial selection tools,
   blinding, mail, app extension manifests, live follow, browser folder writer,
   complete real-data build adapter and production bundle loader.
   Command-log execution replay is deliberately not exposed. Sessions restore
@@ -90,4 +113,4 @@ Review limits / physical assumptions
   large-study storage. Validation/materialization costs need later profiling.
   Core bundle preparation currently emits full-resolution PNGs, not image LOD.
 
-See _planning/viewer_core_review_v2.txt for the latest review scope and evidence.
+See _planning/viewer_core_review_v3.txt for the latest review scope and evidence.

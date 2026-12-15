@@ -28,7 +28,7 @@ class BrowserCoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             sources = "".join('<script src="' + (ENGINE / name).as_uri() + '"></script>'
-                              for name in ("contracts.js", "records.js", "geometry.js", "commands.js"))
+                              for name in ("contracts.js", "records.js", "geometry.js", "query.js", "commands.js"))
             payload = json.dumps(data, ensure_ascii=False, allow_nan=False)
             input_script = "const INPUT = JSON.parse(" + json.dumps(payload, ensure_ascii=False).replace("</", "<\\/") + ");\n"
             (root / "probe.js").write_text(input_script + """
@@ -61,6 +61,9 @@ class BrowserCoreTests(unittest.TestCase):
  const materialized = DASV.records.materialize(INPUT.records, INPUT.context);
  check(JSON.stringify(materialized) === JSON.stringify(DASV.records.materialize(INPUT.records.slice().reverse(), INPUT.context)), 'Record arrival order changed results');
  for (const envelope of INPUT.envelopes) await DASV.records.decode(envelope, INPUT.context);
+ const engine = DASV.createSession(INPUT.context, {records:INPUT.records});
+ const lineage = await engine.do('columns.history',{column:'Celltype'},{operation:'lineage'});
+ check(lineage.ok && DASV.contracts.equal(lineage.result.rows.map(r=>r.revision),['r3','r1','r0']), 'History did not normalize a semantic parent alias');
  let corrupt = JSON.parse(INPUT.envelopes[0]); corrupt.payload += ' ';
  let failed = false; try {await DASV.records.decode(JSON.stringify(corrupt), INPUT.context);} catch(e) {failed = true;}
  check(failed, 'Corrupt envelope accepted');
@@ -173,8 +176,8 @@ class BrowserCoreTests(unittest.TestCase):
  check((await engine.do('cells.patch',patch,{operation:'fork'})).ok, 'Deliberate fork failed');
  const ambiguous = await engine.do('cells.label',{column:first.result.column,changes:{A_2:'new'}},{operation:'ambiguous'});
  check(!ambiguous.ok, 'Ambiguous stable ID silently chose a branch');
- const dirty = DASV.createSession(INPUT.context, {snapshot:{contract:'dasv.session',version:1,
-   dataset:INPUT.context.dataset,cell_index_rev:INPUT.context.cell_index_rev,committed:[],pending:INPUT.records,history:[],next:0},
+ const dirty = DASV.createSession(INPUT.context, {snapshot:{contract:'dasv.session',version:2,
+   dataset:INPUT.context.dataset,cell_index_rev:INPUT.context.cell_index_rev,committed:[],pending:INPUT.records,history:[],next:0,selections:[]},
    publish:async records => ({status:'written',ids:records.map(r=>r.id)})});
  check((await dirty.do('cells.label',{column:'Healthy',value_type:'text',obs:['A_2'],value:'ok'},{operation:'healthy'})).ok, 'Quarantined pending blocked healthy edit');
  check((await dirty.do('store.save',{}, {operation:'save-healthy'})).ok && dirty.pending().length === 1, 'Save dropped quarantined pending');

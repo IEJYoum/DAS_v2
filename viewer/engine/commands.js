@@ -5,13 +5,20 @@
   function create(context, {records = [], snapshot = null, publish = null, errors = []} = {}) {
     C.context(context); context = copy(context);
     let committed = copy(records), pending = [], history = [], next = 0, queue = Promise.resolve();
+    const selections = new Map();
     if (snapshot !== null) {
-      C.fields(snapshot, ['contract', 'version', 'dataset', 'cell_index_rev', 'committed', 'pending', 'history', 'next'], 'session');
-      if (snapshot.contract !== 'dasv.session' || snapshot.version !== 1 || snapshot.dataset !== context.dataset ||
+      C.fields(snapshot, ['contract', 'version', 'dataset', 'cell_index_rev', 'committed', 'pending', 'history', 'next', 'selections'], 'session');
+      if (snapshot.contract !== 'dasv.session' || snapshot.version !== 2 || snapshot.dataset !== context.dataset ||
           typeof snapshot.cell_index_rev !== 'string') throw new Error('incompatible session snapshot');
       if (!Array.isArray(snapshot.committed) || !Array.isArray(snapshot.pending) || !Array.isArray(snapshot.history) ||
           !Number.isSafeInteger(snapshot.next) || snapshot.next < 0) throw new Error('invalid session snapshot');
       committed = copy(snapshot.committed); pending = copy(snapshot.pending); history = copy(snapshot.history); next = snapshot.next;
+      if (!Array.isArray(snapshot.selections)) throw new Error('invalid saved selections');
+      for (const value of copy(snapshot.selections)) {
+        V.query.validateSelection(value);
+        if (selections.has(value.id)) throw new Error('duplicate saved selection');
+        selections.set(value.id, value);
+      }
       const seen = new Set();
       for (const entry of history) {
         if (!Number.isSafeInteger(entry.n) || entry.n < 0 || entry.n >= next || seen.has(entry.n) ||
@@ -70,23 +77,25 @@
       queue = queue.then(run, run); return queue;
     };
     api.ready = () => queue;
-    api.snapshot = () => copy({contract: 'dasv.session', version: 1, dataset: context.dataset,
-      cell_index_rev: context.cell_index_rev, committed, pending, history, next});
+    api.snapshot = () => copy({contract: 'dasv.session', version: 2, dataset: context.dataset,
+      cell_index_rev: context.cell_index_rev, committed, pending, history, next, selections:Array.from(selections.values())});
     api.pending = () => copy(pending);
-    api.read = ({offset = 0, limit = 100} = {}) => {
-      if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error('invalid read page');
+    api.read = (args = {}) => {
+      if (!C.dictionary(args) || Object.keys(args).some(k => !['offset', 'limit'].includes(k))) throw new Error('unknown read options');
+      const {offset, limit} = V.query.page(args);
       const materialized = state();
       return {dataset: context.dataset, cell_index_rev: context.cell_index_rev, pending: pending.length,
         columns: materialized.columns.map(column => {
           const pairs = Object.keys(column.values).sort(C.compare).map(k => [k, column.values[k]]);
           return {...column, values: Object.fromEntries(pairs.slice(offset, offset + limit)),
             count: pairs.length, offset, limit, next_offset: offset + limit < pairs.length ? offset + limit : null};
-        }), history: copy(history.slice(-limit)), history_count: history.length,
+        }), selections:Array.from(selections.values(), pin => copy(V.query.selectionSummary(pin, context, materialized.columns, offset, limit))),
+        history: copy(history.slice(-limit)), history_count: history.length,
         history_truncated: history.length > limit, errors: copy(errors.concat(materialized.errors))};
     };
-    api.inspect = () => ({api: 1, capabilities: {records: true, session: true, render: false, capture: false, mail: false,
+    api.inspect = () => ({api: 1, capabilities: {records: true, session: true, select: true, column_queries: true, render: false, capture: false, mail: false,
       publish: typeof publish === 'function'}, errors: copy(errors.concat(state().errors)),
-      commands: Array.from(registry, ([name, def]) => ({name, args: copy(def.schema), required: def.required || def.args, help: def.help, example: copy(def.example)}))});
+      commands: Array.from(registry, ([name, def]) => ({name, args: copy(def.schema), required: copy(def.required || def.args), help: def.help, example: copy(def.example)}))});
     const firstScene = Object.keys(context.scenes)[0], firstObs = context.scenes[firstScene][0];
     const validateEdit = (a, operation) => {
       const record = {contract: 'dasv.record', version: 1, id: crypto.randomUUID(), operation,
@@ -100,6 +109,34 @@
     const previewEdit = r => ({column:r.column, parent:r.parent, revision:r.id,
       affected:Object.keys(r.changes).length, scope:r.scope});
     const stageEdit = r => {pending.push(r); return {status:'staged', ...previewEdit(r), record:r.id};};
+    api.command('cells.select', {
+      args:['scope', 'predicate', 'sample'], required:['scope', 'predicate'],
+      help:'Pin matching loaded IDs and source revisions. Predicate terms are ANDed. Empty matches never mean all.',
+      schema:{scope:'distinct scene IDs or explicit all', predicate:'all or 1-32 AND terms {column,op,value}; op: eq | in | gt | gte | lt | lte | missing | present; missing/present omit value', sample:'optional {count,seed}; positive count and uint32 seed'},
+      example:{scope:[firstScene],predicate:'all'},
+      validate:(a, operation) => V.query.select(context, state().columns, a, operation),
+      preview:pin => V.query.selectionSummary(pin, context, state().columns, 0, 10),
+      run:pin => {
+        if (selections.has(pin.id)) throw new Error('selection ID already exists');
+        selections.set(pin.id, pin); return V.query.selectionSummary(pin, context, state().columns, 0, 10);
+      }
+    });
+    for (const [name, counts] of [['columns.read', false], ['columns.count', true]]) {
+      api.command(name, {
+        args:['column', 'scope', 'offset', 'limit'], required:['column', 'scope'],
+        help:counts ? 'Count typed values, explicit unsets and unassigned cells in a scope.' : 'Read a bounded page including explicit missingness in a scope.',
+        schema:{column:'stable ID or exact display alias', scope:'distinct scene IDs or explicit all', offset:'nonnegative page offset; default 0', limit:'1-1000 rows; default 100'},
+        example:{column:'Review',scope:'all'},
+        validate:a => V.query.readColumn(context, state().columns, a, counts), preview:r => r, run:r => r
+      });
+    }
+    api.command('columns.history', {
+      args:['column', 'offset', 'limit'], required:['column'],
+      help:'Read edit provenance along the selected tip, newest first; never replay commands.',
+      schema:{column:'stable ID or exact display alias', offset:'nonnegative offset; default 0', limit:'1-1000 revisions; default 100'},
+      example:{column:'Review'},
+      validate:a => V.query.history(state(), committed.concat(pending), pending, a), preview:r => r, run:r => r
+    });
     api.command('cells.patch', {
       args: ['column', 'name', 'value_type', 'parent', 'scope', 'changes'], help: 'Preview or stage an exact-ID partial column edit.',
       schema: {column:'opaque stable column ID', name:'nonempty display name', value_type:'text | number | boolean',
@@ -109,21 +146,28 @@
       validate: validateEdit, preview: previewEdit, run: stageEdit
     });
     api.command('cells.label', {
-      args:['column', 'changes', 'obs', 'value', 'value_type'], required:['column'],
+      args:['column', 'changes', 'obs', 'value', 'value_type', 'selection'], required:['column'],
       help:'Continue the current column tip by name or stable ID. New columns require value_type. Ambiguous forks require cells.patch.',
       schema:{column:'display name or stable ID', changes:'exact-ID assignments; exclusive with obs/value',
-        obs:'distinct loaded obs IDs; requires value', value:'one typed scalar or null', value_type:'required for new columns only'},
+        obs:'distinct loaded obs IDs; requires value', value:'one typed scalar or null', value_type:'required for new columns only', selection:'pinned selection ID; requires value, exclusive with obs/changes'},
       example:{column:'Review',changes:{[firstObs]:'label'},value_type:'text'},
       validate:(a, operation) => {
         C.text(a.column, 'column');
         const columns = state().columns;
-        const byID = columns.filter(c => c.column === a.column);
-        const matches = byID.length ? byID : columns.filter(c => c.name === a.column);
-        if (matches.length > 1) throw new Error('ambiguous column fork; use cells.patch with an explicit parent');
-        const existing = matches[0];
+        const exists = columns.some(c => c.column === a.column || c.name === a.column);
+        const existing = exists ? V.query.resolve(columns, a.column) : null;
         if (!existing && errors.concat(state().errors).some(e => e.column === a.column)) throw new Error('column is quarantined');
-        let changes;
-        if (C.own(a, 'changes')) {
+        let changes, selection = null;
+        if (C.own(a, 'selection')) {
+          C.text(a.selection, 'selection', true);
+          if (C.own(a, 'changes') || C.own(a, 'obs') || !C.own(a, 'value')) throw new Error('selection requires value and excludes changes/obs');
+          const pin = selections.get(a.selection);
+          if (!pin) throw new Error('unknown selection: ' + a.selection);
+          const summary = V.query.selectionSummary(pin, context, columns);
+          if (summary.stale || summary.out_of_scope) throw new Error('selection is stale or outside loaded scope; select again');
+          if (!pin.obs.length) throw new Error('selection has no matching cells');
+          changes = Object.fromEntries(pin.obs.map(id => [id, a.value])); selection = pin.id;
+        } else if (C.own(a, 'changes')) {
           if (C.own(a, 'obs') || C.own(a, 'value')) throw new Error('use changes or obs/value, not both');
           changes = a.changes;
         } else {
@@ -139,10 +183,12 @@
           scope.add(sceneFor.get(id));
         }
         if (existing && C.own(a, 'value_type') && a.value_type !== existing.value_type) throw new Error('column type mismatch');
-        return validateEdit({column:existing?.column || crypto.randomUUID(), name:existing?.base_name || a.column,
+        const record = validateEdit({column:existing?.column || crypto.randomUUID(), name:existing?.base_name || a.column,
           value_type:existing?.value_type || a.value_type, parent:existing?.revision || null,
           scope:Array.from(scope).sort(C.compare), changes}, operation);
-      }, preview:previewEdit, run:stageEdit
+        return {record, selection};
+      }, preview:r => ({...previewEdit(r.record),selection:r.selection}),
+      run:r => ({...stageEdit(r.record),selection:r.selection})
     });
     api.command('store.save', {
       args: [], help: 'Ask the configured writer to publish pending records; not replayed on restore.',

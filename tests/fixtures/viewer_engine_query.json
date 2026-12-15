@@ -1,0 +1,15 @@
+{
+  "context": {
+    "contract": "dasv.context", "version": 1,
+    "dataset": "query-fixture", "cell_index_rev": "query-v1",
+    "scenes": {"A": ["A_1", "A_2", "A_3", "A_4", "A_5"], "B": ["B_1", "B_2"]}
+  },
+  "columns": [
+    {"column": "class", "name": "predicted_class", "value_type": "text",
+     "changes": {"A_1": "EPI", "A_2": "Immune", "A_3": "EPI", "A_4": null, "A_5": "", "B_1": "EPI"}},
+    {"column": "signal", "name": "Signal", "value_type": "number",
+     "changes": {"A_1": 0, "A_2": 2.5, "A_3": 8, "B_1": 10}},
+    {"column": "flag", "name": "Flag", "value_type": "boolean",
+     "changes": {"A_1": false, "A_2": true, "A_3": null, "B_1": false}}
+  ]
+}
