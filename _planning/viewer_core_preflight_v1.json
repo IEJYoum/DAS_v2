@@ -1,0 +1,43 @@
+{
+  "triplet_rows": 456730,
+  "selected_rows": 15806,
+  "scenes": {
+    "015475ROI16": 7323,
+    "001749ROI01": 8483
+  },
+  "first_cells": {
+    "001749ROI01": {
+      "obs": "001749ROI01_1",
+      "label": 1,
+      "xy": [
+        1185.6279069767443,
+        1339.7519379844962
+      ]
+    },
+    "015475ROI16": {
+      "obs": "015475ROI16_1",
+      "label": 1,
+      "xy": [
+        2123.6711409395975,
+        2179.9463087248323
+      ]
+    }
+  },
+  "source_masks": {
+    "015475ROI16": {
+      "entered": "/mnt/rdscoussens/Multiplex_IHC_studies/BCC/BCC_matched_TMAs_and_resections/Slides/Analyzing/Lung_Liver/015475/Processed/ROI16/label_V_reg_KB_BCC_015475_D23_C13R2_DSDNA_ROI16.tif",
+      "resolved": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\BCC\\BCC_matched_TMAs_and_resections\\Slides\\Analyzing\\Lung_Liver\\015475\\Processed\\ROI16\\label_V_reg_KB_BCC_015475_D23_C13R2_DSDNA_ROI16.tif",
+      "exists": true
+    },
+    "001749ROI01": {
+      "entered": "/mnt/rdscoussens/Multiplex_IHC_studies/BCC/BCC_matched_TMAs_and_resections/Slides/Analyzing/Lung_Liver/001749/Processed/ROI01/label_V_reg_KB_BCC_001749_D23_C13R2_DSDNA_ROI01.tif",
+      "resolved": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\BCC\\BCC_matched_TMAs_and_resections\\Slides\\Analyzing\\Lung_Liver\\001749\\Processed\\ROI01\\label_V_reg_KB_BCC_001749_D23_C13R2_DSDNA_ROI01.tif",
+      "exists": true
+    }
+  },
+  "mask_labels_validated": false,
+  "image_sources_resolved": false,
+  "coordinates": "DAPI_X/DAPI_Y: centroid in pixels of the source mask (same grid as the raw images)",
+  "measurements": "<marker>_Cell_Intensity_Average = mean normalized (0-1, per-ROI percentile-scaled) intensity, not raw; prob_<model>_<class> = that model's probability, 0 where the cell never reached it; path_score, path_length, pixel counts",
+  "note": "Table/metadata preflight only. No source mask pixels read and no viewer generated."
+}

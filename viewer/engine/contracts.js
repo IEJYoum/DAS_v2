@@ -1,0 +1,85 @@
+(function (root) {
+  'use strict';
+  const V = root.DASV = root.DASV || {};
+  const dictionary = x => x !== null && typeof x === 'object' && !Array.isArray(x);
+  const own = (x, key) => Object.prototype.hasOwnProperty.call(x, key);
+  const compare = (a, b) => {
+    const x = Array.from(a), y = Array.from(b);
+    for (let i = 0; i < Math.min(x.length, y.length); i++) {
+      if (x[i] !== y[i]) return x[i].codePointAt(0) - y[i].codePointAt(0);
+    }
+    return x.length - y.length;
+  };
+  function text(value, label, opaque = false, allowBlank = false) {
+    if (typeof value !== 'string' || (!allowBlank && !value.trim())) throw new Error(label + ' must be nonempty text');
+    for (const ch of value) {
+      const n = ch.codePointAt(0);
+      if (n >= 0xd800 && n <= 0xdfff) throw new Error(label + ' contains an invalid Unicode surrogate');
+    }
+    if (opaque && !/^[A-Za-z0-9_-]{1,128}$/.test(value)) throw new Error(label + ' must be an opaque safe identifier');
+    return value;
+  }
+  function fields(value, names, label) {
+    if (!dictionary(value) || JSON.stringify(Object.keys(value).sort()) !== JSON.stringify(names.slice().sort())) {
+      throw new Error(label + ' fields do not match');
+    }
+  }
+  function context(value) {
+    fields(value, ['contract', 'version', 'dataset', 'cell_index_rev', 'scenes'], 'context');
+    if (value.contract !== 'dasv.context' || value.version !== 1) throw new Error('unsupported context contract/version');
+    text(value.dataset, 'dataset'); text(value.cell_index_rev, 'cell_index_rev');
+    if (!dictionary(value.scenes) || !Object.keys(value.scenes).length) throw new Error('context needs explicit scenes');
+    const seen = new Set();
+    for (const [scene, ids] of Object.entries(value.scenes)) {
+      text(scene, 'scene');
+      if (!Array.isArray(ids) || !ids.length) throw new Error('scene needs a nonempty obs-ID array');
+      for (const id of ids) {
+        text(id, 'obs ID');
+        if (seen.has(id)) throw new Error('duplicate obs ID: ' + id);
+        seen.add(id);
+      }
+    }
+    return value;
+  }
+  function record(value, ctx) {
+    context(ctx);
+    fields(value, ['contract', 'version', 'id', 'operation', 'dataset', 'cell_index_rev',
+      'column', 'name', 'value_type', 'parent', 'scope', 'changes', 'by', 'at'], 'record');
+    if (value.contract !== 'dasv.record' || value.version !== 1) throw new Error('unsupported record contract/version');
+    for (const key of ['id', 'operation', 'column']) text(value[key], key, true);
+    for (const key of ['name', 'by', 'at']) text(value[key], key);
+    for (const key of ['dataset', 'cell_index_rev']) {
+      if (value[key] !== ctx[key]) throw new Error('record has incompatible ' + key);
+    }
+    if (value.parent !== null) text(value.parent, 'parent', true);
+    if (value.parent === value.id) throw new Error('record cannot parent itself');
+    if (!['text', 'number', 'boolean'].includes(value.value_type)) throw new Error('unsupported value_type');
+    if (!Array.isArray(value.scope) || !value.scope.length || new Set(value.scope).size !== value.scope.length) {
+      throw new Error('scope must contain distinct scenes');
+    }
+    const allowed = new Set();
+    for (const scene of value.scope) {
+      if (typeof scene !== 'string' || !own(ctx.scenes, scene)) throw new Error('unknown scope scene: ' + scene);
+      for (const id of ctx.scenes[scene]) allowed.add(id);
+    }
+    if (!dictionary(value.changes) || !Object.keys(value.changes).length) throw new Error('record needs explicit changes');
+    for (const [id, v] of Object.entries(value.changes)) {
+      if (!allowed.has(id)) throw new Error('unknown/out-of-scope obs ID: ' + id);
+      if (v === null) continue;
+      const valid = (value.value_type === 'text' && typeof v === 'string') ||
+        (value.value_type === 'boolean' && typeof v === 'boolean') ||
+        (value.value_type === 'number' && typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= Number.MAX_SAFE_INTEGER);
+      if (!valid) throw new Error('invalid ' + value.value_type + ' value for ' + id);
+      if (typeof v === 'string') text(v, 'value', false, true);
+    }
+    return value;
+  }
+  function equal(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== typeof b) return false;
+    if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => equal(x, b[i]));
+    return dictionary(a) && dictionary(b) && Object.keys(a).length === Object.keys(b).length &&
+      Object.keys(a).every(k => own(b, k) && equal(a[k], b[k]));
+  }
+  V.contracts = {dictionary, own, compare, text, fields, context, record, equal};
+})(window);

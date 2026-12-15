@@ -1,0 +1,35 @@
+{
+  "scene": "015475ROI16",
+  "source": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\BCC\\BCC_matched_TMAs_and_resections\\Slides\\Analyzing\\Lung_Liver\\015475\\Processed\\ROI16\\label_V_reg_KB_BCC_015475_D23_C13R2_DSDNA_ROI16.tif",
+  "shape_yx": [
+    4001,
+    4001
+  ],
+  "source_dtype": "uint16",
+  "obs_cells": 7323,
+  "mask_labels": 7323,
+  "matched_obs_cells": 7323,
+  "missing_obs_count": 0,
+  "missing_obs_examples": [],
+  "codec": "pixel-runs-zlib-u32le",
+  "run_count": 109524,
+  "compressed_run_bytes": 479346,
+  "geometry_json_utf8_bytes": 922771,
+  "identical_reconstruction": true,
+  "seconds": {
+    "read": 0.9903816999867558,
+    "encode": 0.4540659000631422,
+    "decode_validate": 0.7148895999416709
+  },
+  "note": "One source mask only. No source channels decoded, no viewer or dataset files written.",
+  "browser_validation": {
+    "pixel_identical": true,
+    "checked_bytes": 64032004,
+    "chunks": 62,
+    "decode_ms": 77.70000004768372,
+    "labels": 7323,
+    "wall_seconds_with_browser_startup": 1.4911213999148458,
+    "method": "SHA-256 comparison of every reconstructed uint32 little-endian pixel byte, in 1 MiB chunks",
+    "initial_harness_note": "An initial single 64 MB WebCrypto digest run timed out. Decode-only completed; bounded chunk checks used for verification."
+  }
+}

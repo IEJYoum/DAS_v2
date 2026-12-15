@@ -1,0 +1,152 @@
+Viewer core batch 1 - handoff for Claude review
+==============================================
+2026-12-15 / codex/viewer-rework-v0
+
+Read CODEX_final_plan_v1.txt, then review the implemented code below. This is a
+fresh core, NOT the replacement viewer UI. No old viewer/classifier imports,
+compatibility readers or changes to existing DAS entry points were made.
+
+Implemented boundaries
+----------------------
+viewer/contracts.py and engine/contracts.js
+  Strict version-1 loaded-cell context and typed record validation. Context is
+  explicitly loaded scene/obs identity, not the final small study manifest.
+  Exact strings including whitespace/Unicode are preserved. Null is explicit
+  unset; missing changes leave the parent's value alone. Zero/false/empty text
+  retain distinct meanings. Unknown fields/IDs/scope/type are rejected.
+
+viewer/records.py and engine/records.js
+  Shared materialization of partial column changes over exact parent records.
+  Sequential descendants produce one tip; siblings retain distinct versions.
+  Numeric semantic keys use normalized float64 bytes (including 0 == -0) in both
+  languages, rather than depending on incompatible JSON float formatting.
+  Equal semantic revisions alias to a canonical record. Duplicate operation IDs
+  with different edits and stable column IDs with conflicting definitions fail.
+  Branch names are deterministic display aliases, not identity. Ordering follows
+  ancestry so continuing a branch does not reorder it just by changing its tip ID.
+  Existing real names such as X_2 are reserved rather than overwritten by a fork.
+
+  File envelope stores JSON payload text and its SHA-256. Python publication uses
+  an exclusively reserved opaque record DIRECTORY, then record.pending ->
+  record.json inside that directory. This is intentionally not scan-next-number
+  or replacement of an existing record file. Incomplete reservations are pending;
+  malformed committed envelopes are visible errors.
+  This directory protocol is an implementation choice for review: browser FSA
+  write support is not implemented and must prove its publication semantics before
+  claiming parity. No automatic reservation stealing/recovery/deletion/compaction.
+
+viewer/geometry.py and engine/geometry.js
+  The explicit lossless pixel-run fallback, NOT chain-code simplification.
+  Positive uint32 labels, zero background; per-label sorted horizontal runs,
+  bounding boxes and offsets; little-endian uint32 triples compressed with zlib.
+  Holes, disconnected fragments, touching labels and edge cells are preserved.
+  Decode bounds/decompressed-length/overlap checks precede accepting output.
+  Configurable allocation limits are enforced; not a streamed large-scene renderer.
+
+viewer/engine/commands.js
+  Per-instance session state, finite command registry, help/argument descriptions
+  and examples, queued commands with distinct sequence IDs, structured errors,
+  actual dry-run validation, explicit pending edits and unsaved-only undo.
+  Implemented commands: cells.label, store.save, undo.
+  Session restore loads data/history WITHOUT executing the log. No unsafe generic
+  replay API is exposed. Successful operation retries return their receipt; an
+  operation ID reused for different arguments fails. Writer receipts must name
+  exactly the requested records before pending data is cleared.
+
+viewer/pilot.py and apps/core_review.{html,js}
+  Agent operates the same engine in installed Chromium/Edge, without folder grants
+  or a web server. Python publishes the engine-produced pending records and updates
+  per-destination receipts and the session snapshot. Failures preserve pending work.
+  A per-snapshot .busy reservation refuses concurrent process owners; shared
+  annotation records do not depend on that reservation. Crashed reservations need
+  explicit recovery, not an unsafe automatic takeover.
+  The host advertises no render/capture/mail capability; absent commands fail.
+  Request data is parsed as JSON, not embedded as an object literal: this matters
+  for exact keys such as __proto__. Session commands never execute on reopen.
+  CLI is executable now; see viewer/README.txt and the supplied request fixture.
+
+viewer/build.py
+  Explicit selected scenes/channels/cells and explicit obs-to-mask-label mapping.
+  No old run/seed discovery. Unknown/empty requests fail before producing output.
+  Source signatures: resolved path + size + mtime_ns, explicitly not content hash.
+  Artifact integrity uses SHA-256 and validates readability/grid before cache reuse.
+  Full scene geometry/channel derivatives are independent of annotation/cell subset.
+  Portable selected assets are staged into a new bundle. Returned capability is
+  prepared data, not a ready visualization application. Full PNGs; image LOD later.
+  Bundle cell-index identity includes input revision, selected IDs, label mapping
+  and geometry dependency. Source/annotation scope is never inferred from a cache.
+
+Test evidence
+--------------
+Run from DAS_v2 in the DAS environment:
+  python -m unittest discover -s tests -p "test_viewer_engine_*.py" -v
+
+The CLI itself was exercised with the supplied request: two commands, one
+committed record and zero pending edits, with no permission UI.
+Final focused test result: 17 tests passed in 9.759 seconds on Windows, including
+actual headless Edge execution. No full DAS regression suite was run in this pass.
+
+Fixtures/test files:
+  tests/fixtures/viewer_engine_core.json - shared Python/JS values and geometry.
+  tests/fixtures/viewer_engine_request.json - executable headless request.
+  test_viewer_engine_core.py - records, failures, concurrency, interrupted publish,
+    lossless masks and invalid geometry limits.
+  test_viewer_engine_browser.py - actual headless JS materialization/decode parity,
+    command queue/dry-run/errors/receipts, save/reopen/retry and failed-publication
+    recovery with no human permission dialog.
+  test_viewer_engine_build.py - scoped builds, cache reuse, source invalidation,
+    empty/unknown selection and table preflight.
+
+Real read-only checks (reports committed next to this note):
+  viewer_core_preflight_v1.json:
+    streamed all three triplet CSVs, 456,730 aligned rows;
+    selected 015475ROI16 (7,323) + 001749ROI01 (8,483), total 15,806;
+    checked selected key/label uniqueness and finite paired fractional XY;
+    resolved both source masks. This report itself does not claim pixel validation.
+  viewer_core_geometry_smoke_v1.json:
+    ONE source mask, 015475ROI16, 4001 x 4001 uint16;
+    all 7,323 current obs labels match, no missing cells;
+    109,524 runs, 479,346 compressed run bytes, 922,771 JSON bytes;
+    Python encode about 0.45s, decode/validation about 0.71s on this machine;
+    Python reconstruction equals every source pixel;
+    actual browser decode about 78ms; every reconstructed uint32 pixel byte checked
+    against Python using SHA-256 in bounded chunks. Read the report for timings.
+    An initial single 64 MB WebCrypto digest harness timed out; isolate tests showed
+    inflate/decode completed, and bounded chunk verification passed. Do not hide
+    that initial harness failure or generalize its timeout to geometry rendering.
+
+No source channels, old HTMLs, classifier outputs or triplet data were modified.
+The real mask was read for validation, not cached/staged into the supplied project.
+The source ingest metadata counts are stale relative to obs, but for the tested
+scene the actual source mask agrees with the current obs, not the old ingest count.
+
+Most useful review targets
+--------------------------
+1. Record graph semantics: parent aliases, deterministic conflict tips, operation
+   idempotency, typed equality and exact IDs. Any order-dependent behavior?
+2. Reserved-directory publication and partial outcomes: does any path claim save
+   success without a complete matching receipt, or erase pending edits on failure?
+3. Session restore and command queue: no external effect on restore, no silent
+   argument typos, no duplicate operation executing a different edit.
+4. Geometry validation bounds and exact reconstruction, including adversarial
+   payloads; RLE is versioned so a later chain-code codec need not change cell IDs.
+5. Subset cache dependencies: reuse the asset, not the previous bundle's cell set,
+   annotation state or geometry-to-cell association.
+
+Deliberate deferrals / do not mistake for working features
+---------------------------------------------------------
+No tissue renderer, image LOD, PNG capture, interactive predicate evaluator,
+blinding, live follow, mail, browser folder writer, app manifests or full overview/
+ROI/threshold apps. No complete raw-image source adapter for the tree run yet.
+Contracts for those surfaces are planned, not implemented as fake-success stubs.
+
+No Linux browser execution or actual browser folder grant/SMB multi-writer test.
+The real data was read over the network; the publication concurrency tests used
+local temporary stores. Do not confuse these two kinds of evidence.
+File fsync is not a proof of cross-platform directory/server crash durability.
+Snapshots currently include loaded selected records/IDs; large-study paging and
+validation/materialization cost need profiling after correctness review.
+
+Next: address concrete review findings, then connect the shared renderer, read/
+capture tokens and folder writer on these core rules. Do not build new apps as
+separate renderers or reintroduce old viewer compatibility to fill missing features.

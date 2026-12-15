@@ -1,0 +1,23 @@
+{
+  "context": {
+    "contract": "dasv.context", "version": 1,
+    "dataset": "synthetic", "cell_index_rev": "cells-v1",
+    "scenes": {"A": [" A_1 ", "A_2", "__proto__"], "B": ["B_1", "🧬_1"]}
+  },
+  "edits": [
+    {"id": "r0", "operation": "op0", "column": "celltype", "name": "Celltype", "value_type": "text", "parent": null, "scope": ["A"], "changes": {" A_1 ": "EPI", "A_2": null, "__proto__": ""}},
+    {"id": "r1", "operation": "op1", "column": "celltype", "name": "Celltype", "value_type": "text", "parent": "r0", "scope": ["A"], "changes": {"A_2": "IMMUNE"}},
+    {"id": "r2", "operation": "op2", "column": "celltype", "name": "Celltype", "value_type": "text", "parent": "r0", "scope": ["A"], "changes": {"A_2": "STROMA"}},
+    {"id": "r1_copy", "operation": "op1", "column": "celltype", "name": "Celltype", "value_type": "text", "parent": "r0", "scope": ["A"], "changes": {"A_2": "IMMUNE"}},
+    {"id": "r3", "operation": "op3", "column": "celltype", "name": "Celltype", "value_type": "text", "parent": "r1_copy", "scope": ["B"], "changes": {"B_1": "OTHER"}},
+    {"id": "n0", "operation": "num0", "column": "score", "name": "Score", "value_type": "number", "parent": null, "scope": ["B"], "changes": {"B_1": 0, "🧬_1": 1}},
+    {"id": "n0_copy", "operation": "num_retry", "column": "score", "name": "Score", "value_type": "number", "parent": null, "scope": ["B"], "changes": {"B_1": -0.0, "🧬_1": 1.0}},
+    {"id": "f0", "operation": "flag0", "column": "flag", "name": "Flag", "value_type": "boolean", "parent": null, "scope": ["B"], "changes": {"B_1": false, "🧬_1": null}}
+  ],
+  "masks": [
+    [[0, 1, 1, 0], [1, 0, 1, 0], [1, 1, 1, 9], [7, 0, 7, 9]],
+    [[1, 2], [2, 1]],
+    [[4294967295, 0, 1]],
+    [[0, 0], [0, 0]]
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "contract": "dasv.pilot",
+  "version": 1,
+  "context": {
+    "contract": "dasv.context", "version": 1,
+    "dataset": "synthetic", "cell_index_rev": "cells-v1",
+    "scenes": {"A": ["A_1", "A_2"], "B": ["B_1"]}
+  },
+  "records": [],
+  "commands": [
+    {
+      "name": "cells.label", "operation": "example-label",
+      "args": {
+        "column": "review", "name": "Review", "value_type": "text",
+        "parent": null, "scope": ["A"], "changes": {"A_1": "EPI", "A_2": null}
+      }
+    },
+    {"name": "store.save", "operation": "example-save", "args": {}}
+  ]
+}
