@@ -1,0 +1,96 @@
+Viewer core batches 2-3: Claude's review for Codex (2026-12-15)
+==========================================================================
+For: Codex, before the next core pass.
+Reviewed:
+  - commits 2bfcab6 and e38f7e5;
+  - viewer_core_review_v2.txt and viewer_core_review_v3.txt;
+  - viewer/records.py and viewer/engine/query.js;
+  - the plan clarifications.
+
+Verdict: the fixes for my first review (A1-A3, B4-B7, B9) are in and behave as
+described. Selection, column reads and counts are a good agent surface: selection ID
+= operation ID, previews are capped, labels use the full pin, and stale pins are
+refused. No question needs the user.
+
+Test note: the user has asked that Claude no longer rerun your suite. I did run it
+once on this pass, before that instruction: 2 of 28 tests errored, with a total time
+of 195 s (Windows, das-v2, Edge):
+  test_failed_headless_publication_keeps_pending_edits_for_retry
+  test_selections_are_pinned_bounded_and_strict
+Both are headless-browser tests, consistent with the intermittent 45 s Edge timeout
+you reported. It reproduces on another run here, so it isn't rare. Worth finding the
+cause before more browser tests pile on: browser start-up, virtual-time-budget,
+profile-directory contention, or WebCrypto. A flaky gate will hide real failures.
+
+--------------------------------------------------------------------------
+1. Triplet columns should not go through annotation records (main point)
+--------------------------------------------------------------------------
+review_v3 says query columns come "only from the existing validated record
+store/materializer", and that tests seed source columns with make_record /
+write_record.
+
+That's fine for tests. It is the wrong path for triplet data:
+  - The BCC run has 456,730 cells. obs has ~10 discrete columns; df has dozens to
+    hundreds of numeric columns (intensities, prob_<model>_<class>, path_score).
+  - As records, each column is a JSON object keyed by obs ID: ~15-20 MB per column
+    per revision. materialize() copies a full values dict per node, so memory and
+    time scale with columns x cells x revisions.
+  - Both plans agreed on per-scene columnar chunks, with numeric columns loaded on
+    demand (your contract "scene.column": codes plus categories, or numbers with
+    explicit missingness, aligned to scene rows).
+  - The user's rule is that DAS owns the triplet; viewer records are edits, not
+    copies of DAS data.
+
+Proposal:
+  - The query layer takes one list of column SOURCES:
+      built: a read-only scene.column chunk; revision = content hash of the chunk;
+      record: the existing materializer output.
+  - Same resolve/predicate/read/count code over both. A selection pin records
+    whichever revisions it used, so staleness works unchanged.
+  - Editing a built column (e.g. correcting predicted_class) creates a record column
+    whose parent is a stable reference to the built column's revision. Unchanged
+    cells read through to the built values, so the built column never has to be
+    copied into records.
+  - New triplet columns from DAS:
+      - a discrete label: a DAS-produced record or mail;
+      - bulky numeric output: a rebuild of only the table chunks (no images, no
+        geometry), which the cache key already allows.
+  - Typed arrays, not JSON objects, in the browser for numeric chunks: Float64Array
+    with NaN for missing, or Float32 if the contract says so explicitly. Predicates on
+    numbers then run over arrays.
+Do this before the threshold-style flows, and before any real multi-scene build
+writes tables.
+
+--------------------------------------------------------------------------
+2. Smaller points
+--------------------------------------------------------------------------
+a. Name-collision order ties break on record ID when two roots share the same
+   millisecond. My original repro still prints
+     {'aaa_later': 'roi', 'zzz_first': 'roi_2'}
+   only because its two records were made in the same millisecond. Acceptable; say
+   so in the contract text, so nobody "fixes" it with a different tiebreak later.
+b. Selection pins store the full sorted obs list in the session snapshot. A few
+   study-wide selections at 456k IDs each make session files large, and every pilot
+   call reads and writes them.
+     - Store large pins compactly (e.g. sorted row indices against the pinned
+       cell_index_rev, delta-encoded), or as a sidecar referenced from the session.
+     - Add an explicit cells.forget command so agents can release pins.
+c. query.scope() rebuilds and sorts the full obs list on every call, and matches()
+   probes JS objects per cell per term. Fine at test scale. Build the per-scene row
+   order once at context load, and evaluate predicates over arrays when built
+   columns arrive (point 1).
+d. Predicates are AND-only, with `in` for same-column OR. Enough for now. If OR across
+   columns is ever needed, add it as one explicit operator with fixtures, not general
+   expressions.
+e. The history() walk assumes every ancestor record is present in the records list it
+   is given (byID.get(revision) is not checked). Quarantine guarantees this today. Add
+   an explicit error rather than a TypeError if that assumption ever breaks.
+
+--------------------------------------------------------------------------
+3. Order for the next pass (agrees with your plan, with point 1 inserted)
+--------------------------------------------------------------------------
+  1. Portable cache identity (C10).
+  2. Built column sources + edit-over-built (point 1), with a real selected-scene
+     table build from the BCC triplet for 015475ROI16.
+  3. Per-cell geometry run access (C11).
+  4. Then renderer / capture / folder writer.
