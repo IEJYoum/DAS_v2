@@ -1,0 +1,406 @@
+Fresh viewer engine - final implementation plan / internal review
+================================================================
+Date: 2026-12-15
+Branch: codex/viewer-rework-v0
+Status: Ready for core implementation, not a feature-complete app specification.
+Supersedes the drafts in _planning/_archive/viewer_engine_20261215/.
+
+0. Binding decisions and scope
+------------------------------
+Start fresh in DAS_v2/viewer/. Do not refactor, wrap or import the old viewer.
+No backwards compatibility: no old bundle reader, old JSON contract, legacy CSV
+converter, old engine fallback or permanent parallel application route. Legacy
+support, if ever needed, can live in another repository. Archived code is reference
+only. Existing neutral DAS support modules are still reusable dependencies.
+
+Deliver a folder opened from disk in a browser, prepared on Windows or Linux.
+No Node/npm/build toolchain required by DAS users. Use ordinary classic-script JS
+files, Python and the current scientific/image dependencies. Optional developer
+type checking must not become a runtime/build requirement.
+
+The engine supports arbitrary independent apps through a small explicit API.
+Full ROI, threshold, tiebreak and auto-threshold apps are deferred. Their semantics
+inform the core contracts and tests; do not rebuild them all in the first pass.
+Cosmetic omissions may wait. Wrong cells, geometry, labels or save semantics may not.
+
+Agent operation is a principal feature, not later automation of mouse gestures.
+Agents must inspect, select, edit, save and exchange mail without a human click.
+Humans should eventually be able to open a viewer and explicitly follow an agent's
+view/choices live. This is observation, not permission to apply incoming mail.
+
+DAS owns its triplet/session. Each viewer owns its store/session. Mail is exchanged
+explicitly and opened explicitly, in either launch order. No background mutation
+of DAS obs or automatic acceptance of mail. An agent can execute the explicit
+accept command under its task authorization; this does not require a human gesture.
+
+Sequential edits continue the selected column's history. Competing edits from the
+same base retain both branches, presented as X, X_2, etc. Never silently overwrite.
+People may share a store; smooth multi-user synchronization is not required.
+
+Generation must accept small scene/channel/cell selections. Later superset builds
+must reuse applicable assets produced for a subset, never reuse that subset's
+annotation state or scene list as the superset's source of truth.
+
+Do not push this planning pass. Commit locally. After the NEXT core implementation
+pass, commit and push the reviewable core and this plan for Claude's review.
+
+1. Concrete input, inspected without generating a viewer
+-------------------------------------------------------
+Run:
+  Z:\Multiplex_IHC_studies\Isaac_Youm\CLASSIFIER_PROJECT\runs\
+    tree_inhouse_v3_bcc_test_20261207_213831_780492
+Triplet:
+  das_triplet/tree_inhouse_v3_bcc_test_{df,obs,dfxy}.csv
+Metadata:
+  das_triplet/export.json; dataset/manifest.csv; dataset/*/scene.json; request.json.
+
+Verified by streaming obs: 456,730 rows, 31 slide_scene values.
+Initial real smoke: 015475ROI16 (7,323 obs rows), then 001749ROI01 (8,483).
+Larger scene: 018268ROI12 (28,437). These are cell-count choices, not verified image
+size/performance rankings. Do not build all 31 scenes for the first core review.
+
+Important adapter facts:
+  - obs slide_scene is 001749ROI01; dataset scene_id is bcc__001749ROI01, with an
+    explicit original_scene_id. Use that field, not fuzzy string stripping.
+  - Original row keys include 001749ROI01_1; cellid is explicitly present.
+  - dfxy has DAPI_X/DAPI_Y with fractional source-mask-pixel centroids.
+  - export.json gives explicit source_masks, plus coordinate and feature semantics.
+  - Scene markers/mask may reference /home/lab/... classifier caches unavailable
+    here. Source TIFF/mask paths come from export.json and explicit request/source
+    metadata, resolved with neutral DAS path/convention utilities.
+  - Ingest label_resolution counts total 406,686, NOT the current triplet's 456,730.
+    They are not the authoritative cell population. Validate current obs cell IDs
+    against the source mask; do not silently filter obs to the old ingest tables.
+  - Exported intensity features are per-ROI normalized measurements, not raw TIFF
+    intensities. Probabilities for unreached models can be zero. Preserve these
+    semantics; do not treat every numeric zero as missing or claim display TIFF
+    normalization reproduces the measurement pipeline.
+
+For initial images request DSDNA, CD45 and PANCK explicitly. Missing/ambiguous
+sources get a precise preflight report, not a broad glob or classifier import.
+All other channels remain available for later explicit builds.
+
+2. Ownership and proposed source organization
+--------------------------------------------
+Four boundaries, not four competing state stores:
+  preparation: explicit tables/source descriptors -> validated reusable assets;
+  engine: data access, selection, panel rendering, commands and readable state;
+  records/session: durable versions versus local pending edits;
+  adapters/apps: DAS, Python pilot, browser folder access and future workspaces.
+
+Proposed files; create only those implemented, not empty scaffolding:
+  viewer/contracts.py, records.py, geometry.py, build.py, pilot.py
+  viewer/engine/contracts.js, load.js, dataset.js, records.js, session.js,
+    select.js, view.js, render.js, commands.js, read.js
+  viewer/apps/review.html + review.js: minimal real host of the core, not the
+    eventual overview/ROI/threshold applications.
+  tests/test_viewer_engine_*: isolated fixtures and browser execution.
+
+Functions and plain data first. A small command/app/layer/tool registration surface
+is justified by the explicit extensibility requirement. No general plugin manager,
+dependency injection framework, rival recipe system or internal event-sourcing app.
+App modules use public operations, never another app's private UI state.
+
+Reuse current support owners for paths, project policy, source expansion, image
+conventions, TIFF access, atomic file publication and routed prompts/progress.
+Extract/port required normalization behavior into a neutral new implementation
+with characterization tests; the new engine never imports visu_html_functions7.
+Do not modify the old viewer to make it share the new implementation.
+
+3. Versioned contracts to implement first
+----------------------------------------
+dataset.index:
+  schema/API version, source dataset identity, bundle identity and exact included
+  cells/scenes, cell-index revision, source descriptors, channel/geometry revisions,
+  available columns/capabilities, store/mail defaults and build report pointers.
+scene.cells:
+  exact obs IDs, explicit segmentation-label association, nullable coordinates,
+  bounding boxes, lossless geometry references and native coordinate metadata.
+scene.column:
+  stable column ID, name/type, revision and exact scene-row alignment; categorical
+  codes/categories or numeric values with explicit missingness.
+record:
+  contract/version, unique immutable record ID, operation ID, dataset/cell-index
+  identity, stable column ID, name, parent revision, scope, typed assignments,
+  producer/time and integrity metadata.
+mail:
+  envelope ID, sender/recipient, dataset identity, record/view references, optional
+  command proposals, provenance and explicit acceptance receipt.
+view:
+  stable panel IDs, scene/native region, fixed slots, layers, camera, layout,
+  seed, required data/annotation/session revisions and optional blind policy.
+command/result:
+  name, validated arguments, operation/request ID, outcome, affected counts,
+  revision dependencies and structured errors. History is inspectable.
+read/capture:
+  element/panel ID, visible data, view token, revisions, readiness, resolution,
+  errors, counts and explicit caps/truncation; images are requested separately.
+app:
+  engine API target, capabilities/columns needed and registered public surfaces.
+
+Reject unknown major versions, unknown command names and unknown/misspelled command
+arguments. Extensible metadata is allowed only at declared schema boundaries.
+Never eval executable code from a mail envelope or accept a filename from an obs
+ID/column name. Map logical identifiers to safe opaque asset names.
+
+4. Identity and geometry
+------------------------
+Preserve full slide_scene and original obs index strings exactly. Resolve naming
+conventions only at explicit input boundaries. Publish the mapping once; the
+browser must not infer labels by splitting indexes or joining on integers alone.
+Repeated mask integers across scenes are valid; validate each scene independently.
+
+Missing coordinates stay missing. Validate X/Y jointly, retain fractional values,
+and record orientation/origin/known transforms. No Float32/rounding decision may
+silently weaken the coordinate contract. Unknown physical calibration stays unknown.
+Absent geometry is a capability limitation, not permission to invent centroids.
+
+Lossless initial geometry candidate: pixel-edge chain codes, packed directions and
+deflate, with cell->contour offsets, contour start corners, exact step counts,
+bounds and explicit hole/disconnected-component handling. Define raster pixel/edge
+and diagonal-connectivity conventions before encoding.
+Acceptance is exact reconstructed label coverage, not similar-looking polygons.
+Reconstruct/compare a scene or bounded tiles, not n full-scene arrays per cell.
+Python and JS golden cases include holes, islands, touching cells, edge cells,
+single pixels and noncontiguous labels. Measure real size/decode time; the earlier
+25-bytes-per-cell estimate is not a requirement. Pixel run-length encoding is a
+lossless fallback if chain codes complicate correctness or performance.
+
+One transform owns native scene <-> panel output <-> screen conversion. Padding
+is in screen pixels and updates with zoom/resize without changing scene geometry.
+The renderer accepts image, cell-highlight and later tool layers. Polygon gestures
+and threshold classification remain app operations over shared cells/selection.
+
+5. Subset preparation and reusable artifacts
+-------------------------------------------
+build(inputs, selection, cache_root, out, options) is explicit and noninteractive.
+Adapters may ask questions; the builder may not. selection names exact scenes,
+channels and optional cell IDs/predicates; validate unknown choices before writing.
+No empty selection silently means all; all must be explicit.
+
+Order:
+  read source metadata/current obs -> resolve selected scope -> stream/subset aligned
+  df/obs/dfxy -> resolve only selected sources -> validate selected identities/grid
+  -> reuse/prepare selected assets -> write bundle, scope and report.
+CSV-only inputs may require streaming the tables; do not promise constant-time
+table access. Avoid full-table allocations and all-scene image scans for a smoke.
+
+Cache outside per-build folders under an explicit shared viewer/cache root.
+Identity is by dependencies, not viewer name, dataset subset or timestamps alone:
+  channel image levels: source/channel signature + normalization + codec version;
+  full scene geometry: mask signature + geometry codec/version, independent of
+    category colors, obs columns and selected cells;
+  cell mappings/table chunks: exact included identities and input revisions.
+Record which signature strength is used; validate dimensions/readability on reuse.
+
+A scene-subset build prepares only those scenes. Reusable full-scene geometry and
+channel assets can subsequently serve a superset. Sparse cell subsets may need a
+full selected mask read, but not all study masks; report that cost honestly.
+Publish exact bundle scope separately from reusable geometry. Never let a cached
+subset decide the contents or annotations of a later superset.
+
+Synthetic subset -> superset test must demonstrate reuse without decoding cached
+channel TIFFs or retracing cached masks, and must include the newly requested scene.
+Subset/superset mail uses explicit identity/scope validation; unknown cells are
+reported or explicitly restricted, never automatically inherited or discarded.
+Existing legacy pool entries are not a required cache format for this fresh engine.
+
+6. Immutable records, lineage and conflict forks
+------------------------------------------------
+Each save writes a new uniquely identified record; never replace an existing
+record. JS folder access and Python writers obey one schema and share fixtures.
+Session pending state and committed disk state are separate, explicitly readable.
+
+Sequential child of the selected current revision continues that branch. Different
+children of the same parent preserve both versions; present deterministic conflict
+names X, X_2, etc. Identical semantic content is deduplicated with explicit typed
+value rules. Timestamps may order presentation but do not establish correctness.
+Stable IDs/parent lineage, not aliases, are used in commands, views, mail and retries.
+If newly discovered records alter display aliases, show the rename; never retarget
+an existing ID. Test reversed arrival order and clock skew.
+
+Define patch materialization over its exact parent, including null/unset and scope
+replacement versus partial assignments. Do not silently merge conflicting cell
+values. A deleted value is an explicit operation, not an omitted assignment.
+
+Publish complete validated records. Readers report/ignore incomplete uncommitted
+files and retain the last valid state; corrupt purportedly committed records are
+visible errors, not silent success. Browser close/rename behavior on SMB must be
+tested, not asserted from API availability. Use integrity/completeness validation
+and unique final names; atomic rename alone is not a concurrency protocol.
+
+No record deletion or compaction in the first implementation. Keep a complete
+current-state materializer; correctness must not depend on rebuilding session UI
+by replaying old commands. Any later compaction preserves stable IDs/lineage and
+has its own review and golden fixtures.
+
+With a folder grant, the browser enumerates current records on explicit Load.
+Without one, it can view packaged/indexed data and download edits, but cannot claim
+to have enumerated new files. A Python-produced index is a discovery cache, not
+truth; surface its freshness. Python agent operations enumerate/publish directly
+with no human permission prompt. Read-only browser limitations cannot restrict
+the agent's filesystem writer.
+
+7. Commands, readable UI and reliable agent execution
+----------------------------------------------------
+Every meaningful action has a named operation with argument schema, help and an
+example. Buttons/gestures/keys/agents invoke the same operation. Public cell inputs
+are obs IDs, and spatial inputs are scene pixels or declared physical coordinates.
+One engine command registry; recipe adapters call it through the pilot rather
+than maintaining a competing implementation of selection/rendering/annotation.
+
+Serialize state-changing commands. Assign operation IDs and sequence before await.
+Validation errors also return structured failures/history entries. Dry-run of a
+mutating operation must actually validate scope/IDs/capability and report impact;
+it must not say success merely because a preview handler is absent.
+
+Undo means session edits/view changes where supported. A committed save or sent
+message is not magically undone; an explicit compensating edit/message is needed.
+
+Replay safety is mandatory:
+  view/session changes can replay against pinned inputs and base revisions;
+  store.save, mail.send, mail.accept and other external actions do NOT automatically
+    rerun while restoring a session or taking another screenshot;
+  receipts and operation IDs make explicit retries idempotent;
+  failed historical commands are not rerun as successful restoration steps.
+Large requests/history are request sidecars/session files, not enormous URL hashes.
+
+read() exposes meaningful displayed elements: panels, legends, tables, plots,
+threshold counts, inbox, pending edits, history, errors and capabilities. Describe
+the same state the human sees; do not maintain a parallel summary renderer.
+Bind read/capture to a request/view/session/data token. Changes while rendering
+either complete the pinned snapshot or return an explicit superseded response.
+ready() must not mean only that one older promise happened to resolve.
+
+One renderPanel serves screen and bounded offscreen capture. Reports name scenes,
+native regions, channel slots/normalization, revisions, scale/LOD, counts, selected
+IDs, seed and truncation. Text reads have bounded responses with exact counts and
+pagination/references, not silently truncated selections used for edits.
+Blind policies redact relevant labels in data, history/legends and pixels, not only
+the drawing. This is a controlled task interface, not protection from arbitrary
+developer access to the underlying dataset.
+
+8. Headless pilot and optional live human observation
+----------------------------------------------------
+Python pilot: JSON request -> engine operation -> JSON results and PNG paths.
+No HITL for opening, selecting, reading, capturing, labeling, saving or mail.
+Use installed Chromium/Edge in headless mode initially; launch, wait for exact
+readiness and extract bounded results. The Python writer publishes engine-produced
+pending records and receipts; it does not reimplement interactive predicates.
+Missing browser/support gets a clear error, not a false success.
+
+Persist agent session snapshots and operation receipts so successive invocations
+do not replay external effects. Start with one-shot execution. A persistent CDP
+connection can be added behind the same pilot if measured latency justifies its
+dependency; no new DAS user toolchain is assumed.
+
+Live follow is desirable, not a blocker for the first core review:
+  Agent publishes an explicit view/session snapshot plus a small known status
+  sidecar referencing its revision. Human opens the bundle and enables Follow
+  for that session. Polling reads that fixed path; no folder picker is needed
+  merely to observe Python-published choices.
+  The snapshot can show agent pending previews in a distinct read-only follow
+  context. It does not overwrite the human's own edits or accept mail for them.
+  Stopping follow restores/forks local view state explicitly. Mark stale/closed
+  sessions rather than claiming a live connection forever.
+This is observation transport, not another annotation truth store or a web server.
+File reload/cache behavior must pass a real browser test.
+
+9. Mail and DAS handoff
+----------------------
+Viewer and DAS advertise/configure their explicit project mailbox and viewer IDs.
+They may launch independently. No classifier import, guessed project or latest-run
+lookup. Neutral project_config/path resolution owns native/foreign paths.
+
+mail.check lists proposals; mail.accept is an explicit operation that brings
+validated data into the receiver's session; a viewer Save makes its edits durable.
+DAS acceptance updates its live triplet session through its own entry point; its
+normal Save remains the persistence action. No mandatory human approval for an
+authorized agent performing those explicit operations.
+
+Messages support typed columns, original IDs, provenance and view/command proposals.
+Command proposals are inert on read and restricted on explicit execution; receiving
+mail never runs code, writes files or sends more mail automatically.
+Record acceptance/delivery separately so a retried operation is not duplicated.
+No legacy CSV compatibility contract is required. New DAS integration will adopt
+the native record protocol at an explicit entry, without redesigning Metro itself.
+Presence is optional, advisory and polled on interaction; no heartbeat framework
+is required for core correctness.
+
+10. First implementation batch: what Claude must review next
+------------------------------------------------------------
+Build real core functions, not another pseudocode backbone or a broad app rewrite.
+The next pass should implement the most failure-prone shared rules first:
+  A. Versioned contracts, IDs, scope/value validation and shared golden fixtures.
+  B. Python/JS immutable-record materialization, sequential revision versus fork
+     resolution, typed missing values, retries and explicit pending/session state.
+  C. Lossless geometry encode/decode/reconstruction on difficult synthetic masks.
+  D. Command sequencing, structured failures, dry-run, safe replay and readable
+     session results through a minimal browser host/headless harness.
+  E. Explicit build selection/cache contracts and one tiny subset->superset test;
+     a small real-input preflight using section 1, without generating the full run.
+
+Reviewable output includes implementations, fixtures, actual test results and a
+short core review note: entry functions, invariants, unresolved physical/browser
+assumptions and deliberate deferrals. Publish only after this batch is implemented
+and tested. A partial batch must clearly name missing items rather than claim a
+complete engine or full real-data viewer.
+
+The first batch need not contain the final renderer, actual folder grant UI,
+network mail wiring, live-follow UI or full applications. Its contracts must allow
+them, but absent functionality is reported as absent, not stubbed success.
+
+11. Subsequent implementation and cutover
+-----------------------------------------
+Next: complete dataset preparation/LOD, shared panel renderer, agent capture and
+browser folder load/save in the minimal review app. Human performs the real grant
+test; agents can already save through Python. Run one selected real scene, then
+two, then a larger scene; no full-study rebuild as routine debugging.
+
+Then: connect native mail both ways through explicit DAS entries, live-follow
+observation and registered recipe/DS pilot actions. Prove an independent second
+small app uses only public engine operations. Build the actual overview/ROI/
+threshold/tiebreak apps later on that API, not alongside separate bespoke cores.
+
+Reuse existing figure discovery semantics only through a neutral producer of new
+figure records, with multi-scope association intact; no old viewer import. Main
+figure UI is not engine cell-selection logic. Defer optional figure work rather
+than let it block required scene data.
+
+At cutover, remove active old viewer files and rewire the intended DAS entry to the
+new explicit adapter. Do not introduce old-function compatibility shims. Until
+then active old files stay frozen solely to avoid breaking unrelated DAS imports;
+they are not the foundation or a fallback route of the replacement.
+
+12. Self-review / release gates
+-------------------------------
+Before calling the first core review ready:
+  [ ] New code never imports or wraps the old viewer or classifier engine.
+  [ ] Contract validators reject wrong IDs, major versions, missing fields and
+      mistyped command arguments with structured errors.
+  [ ] Same label integer in different scenes never joins cells across scenes.
+  [ ] Geometry round-trips exactly for holes, islands, boundaries and edge cases.
+  [ ] Coordinates stay paired, fractional and nullable; zero is not missing.
+  [ ] Python/JS materialize identical revisions/forks in reversed arrival order;
+      disjoint branches and duplicate operation retries preserve all work.
+  [ ] Session restore/capture never repeats saves, sends or prior acceptance.
+  [ ] Concurrent state operations have unique sequence IDs and coherent outcomes.
+  [ ] No unknown/empty/truncated selection silently expands or becomes an edit.
+  [ ] Headless actions/save run without a browser folder grant or human click.
+  [ ] Subset scope is explicit; later superset includes new cells/scenes while
+      reusing valid geometry/channel artifacts, not stale subset metadata.
+  [ ] No destructive edits to the supplied run, old generated HTML or source data.
+
+Before usable viewer/cutover:
+  [ ] renderPanel matches read/capture tokens; missing data is visible, not absence.
+  [ ] file:// capture works without canvas-taint failures for the chosen image path.
+  [ ] Actual folder save/reload works on target local/SMB browsers; no hand-waving
+      from showDirectoryPicker merely existing. Offline export remains explicit.
+  [ ] View channels/none, transforms and annotation revisions stay exact across apps.
+  [ ] Mail is explicit and type/identity checked; independent launch order works.
+  [ ] Live follow, when implemented, does not accept mail or overwrite local edits.
+  [ ] Known old bugs are covered as tests, not copied as parity requirements.
+  [ ] Real fixture provenance/count discrepancies are resolved by validation, not
+      by trimming the current triplet to convenient older metadata.
+  [ ] Memory/I/O/timing are reported on selected real scenes; all-study scaling is
+      measured later and is not an excuse for wrong smaller-study semantics.
