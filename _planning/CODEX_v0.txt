@@ -1,0 +1,377 @@
+CODEX v0 - Viewer architecture and implementation plan
+=====================================================
+Date: 2026-12-14
+Branch: codex/viewer-rework-v0
+Starting commit: 45c9bac (classifier plan), from recipe-framework-plan.
+Status: Design draft. This branch currently changes documentation only.
+
+1. Goal and design posture
+-------------------------
+Build a durable, interactive and agent-operable study viewer. Keep the main
+viewer, ROI editor and thresholder independently usable, but implement their
+common behavior once. Make annotation updates cheap, persistent and visible
+without regenerating images, segmentation geometry or an entire viewer.
+
+This is a warm start, not another cleanup of generated HTML strings:
+  Keep the useful DAS/input/asset machinery.
+  Replace the frontend applications and annotation ownership model.
+  Prove one complete workflow before expanding the replacement.
+
+Success is not fewer source lines at any cost. It is fewer independent rules,
+clear contracts and much less work per annotation change or inspection request.
+Plain Python functions/dicts and explicit frontend modules are the default.
+No plugin framework, generic event bus, second recipe language or class hierarchy
+unless a demonstrated requirement makes one necessary.
+
+2. Decisions and unresolved scope
+--------------------------------
+Agreed direction:
+  - Main, ROI and threshold workspaces remain independent in operation.
+  - Their shared behavior and data contracts should not be independent copies.
+  - Humans and agents need equivalent control over meaningful viewer operations.
+  - Viewer-originated and DAS-originated annotation changes use a shared path.
+  - New annotation columns must not require a full viewer rebuild.
+  - Preserve established project/config and source-input mechanisms.
+
+Recommended, not yet user-confirmed:
+  - A viewer-owned local HTTP service serves files and persists changes.
+  - The service can run without a DAS session or loaded DAS triplet.
+  - Workspace state is independent and ephemeral unless explicitly saved.
+  - Viewer annotation edits are durable locally; sending them to DAS is explicit.
+  - Static export is a separate capability, not an invisible fallback for live
+    editing. Its required capabilities remain to be decided.
+
+Questions to settle before committing to the corresponding implementation:
+  A. Must editing work by double-clicking HTML with no local service?
+     Proposed answer: live editing uses the service; portable viewing/export
+     remains supported. Do not silently remove existing offline capabilities.
+  B. Is explicit mailbox import sufficient, or must an explicit action also update
+     a currently running DAS session? Never mutate live obs in the background.
+  C. Is this one user with several windows, or concurrent users/machines?
+     Several windows need conflict protection regardless. Multi-machine editing
+     materially changes storage, authentication and deployment requirements.
+
+These are real decision gates, not defaults to bury inside implementation.
+Rendering/identity characterization can proceed without resolving all three.
+
+3. Current architecture and observed structural problems
+-------------------------------------------------------
+Read these entry points before changing their contracts:
+  IFA.py: htmlViewer(), _check_and_ingest_roi_mailbox(),
+    _apply_roi_mailbox_csv_to_obs().
+  controler.py: startup viewer wrapper and check_roi_mailbox().
+  visualization/call_visu_html_7.py: main(), resolve_standard_scene_manifest(),
+    build_viewer_run(), build_run_plan(), build_project_subset_artifacts(),
+    prepare_overlay_context(), build_roi_payload_plan().
+  visualization/visu_html_functions7.py: write_viewer_plan(), write_viewer_run(),
+    write_catalog_viewer_html(), write_roi_runtime_html(),
+    write_thresh_runtime_html(), materialize_roi_data_for_run().
+  visualization/refresh_viewer_overlays.py: refresh_viewer_overlays().
+  visualization/roi_mailbox_helper.py: Handler and update_threshold_table().
+
+Current facts, not merely presumed code quality problems:
+  - Three browser applications are embedded as long strings in one Python file.
+  - Channel-slot behavior, image layers and parts of spatial/payload handling
+    have separate implementations across workspaces.
+  - Main annotation rendering includes precomputed subset-overlay PNGs.
+  - ROI/threshold row data is materialized into separate per-scene JS payloads.
+  - Popup launches pass snapshots through localStorage. Threshold persistence
+    also uses browser memory; these are different roles but nearby mechanisms.
+  - refresh_viewer_overlays() copies a run and updates main subset overlays,
+    explicitly preserving ROI annotation metadata unchanged.
+  - The mailbox helper persists labels/thresholds, but is not the owner of a
+    common live annotation model or renderer.
+
+Consequences:
+  Updating one representation does not establish that other tools see it.
+  A working main view does not prove the popup's cell/annotation scope is right.
+  New controls tend to require fixes in multiple implementations.
+  Agents lack an explicit inspection/control/capture contract.
+
+Do not attribute every old failure to architecture. Preserve and test fixes that
+were ordinary missing imports, incorrect paths or broken UI variable references.
+
+4. Target boundaries
+--------------------
+There are three data categories, with explicit owners:
+
+Prepared study data - immutable within a dataset revision
+  Exact cells, scene membership, channels, segmentation association, coordinates,
+  expression features, source provenance and prepared display assets.
+  Owned by the preparation/import path. A new cell universe or segmentation
+  association is not an ordinary annotation edit.
+
+Annotation data - mutable, durable, revisioned
+  Named annotation columns keyed by exact cells. ROI edits, threshold-derived
+  labels and DAS updates all enter through the same validate/commit operation.
+  Owned by one annotation writer for the opened viewer dataset.
+
+Workspace state - independent and normally temporary
+  Selected scenes, grouping/subset predicates, channel slots, displayed columns,
+  tool settings and camera. Owned by each workspace. An explicit saved view is
+  a reproducible specification, not automatic restoration of stale browser state.
+
+Proposed flow:
+  Existing DAS project/context + current triplet + resolved source manifest
+    -> prepare/open viewer dataset
+    -> viewer service + shared frontend modules
+    -> main / ROI / threshold workspaces
+
+  ROI labels / threshold labels / explicit DAS annotation update
+    -> same annotation validation and commit
+    -> new durable revision
+    -> workspaces read that revision and redraw affected scenes
+
+  Explicit send-to-DAS
+    -> existing mailbox column,index,label contract
+    -> existing DAS import path
+
+No new controler-to-popup calls, guessed latest-run lookup or direct browser
+mutation of arbitrary project files. Standalone adapters feed the same viewer
+core and declare their own input context rather than pretending DAS is present.
+
+5. Identity, geometry and annotation contracts
+--------------------------------------------
+Dataset identity:
+  Record an explicit dataset ID, schema version and cell-index revision.
+  Preserve original obs.index strings exactly; do not reconstruct mailbox keys.
+  Establish segmentation-label-to-cell correspondence during preparation once.
+  Keep slide_scene exact. Display names and folder conventions are not identities.
+  A resegmented scene must invalidate its old label association until validated.
+
+Scene geometry:
+  Store native width/height, orientation, origin and known transforms explicitly.
+  Unknown calibration remains unknown. Equal dimensions alone do not prove
+  alignment. Shared conversions handle native/image/viewport coordinates.
+  Preserve fractional coordinates and the ROI margin measured in screen pixels.
+
+Annotation operation, conceptual fields:
+  dataset_id, cell_index_revision, column, expected_column_revision,
+  assignments keyed by original row index, producer and operation ID.
+  This is a contract sketch, not an extra required user-facing manifest.
+
+Rules:
+  - Partial updates change supplied cells only. Replacement of a declared scope
+    is a distinct explicit operation, never inferred from missing assignments.
+  - Reject duplicate/unknown identities or incompatible dataset revisions before
+    committing. A DAS superset is restricted explicitly by its adapter, with
+    counts reported; the store must not silently discard unknown cells.
+  - Distinguish missing, empty text, false and zero. An unset threshold is not 0.
+  - A finite threshold can differ per scene. Unset scenes are skipped.
+  - Document comparison and nonfinite-expression behavior; preserve existing
+    scientific semantics unless a change is separately approved.
+  - Threshold settings and derived cell labels must name the source expression
+    revision. Changed measurements make previous derived labels stale.
+  - Return accepted count, unchanged count, scope, revision and any rejection.
+  - A stale writer receives a conflict, not a last-writer-wins success.
+  - Retried operations must not create duplicate commits or mailbox exports.
+
+Annotation changes are independent from channel normalization. A display proxy
+is never substituted for raw expression measurements used in thresholding.
+
+6. Shared frontend, without shared-window surprises
+--------------------------------------------------
+Use real frontend source files, not three large embedded Python strings.
+Proposed responsibilities, to be adjusted after the first prototype:
+  dataset: manifest/cell-column access and explicit revisions.
+  selection: annotation/scene predicates and selected-cell identity sets.
+  renderer: channel compositing, cell geometry, highlights and coordinate mapping.
+  controls: channel slots, overlay choice, zoom and legends.
+  main workspace: study layout, grouping/subsetting and figure display.
+  ROI workspace: polygon editing and annotation preview/commit.
+  threshold workspace: plots, per-scene thresholds and label preview/commit.
+
+Functions communicate with plain data. No workspace reads another workspace's
+private UI state. Opening a tool supplies an explicit initial view specification.
+Later durable annotation changes are shared; cameras/channels remain independent
+unless the user enables linking.
+
+One selection evaluator owns the meaning of a subset. It serves highlighting,
+ROI membership, threshold previews and agent requests. Tool-specific restrictions
+must be explicit, particularly whether thresholding applies to all scene cells
+or only a selected subset. Preserve current scope until that choice is specified.
+
+Keep full grouping/subset metadata consistent after annotation changes: menus,
+cell counts, scene membership, overlays and open tools update together. Updating
+only colors while leaving old subset definitions is not an acceptable result.
+If an active value disappears, report it; do not silently broaden to all cells.
+
+7. Rendering and performance prototype
+-------------------------------------
+Separate geometry from color. Prepare reusable segmentation geometry or label
+data once, then recolor/filter from annotation values at runtime. New annotation
+columns must not produce one new full-scene raster for every category/view.
+
+Do not commit prematurely to a geometry format or graphics library:
+  Compare representative label-raster and compact-boundary approaches.
+  Measure original mask reading separately from rendering and recoloring.
+  Test large cells, dense scenes, many categories and whole-study montages.
+  Measure pixel correctness, visible gaps, upload cost, memory and redraw time.
+
+Likewise distinguish image preparation from display:
+  Existing cached PNGs remain useful initial inputs.
+  Benchmark actual multiresolution/tiled access, not CSS shrinking of full images.
+  Only load visible scenes/resolutions plus bounded prefetch; release old data.
+  Use an inspectable bounded cache rather than unlimited cross-scene retention.
+  Preserve normalization parameters/provenance and scene-to-scene interpretation.
+
+Set performance budgets from measured small, typical and stress fixtures before
+declaring an engine choice. Report cold/warm load, first useful overview, channel
+swap, annotation redraw, peak memory, transferred bytes and preparation cost.
+Annotation refresh acceptance includes zero source-channel TIFF reads and zero
+segmentation rediscovery. It should touch only changed annotation data/derivatives.
+
+8. Persistence and service ownership
+-----------------------------------
+Proposed service is independent of DAS, not a second Metro/controller.
+It opens an explicitly named dataset and owns annotation access, publication and
+asset delivery. No endpoint accepts arbitrary browser-supplied filesystem roots.
+
+Use one writer and atomic publication. Choose the concrete store after deciding
+whether data is on local disk, UNC/SMB or a multi-user server. Do not assume a
+shared SQLite file or a multi-file rename sequence is safe on every deployment.
+For a single-writer file store, a candidate is complete per-column revision files
+plus one atomically published manifest referencing committed revisions. Readers
+never observe a mixture of old and half-written new columns.
+
+Persist provenance and enough history for recovery. Do not build event sourcing
+or require replaying a journal to read current annotations. Saving/reopening must
+work when DAS is closed and browser localStorage is empty.
+
+The service exposes the current committed revision. Start with explicit refresh
+or small revision polling; add push transport only if measured UX warrants it.
+Notifications announce revisions; they are not another durable annotation store.
+
+Security: localhost binding by default, same-origin requests, scoped assets,
+validated request sizes and a session authorization mechanism for writes. Do not
+carry forward unrestricted cross-origin arbitrary-path writes. A future hosted
+deployment needs an explicit authentication and access-control design.
+
+9. Agent control and useful visual sampling
+------------------------------------------
+Human controls and agent requests call the same concrete application operations.
+Keep the operation vocabulary finite and inspectable, analogous to recipe action
+inspection. Do not implement an alternate agent-only renderer or query semantics.
+
+Initial operations:
+  inspect_dataset / inspect_workspace
+  set_view (explicit scene/subset selection, channels, annotations and camera)
+  capture_view (overview, bounded montage or native-coordinate region)
+  inspect_selection (counts, category composition and basic feature summaries)
+  preview_annotation / commit_annotation
+  refresh_annotations / export_mailbox
+
+These names are provisional; register the final DAS-facing actions through
+support/recipe_actions_v0.py and reuse support/recipe_v0.py and run_recipe.py.
+Inspect the current DS transport before claiming existing DSI functionality fits
+this service. Transport adapters should not create another operation registry.
+
+A capture returns pixels plus its exact view specification: included scenes,
+selected cells/count, channels and display scaling, annotation revisions,
+viewport/layout/resolution, legends, omitted items and asset failures.
+Wait for a render-complete acknowledgement tied to that specification/revision,
+including image and overlay readiness, before capturing. Expose timeout/failure.
+An empty image or missing overlay must not be presented as biological absence.
+
+Support whole-study overviews and repeatable balanced scene/region samples.
+Any random sampling records its seed and selected identities. Show when a tiny
+overview cannot resolve individual cells. Pair visual samples with counts rather
+than implying screenshots alone establish prevalence or intensity comparability.
+
+10. Keep, replace and retire
+---------------------------
+Keep and use existing owners:
+  support/project_config.py, shared_utils.py, ingest_sources.py, path_compat.py,
+  image_conventions.py, image_sources.py and filesystem_utils.py.
+  Existing DAS df/obs/dfxy contracts and project/subset management.
+  Source/channel normalization preparation, subject to characterization tests.
+  Figure discovery, view/subset associations and figure_entries.js initially.
+  Current mailbox imports and their exact row-index semantics.
+  Existing tests as regression evidence, not proof the whole design is correct.
+
+Adapt:
+  call_visu_html_7.py: retain public entry/context and discovery; separate dataset
+    preparation from opening a workspace. Annotation updates bypass preparation.
+  IFA.htmlViewer() and controller wrapper: call the same new public entry after
+    acceptance; do not add separate CLI and GUI setup paths.
+  Standalone threshold/helper callers: use the same dataset adapter and app.
+  roi_mailbox_helper.py: migrate its writer duties into the scoped viewer service
+    or keep a narrow export adapter; avoid two independently authoritative writers.
+
+Retire after equivalent behavior is demonstrated:
+  Three embedded application strings and duplicated control/rendering functions.
+  Bulk popup state transfer through localStorage and annotation durability there.
+  Precomputed category/view overlay combinations as annotation authority.
+  Copy-a-run overlay refresh as the routine annotation-update operation.
+  Old working/saved state rules superseded by explicit preview/commit contracts.
+
+Do not delete assets or alter existing generated viewers. Figure matching is not
+part of this rewrite: figures need not be slide_scene-keyed and may belong to
+multiple views/subsets. No new folder naming or project config architecture.
+
+11. Implementation passes and acceptance gates
+---------------------------------------------
+Pass 1 - Characterize and prove a vertical slice
+  Inventory relevant callers, shared logic, UI scope and existing output formats.
+  Resolve the service/offline boundary before implementation depends on it.
+  Build tiny deterministic fixtures plus named typical/stress real-data cases.
+  Prototype one shared scene renderer, selection path and annotation column.
+  Prove main -> ROI edit -> main recolor -> agent capture -> reopen persistence.
+  Choose geometry/resolution formats and set measured budgets.
+  Gate: no channels or geometry rebuilt for the annotation change; exact cell
+  identities and native-coordinate ROI inclusion agree across the slice.
+
+Pass 2 - Build the replacement workspaces
+  Implement independent main/ROI/threshold shells using shared capabilities.
+  Add scoped persistence, revision conflicts, preview/commit and explicit export.
+  Port channel swaps/none, per-scene thresholds, plots, ROI margin and subset
+  restrictions. Integrate existing figure results without rewriting discovery.
+  Implement the agent operations and render-acknowledged capture path alongside
+  human controls, not after the UI is frozen.
+  Gate: functional parity and durable annotation changes across all workspaces;
+  bounded memory on representative large studies; no silent partial exports.
+
+Pass 3 - Connect DAS and replace the old route
+  Add explicit publish/update adapters through current project/recipe channels.
+  Verify GUI, CLI, DS and standalone callers reach the same implementation.
+  Check mailbox label equivalence and saved threshold-table compatibility.
+  Switch the main viewer entry only after gates pass; old files stay usable.
+  Delete replaced runtime paths rather than retaining permanent dual behavior.
+  Update viewer usage/architecture guides and provide migration/export guidance.
+  Gate: no regression in project selection, subset identity or original assets;
+  no remaining live route depends on deprecated localStorage/PNG annotation state.
+
+12. Focused correctness and failure checks
+-----------------------------------------
+Use synthetic fixtures for quick iteration; expensive study builds are not the
+default debugging loop. Include these cases before calling the replacement ready:
+  - Same segmentation label in different scenes never joins cells across scenes.
+  - Partial ROI subset excludes nonselected cells, including empty-subset scenes.
+  - Pan/zoom/padding/crop transforms preserve native ROI geometry and edge cells.
+  - Different thresholds per scene, unset versus zero, and exact exported indexes.
+  - Two windows edit the same column; stale commits fail visibly and preserve work.
+  - DAS sends new/changed columns; menus, grouping, highlighting and tools agree.
+  - Interrupted save never publishes a partial revision; retry does not duplicate.
+  - Restart with empty browser memory restores committed annotations.
+  - Missing source, asset or optional figure produces accurate bounded failure.
+  - Channel swaps and none preserve selections consistently in all workspaces.
+  - Human-set and agent-set identical views produce equivalent render state.
+  - Capture waits for the requested revision; no stale pixels passed as current.
+  - Large-scene and many-scene runs stay within measured I/O/memory budgets.
+  - An annotation-only update does not scan TIFF trees or reread original masks.
+
+Use browser execution and representative pixel checks, not only JSON assertions.
+Pin browser/version, viewport, palettes and inputs for reproducible image checks;
+allow documented rasterization differences where appropriate.
+
+13. Scope limits and next action
+-------------------------------
+Not included: new figure-discovery conventions, Metro data-management redesign,
+scientific normalization changes, arbitrary scripting inside the browser, cloud
+deployment, multi-user collaboration or a generic extension/plugin framework.
+Adding/resegmenting scenes is a preparation operation with explicit dependency
+invalidation, not something to smuggle into an annotation-only update.
+
+Next: settle the three questions in section 2, then execute Pass 1. It should
+produce a working small vertical slice and measurements, not another large
+planning document. Revise this plan when evidence changes a decision.
