@@ -50,7 +50,8 @@ Scope is derived from loaded obs IDs; receipts identify resolved column/parent/t
 cells.patch is the explicit low-level form for deliberate branch selection/forks.
 Ambiguous stable IDs fail instead of choosing a fork. Same-parent competing
 versions remain separate; display aliases are not identity. At a collision, the
-earlier root/divergence timestamp wins the base name (ID breaks ties). Clock skew
+earlier root/divergence timestamp wins the base name (ID breaks same-millisecond
+ties, never arrival order). Clock skew
 may change display suffixes, never stable identity.
 Null explicitly unsets a value; omitted IDs remain unchanged. Text, numeric zero,
 empty text, booleans and missingness are not coerced into one another.
@@ -85,13 +86,19 @@ Selections pin exact IDs and source revisions, persist with session version 2,
 and are not recomputed on restore. Changed source revisions or out-of-scope IDs
 block selection-based edits: select again. Superset rebuilds do not expand old pins.
 Old version-1 core snapshots are intentionally rejected; use a fresh session path.
-Queries use existing record-store columns, not a parallel data table. Automatic
-triplet-column ingestion is still adapter work. No claim of a complete viewer UI.
+cells.forget {selection:"pick"} releases a pin, not records or edit history. Use a
+new selection operation ID if choosing again; retrying an old operation returns
+its historical receipt, not a new pin. Scene/all-cell order is indexed once per session.
+Queries currently use record-store test/input columns. Triplet sources will be
+read-only per-scene columnar chunks, with sparse records reading through to the
+chunk revision they edit. Do not serialize full triplet columns into edit records.
+That integration is the next pass; no claim of a complete viewer UI.
 
 Not implemented or claimed
   Tissue renderer, image LOD, capture/PNG pilot output, spatial selection tools,
   blinding, mail, app extension manifests, live follow, browser folder writer,
   complete real-data build adapter and production bundle loader.
+  Chunk-backed source columns/edit-over-built are next, not implemented yet.
   Command-log execution replay is deliberately not exposed. Sessions restore
   validated state without rerunning historical commands or external effects.
 
@@ -105,12 +112,21 @@ Review limits / physical assumptions
   Pilot snapshots have one owner. A .busy directory refuses competing processes
   rather than losing unsaved state; a crashed reservation needs explicit recovery.
   Different people/agents should use different session snapshot paths.
-  The prepared-asset cache uses path/size/mtime_ns source signatures, and SHA-256
-  for artifact integrity; it is not a raw-source content hash. Annotation changes
-  do not affect channel/geometry cache keys.
+  Cache identity is full source SHA-256/size plus settings/codec, not native paths
+  or mtimes. Digests are memoized by native path/stat facts; a new alias/OS reads
+  source bytes once to establish identity but reuses identical prepared assets.
+  build_bundle(..., verify_sources=True) forces fresh source hashing. Stat-memoized
+  reads assume source bytes have not changed while all recorded stat facts remain
+  identical. Source changes observed during hashing/decoding/build abort explicitly.
+  Artifact integrity is checked on reuse; no hardlink or weaker verification added.
+  Pilot/tests share browser.run_html: explicit DOM result readiness, file capture,
+  per-launch profile, bounded shutdown of its own headless process. Browser exit
+  and inherited pipe EOF are not readiness. No larger timeout or command retry.
+  Pilot results include browser timing/exit diagnostics. Unreleased scratch locks
+  warn explicitly, without masking a completed command or its original failure.
   Full scene geometry can be reused across selected cell sets. Loaded context and
   session snapshots are currently explicit selected-row data, not final columnar
   large-study storage. Validation/materialization costs need later profiling.
   Core bundle preparation currently emits full-resolution PNGs, not image LOD.
 
-See _planning/viewer_core_review_v3.txt for the latest review scope and evidence.
+See _planning/viewer_core_review_v4.txt for the latest review scope and evidence.

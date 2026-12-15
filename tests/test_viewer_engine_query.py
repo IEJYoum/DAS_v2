@@ -108,6 +108,28 @@ class QueryTests(unittest.TestCase):
  const broken = structuredClone(snapshot); broken.selections[0].surprise = true;
  let failed = false; try {DASV.createSession(INPUT.context,{snapshot:broken});} catch(e) {failed = true;}
  check(failed, 'Unknown saved selection fields accepted');
+ const forgetDry = await engine.do('cells.forget',{selection:'pick'},{operation:'forget-dry',dryRun:true});
+ check(forgetDry.ok && engine.snapshot().selections.some(s=>s.id === 'pick'), 'Dry-run forgot a pin');
+ const before = engine.pending().length;
+ const forgotten = await engine.do('cells.forget',{selection:'pick'},{operation:'forget'});
+ check(forgotten.ok && !engine.snapshot().selections.some(s=>s.id === 'pick') && engine.pending().length === before, 'Forget changed annotation state or retained pin');
+ check((await engine.do('cells.forget',{selection:'pick'},{operation:'forget'})).duplicate, 'Forget retry not idempotent');
+ check(!(await engine.do('cells.label',labelArgs,{operation:'forgotten-label'})).ok, 'Forgotten pin was reused');
+ const reopened = DASV.createSession(INPUT.context,{snapshot:engine.snapshot()});
+ check(!reopened.read().selections.some(s=>s.selection === 'pick'), 'Restore recreated forgotten pin');
+ output.textContent = JSON.stringify({passed:true});
+""")
+        self.assertTrue(result["passed"])
+
+    def test_scope_index_is_reused_and_history_reports_missing_ancestors(self):
+        result = self.probe(fixture(), """
+ const rows = DASV.query.index(INPUT.context);
+ check(DASV.query.scope(rows,'all').obs === DASV.query.scope(rows,['B','A']).obs, 'All-scope order was rebuilt');
+ check(DASV.query.scope(rows,['A']).obs === DASV.query.scope(rows,['A']).obs, 'Scene order was rebuilt');
+ const materialized = DASV.records.materialize(INPUT.records,INPUT.context);
+ let failed = false;
+ try {DASV.query.history(materialized,[],[],{column:'class'});} catch(e) {failed = e.message.includes('missing revision');}
+ check(failed, 'Missing history ancestor did not report the seam explicitly');
  output.textContent = JSON.stringify({passed:true});
 """)
         self.assertTrue(result["passed"])

@@ -2,7 +2,7 @@ Fresh viewer engine - final implementation plan / internal review
 ================================================================
 Date: 2026-12-15
 Branch: codex/viewer-rework-v0
-Status: Core batches implemented; latest evidence in viewer_core_review_v3.txt.
+Status: Core batches implemented; latest evidence in viewer_core_review_v4.txt.
 Supersedes the drafts in _planning/_archive/viewer_engine_20261215/.
 
 0. Binding decisions and scope
@@ -193,6 +193,10 @@ Identity is by dependencies, not viewer name, dataset subset or timestamps alone
     category colors, obs columns and selected cells;
   cell mappings/table chunks: exact included identities and input revisions.
 Record which signature strength is used; validate dimensions/readability on reuse.
+Implemented cache clarification: raw-source SHA-256/size plus settings/codec is the
+portable derivative identity. Native paths/stat facts guard only a digest memo.
+First use through another mount/OS rehashes bytes once, not image decoding. A forced
+source verification option bypasses that memo; no old cache-format compatibility.
 
 A scene-subset build prepares only those scenes. Reusable full-scene geometry and
 channel assets can subsequently serve a superset. Sparse cell subsets may need a
@@ -366,10 +370,31 @@ them, but absent functionality is reported as absent, not stubbed success.
 11. Subsequent implementation and cutover
 -----------------------------------------
 Text-only selection predicates, seeded samples and column reads/counts/history are
-now implemented against the existing record materializer. Pinned selections live
-in session version 2; no new annotation truth store. See viewer_core_review_v3.txt.
-Next: portable cache identity, then geometry per-cell run access. Complete those
-before multi-scene rendering. Do not bury semantic fixes inside renderer work.
+implemented against record sources; those seeded test records are NOT the intended
+triplet representation. Pins live in session version 2 with cells.forget. Scene
+row order is indexed once. Portable cache identity is implemented; see review v4.
+
+Next: built column sources and sparse edit-over-built, BEFORE geometry/rendering:
+  - DAS triplet arrays become read-only per-scene chunks, aligned to explicit scene
+    row order. Categorical codes/categories, Float64 numeric arrays and explicit
+    missingness; numeric chunks load on demand. Never make full df/obs columns into
+    annotation records or duplicate all values on every edit revision.
+  - Query/read/count/selection use one column-source surface for built chunks and
+    record deltas, preserving the current public command shapes and typed semantics.
+  - An edit's parent can name a stable built-column revision. Unchanged rows read
+    through to that base; null explicitly unsets, never falls through to base data.
+    Parent/lineage validation and fork behavior must agree in Python and JS.
+  - Content revisions pin table chunks and selection dependencies. Table-only
+    updates must not touch image/geometry preparation. Test normal file:// chunk
+    loading, without relaxed permissions, before writing a real-data fixture.
+    Base column identity must be independent of the selected bundle scope: a
+    subset->superset build must not orphan edits just by adding scene chunks.
+  - Retain referenced base revisions explicitly or report missing-base quarantine;
+    never silently retarget edits to newer DAS data or guess a latest base.
+  - Make a selected-scene table build for BCC 015475ROI16 without TIFF discovery,
+    image decoding, full-study generation or source-data writes.
+Then geometry per-cell run access; only then renderer/capture/folder writer.
+Keep these reviewable seams separate instead of hiding them inside renderer work.
 Then complete dataset preparation/LOD, shared panel renderer, agent capture and
 browser folder load/save in the minimal review app. Human performs the real grant
 test; agents can already save through Python. Run one selected real scene, then

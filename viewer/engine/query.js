@@ -9,14 +9,21 @@
     if (!matches.length) throw new Error('unknown or quarantined column: ' + name);
     return matches[0];
   }
-  function scope(context, value) {
-    const scenes = value === 'all' ? Object.keys(context.scenes) : value;
+  function index(context) {
+    const scenes = new Map(Object.entries(context.scenes).map(([scene, ids]) => [scene, ids.slice().sort(C.compare)]));
+    return {scenes, all:Array.from(scenes.values()).flat().sort(C.compare),
+      sceneFor:new Map(Array.from(scenes, ([scene, ids]) => ids.map(id => [id, scene])).flat())};
+  }
+  function scope(rows, value) {
+    const scenes = value === 'all' ? Array.from(rows.scenes.keys()) : value;
     if (!Array.isArray(scenes) || !scenes.length || new Set(scenes).size !== scenes.length) throw new Error('scope requires distinct scenes or explicit all');
     for (const scene of scenes) {
       C.text(scene, 'scope scene');
-      if (!C.own(context.scenes, scene)) throw new Error('unknown scope scene: ' + scene);
+      if (!rows.scenes.has(scene)) throw new Error('unknown scope scene: ' + scene);
     }
-    return {scenes:scenes.slice().sort(C.compare), obs:scenes.flatMap(s => context.scenes[s]).sort(C.compare)};
+    const sorted = scenes.slice().sort(C.compare);
+    const obs = sorted.length === rows.scenes.size ? rows.all : sorted.length === 1 ? rows.scenes.get(sorted[0]) : sorted.flatMap(s => rows.scenes.get(s)).sort(C.compare);
+    return {scenes:sorted, obs};
   }
   function scalar(value, type) {
     if (value === null) return;
@@ -69,8 +76,8 @@
     C.fields(value, ['count', 'seed'], 'sample');
     if (!Number.isSafeInteger(value.count) || value.count < 1 || !Number.isInteger(value.seed) || value.seed < 0 || value.seed > 0xffffffff) throw new Error('sample requires positive count and uint32 seed');
   }
-  function select(context, columns, args, id) {
-    const selected = scope(context, args.scope), terms = predicates(columns, args.predicate);
+  function select(context, rows, columns, args, id) {
+    const selected = scope(rows, args.scope), terms = predicates(columns, args.predicate);
     const sample = C.own(args, 'sample') ? args.sample : null;
     sampleOptions(sample);
     let obs = selected.obs.filter(obs => terms.every(term => matches(obs, term)));
@@ -111,12 +118,11 @@
         pin.columns.length > terms.length || new Set(pin.columns.map(c => c.revision)).size !== pin.columns.length) throw new Error('invalid selection dependencies');
     return pin;
   }
-  function selectionSummary(pin, context, columns, offset = 0, limit = 100) {
-    const loaded = new Set(Object.values(context.scenes).flat());
+  function selectionSummary(pin, rows, columns, offset = 0, limit = 100) {
     const revisions = new Set(columns.map(c => c.revision));
     return {selection:pin.id, cell_index_rev:pin.cell_index_rev, scope:pin.scope, predicate:pin.predicate,
       columns:pin.columns, sample:pin.sample, matched:pin.matched, count:pin.obs.length,
-      out_of_scope:pin.obs.filter(id => !loaded.has(id)).length,
+      out_of_scope:pin.obs.filter(id => !rows.sceneFor.has(id)).length,
       stale:pin.columns.some(c => !revisions.has(c.revision)),
       obs:pin.obs.slice(offset, offset + limit), offset, limit,
       next_offset:offset + limit < pin.obs.length ? offset + limit : null};
@@ -126,8 +132,8 @@
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error('invalid query page');
     return {offset, limit};
   }
-  function readColumn(context, columns, args, counts = false) {
-    const column = resolve(columns, args.column), selected = scope(context, args.scope), paging = page(args);
+  function readColumn(index, columns, args, counts = false) {
+    const column = resolve(columns, args.column), selected = scope(index, args.scope), paging = page(args);
     const header = {column:column.column, revision:column.revision, name:column.name, value_type:column.value_type, scope:selected.scenes};
     let rows;
     if (counts) {
@@ -154,6 +160,7 @@
     let revision = column.revision;
     while (revision !== null) {
       const record = byID.get(revision);
+      if (!record) throw new Error('column history is missing revision: ' + revision);
       rows.push({revision, operation:record.operation, parent:record.parent, by:record.by, at:record.at,
         scope:record.scope, affected:Object.keys(record.changes).length, pending:unsaved.has(revision)});
       revision = record.parent === null ? null : materialized.aliases[record.parent];
@@ -162,5 +169,5 @@
       rows:rows.slice(paging.offset, paging.offset + paging.limit), count:rows.length, ...paging,
       next_offset:paging.offset + paging.limit < rows.length ? paging.offset + paging.limit : null};
   }
-  V.query = {resolve, scope, select, validateSelection, selectionSummary, readColumn, history, page};
+  V.query = {index, resolve, scope, select, validateSelection, selectionSummary, readColumn, history, page};
 })(window);

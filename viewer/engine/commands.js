@@ -4,6 +4,7 @@
   const copy = x => structuredClone(x);
   function create(context, {records = [], snapshot = null, publish = null, errors = []} = {}) {
     C.context(context); context = copy(context);
+    const rows = V.query.index(context);
     let committed = copy(records), pending = [], history = [], next = 0, queue = Promise.resolve();
     const selections = new Map();
     if (snapshot !== null) {
@@ -89,7 +90,7 @@
           const pairs = Object.keys(column.values).sort(C.compare).map(k => [k, column.values[k]]);
           return {...column, values: Object.fromEntries(pairs.slice(offset, offset + limit)),
             count: pairs.length, offset, limit, next_offset: offset + limit < pairs.length ? offset + limit : null};
-        }), selections:Array.from(selections.values(), pin => copy(V.query.selectionSummary(pin, context, materialized.columns, offset, limit))),
+        }), selections:Array.from(selections.values(), pin => copy(V.query.selectionSummary(pin, rows, materialized.columns, offset, limit))),
         history: copy(history.slice(-limit)), history_count: history.length,
         history_truncated: history.length > limit, errors: copy(errors.concat(materialized.errors))};
     };
@@ -114,12 +115,21 @@
       help:'Pin matching loaded IDs and source revisions. Predicate terms are ANDed. Empty matches never mean all.',
       schema:{scope:'distinct scene IDs or explicit all', predicate:'all or 1-32 AND terms {column,op,value}; op: eq | in | gt | gte | lt | lte | missing | present; missing/present omit value', sample:'optional {count,seed}; positive count and uint32 seed'},
       example:{scope:[firstScene],predicate:'all'},
-      validate:(a, operation) => V.query.select(context, state().columns, a, operation),
-      preview:pin => V.query.selectionSummary(pin, context, state().columns, 0, 10),
+      validate:(a, operation) => V.query.select(context, rows, state().columns, a, operation),
+      preview:pin => V.query.selectionSummary(pin, rows, state().columns, 0, 10),
       run:pin => {
         if (selections.has(pin.id)) throw new Error('selection ID already exists');
-        selections.set(pin.id, pin); return V.query.selectionSummary(pin, context, state().columns, 0, 10);
+        selections.set(pin.id, pin); return V.query.selectionSummary(pin, rows, state().columns, 0, 10);
       }
+    });
+    api.command('cells.forget', {
+      args:['selection'], help:'Release an explicit pinned selection; records and edit history stay unchanged.',
+      schema:{selection:'existing pinned selection ID'}, example:{selection:'pick'},
+      validate:a => {
+        C.text(a.selection, 'selection', true);
+        if (!selections.has(a.selection)) throw new Error('unknown selection: ' + a.selection);
+        return {selection:a.selection, count:selections.get(a.selection).obs.length};
+      }, preview:r => r, run:r => {selections.delete(r.selection); return {...r,status:'forgotten'};}
     });
     for (const [name, counts] of [['columns.read', false], ['columns.count', true]]) {
       api.command(name, {
@@ -127,7 +137,7 @@
         help:counts ? 'Count typed values, explicit unsets and unassigned cells in a scope.' : 'Read a bounded page including explicit missingness in a scope.',
         schema:{column:'stable ID or exact display alias', scope:'distinct scene IDs or explicit all', offset:'nonnegative page offset; default 0', limit:'1-1000 rows; default 100'},
         example:{column:'Review',scope:'all'},
-        validate:a => V.query.readColumn(context, state().columns, a, counts), preview:r => r, run:r => r
+        validate:a => V.query.readColumn(rows, state().columns, a, counts), preview:r => r, run:r => r
       });
     }
     api.command('columns.history', {
@@ -163,7 +173,7 @@
           if (C.own(a, 'changes') || C.own(a, 'obs') || !C.own(a, 'value')) throw new Error('selection requires value and excludes changes/obs');
           const pin = selections.get(a.selection);
           if (!pin) throw new Error('unknown selection: ' + a.selection);
-          const summary = V.query.selectionSummary(pin, context, columns);
+          const summary = V.query.selectionSummary(pin, rows, columns);
           if (summary.stale || summary.out_of_scope) throw new Error('selection is stale or outside loaded scope; select again');
           if (!pin.obs.length) throw new Error('selection has no matching cells');
           changes = Object.fromEntries(pin.obs.map(id => [id, a.value])); selection = pin.id;
@@ -176,7 +186,7 @@
           changes = Object.fromEntries(a.obs.map(id => [id, a.value]));
         }
         if (!C.dictionary(changes) || !Object.keys(changes).length) throw new Error('label needs changes');
-        const sceneFor = new Map(Object.entries(context.scenes).flatMap(([s, ids]) => ids.map(id => [id, s])));
+        const sceneFor = rows.sceneFor;
         const scope = new Set();
         for (const id of Object.keys(changes)) {
           if (!sceneFor.has(id)) throw new Error('unknown/out-of-scope obs ID: ' + id);

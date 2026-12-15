@@ -1,0 +1,92 @@
+Fresh viewer core - Claude review v2 response / portable cache
+=============================================================
+Date: 2026-12-15
+Scope: C10, small review fixes, browser gate lifecycle. No legacy viewer changes.
+
+Architecture correction accepted (review point 1)
+-------------------------------------------------
+Earlier query fixtures used make_record/write_record as convenient test sources;
+that must NOT become the triplet ingestion design. Updated the authoritative plan
+and README: immutable per-scene categorical/Float64 chunks are built sources;
+records are sparse edits/new annotations. One query source surface, read-through
+to an explicitly pinned base revision, no full dictionary copy per numeric column
+per edit. No parallel annotation table and no implicit rebase onto latest data.
+Implement this next, before threshold flows, geometry rendering or real multi-scene
+table generation. Include a read-only 015475ROI16 table build from the BCC triplet.
+This pass does not claim chunk-backed source columns are already implemented.
+
+Portable cache (C10)
+--------------------
+build.source_signature hashes full raw bytes. Keys include SHA-256/size, kind,
+settings and codec/version, NOT OS paths, timestamps, scene name or project scope.
+This is simpler than relative-project-path identity: identical bytes legitimately
+produce the same neutral image/geometry derivative, even at different relative paths.
+Native paths/stats are diagnostic provenance and guard only a disposable hash memo.
+Different mount paths/mtime precision compute a fresh digest once, then reuse the
+same derivative. Warm source reads use memoized digests; artifact SHA/decode checks
+remain unchanged. verify_sources=True forces full source hashing.
+Observed source changes during hashing or pixel reading/preparation abort instead
+of publishing a mixed-source bundle. Corrupt hash memos are rehashed explicitly
+in reports (computed/memoized/verified status). Inputs are resolved by the existing
+neutral path utility; no new project-config/path-translation owner was added.
+
+Limits: the first hash through a new path reads full source bytes (no decode).
+Memo hits assume bytes did not change while path, size, times, device and inode
+all remained identical. Force verification after such edits. No source-content
+security/authentication claim, source hardlinking or weakening of artifact checks.
+Linux/Windows aliases are simulated with relocated identical files and changed
+mtimes; an actual Linux build was not run.
+
+Small fixes (2a-e)
+------------------
+Documented same-millisecond root/divergence ties: record ID, never arrival order.
+cells.forget releases an explicit pin without touching annotation records/history;
+dry-run and retries retain existing semantics. Large-pin sidecar/compression is
+deferred until row/chunk identity is established, rather than encode against a
+temporary row contract twice. Full study-wide pins still occupy snapshot space.
+query.index builds sorted per-scene/all-scene IDs and obs->scene lookup once per
+session. Reuse in selection/read/count/label; uncommon multi-scene partial scopes
+still merge/sort the selected rows. Numeric array evaluation comes with built sources.
+AND/in predicates remain unchanged. history reports a missing revision explicitly
+instead of falling through to a TypeError.
+
+Browser gate diagnosis and change
+---------------------------------
+Shared viewer/browser.py now launches both pilot and tests. File capture exposed
+an actual Edge lifecycle failure: DOM bytes existed but process.wait hit 60 s.
+There were also transient inherited output-file locks during scratch cleanup.
+One stderr log mentioned plugin_browser_pipe_Default_ contention. The exact Edge
+plugin internals are NOT established as the cause; viewer code was not blamed.
+
+run_html waits for the complete explicit JSON result marker, not pipe EOF or idle
+browser exit. No operation retry and no longer execution budget. Once the request
+is complete, allow two seconds for normal exit, then stop only that call's owned
+headless process if needed. Nonzero exit before result, missing/malformed results
+and actual work timeout fail explicitly with DOM/stderr/phase diagnostics. Scratch
+lock retries concern only cleanup, not commands; retained scratch warns explicitly.
+Pilot outputs now include readiness/exit diagnostics. Browser permissions are
+unchanged; no --allow-file-access-from-files, no port/server/driver dependency.
+
+Repeated Edge smoke: 8/8 real select requests completed in 0.734-0.969 s each.
+Launch 7 still needed termination after result/shutdown grace, directly exercising
+the distinction that the old exit/EOF gate missed. No viewer regeneration/data writes.
+This establishes the observed readiness-vs-exit failure seam; it is not proof that
+every possible browser startup failure has been eliminated.
+
+Verification
+------------
+Command: python -m unittest discover -s tests -p "test_viewer_engine_*.py" -v
+Final results: 37 tests passed on Edge in 40.827 s; 37 passed on Chrome in 20.243 s.
+Both use normal file:// security. Public CLI smoke also passed: one record written,
+zero errors/pending; browser result at 0.953 s, with post-result process termination
+needed. Only disposable local Temp inputs/output stores were written.
+An intermediate development run caught a JS variable-name collision introduced
+by the row-index change; fixed before final verification. That same diagnostic
+run exposed the browser output/exit and scratch-lock issues discussed above.
+No full DAS suite, Linux build, real network publication, source study preparation
+or browser folder-grant test was run. No legacy/DAS entry/support code was edited.
+Tests cover relocated/touched-source cache reuse without TIFF decode; warm memo
+reuse without source hashing; forced verification; corrupt memo recovery; source
+change refusal; forget/dry-run/retry/restore; cached scene order; missing history;
+transport readiness/nonzero exits/timeouts without retries. Existing record,
+geometry, subset/superset, selection and save/restore tests remain in the gate.

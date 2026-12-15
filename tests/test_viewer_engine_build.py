@@ -1,5 +1,7 @@
 import csv
 import json
+import os
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -25,7 +27,7 @@ class BuildTests(unittest.TestCase):
             if scene == "A":
                 mask[3:, 3:] = 4
             Image.fromarray(mask).save(folder / "mask.tif")
-            Image.fromarray(np.arange(30, dtype=np.uint16).reshape(5, 6)).save(folder / "CD45.tif")
+            Image.fromarray(np.arange(30, dtype=np.uint16).reshape(5, 6) + (100 if scene == "B" else 0)).save(folder / "CD45.tif")
             sources[scene] = {"mask": folder / "mask.tif", "channels": {"CD45": folder / "CD45.tif"},
                               "labels": {"A_1": 1, "A_2": 4} if scene == "A" else {"B_1": 1}}
         return context, sources
@@ -77,6 +79,66 @@ class BuildTests(unittest.TestCase):
             result = build.build_bundle(context, sources, selection, root / "cache", root / "second")
             self.assertEqual(result["report"]["written"], 1)
             self.assertEqual(result["report"]["reused"], 1)
+
+    def test_content_keys_survive_mount_aliases_and_timestamp_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            context, sources = self.fixture(root)
+            first = build.build_bundle(context, sources, {"scenes":["A"], "channels":["CD45"]}, root / "cache", root / "first")
+            mirror = root / "different-mount"
+            mirror.mkdir()
+            for filename in ("mask.tif", "CD45.tif"):
+                shutil.copyfile(root / "A" / filename, mirror / filename)
+                os.utime(mirror / filename, ns=(1000000000000000000, 1000000000000000000))
+            sources["A"] = {"mask":mirror / "mask.tif", "channels":{"CD45":mirror / "CD45.tif"}, "labels":sources["A"]["labels"]}
+            with mock.patch.object(build, "read_channel", side_effect=AssertionError("aliased identical TIFF was decoded")):
+                second = build.build_bundle(context, sources, {"scenes":["A"], "channels":["CD45"]}, root / "cache", root / "second")
+            self.assertEqual(second["report"]["reused"], 2)
+            self.assertEqual(first["index"]["scenes"], second["index"]["scenes"])
+            self.assertEqual(first["index"]["context"], second["index"]["context"])
+            self.assertTrue(all(a["source_hash"] == "computed" for a in second["report"]["assets"]))
+            original_digest = build.file_digest
+            def no_raw_read(path):
+                if Path(path).suffix == ".tif":
+                    self.fail("warm source was re-hashed")
+                return original_digest(path)
+            with mock.patch.object(build, "file_digest", side_effect=no_raw_read):
+                third = build.build_bundle(context, sources, {"scenes":["A"], "channels":["CD45"]}, root / "cache", root / "third")
+            self.assertTrue(all(a["source_hash"] == "memoized" for a in third["report"]["assets"]))
+            verified = build.build_bundle(context, sources, {"scenes":["A"], "channels":["CD45"]}, root / "cache", root / "verified", verify_sources=True)
+            self.assertTrue(all(a["source_hash"] == "verified" for a in verified["report"]["assets"]))
+
+    def test_corrupt_hash_memo_rehashes_and_changing_source_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, sources = self.fixture(root)
+            cache = root / "cache"
+            original = build.source_signature(sources["A"]["mask"], cache)
+            memo = next((cache / "source_hashes").glob("*.json"))
+            memo.write_text("null", encoding="utf-8")
+            rebuilt = build.source_signature(sources["A"]["mask"], cache)
+            self.assertEqual(original["identity"], rebuilt["identity"])
+            self.assertEqual(rebuilt["status"], "computed")
+            states = [original["state"], {**original["state"], "mtime_ns":0}]
+            with mock.patch.object(build, "source_state", side_effect=states):
+                with self.assertRaisesRegex(ValueError, "changed while hashing"):
+                    build.source_signature(sources["A"]["mask"], cache, verify=True)
+
+    def test_source_changed_during_decode_never_publishes_an_asset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, sources = self.fixture(root)
+            cache = root / "cache"
+            reader = build.read_channel
+            def changing_reader(path):
+                image = reader(path)
+                state = Path(path).stat()
+                os.utime(path, ns=(state.st_atime_ns, state.st_mtime_ns + 1000000))
+                return image
+            with mock.patch.object(build, "read_channel", side_effect=changing_reader):
+                with self.assertRaisesRegex(ValueError, "changed while reading pixels"):
+                    build.prepare_asset(sources["A"]["mask"], "geometry", cache)
+            self.assertFalse(list(cache.glob("*/geometry.json")))
 
     def test_preflight_streams_aligned_tables_preserving_original_keys(self):
         with tempfile.TemporaryDirectory() as tmp:

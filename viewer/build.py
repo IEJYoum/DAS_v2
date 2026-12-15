@@ -9,6 +9,7 @@ import csv
 import hashlib
 import json
 import math
+import re
 import shutil
 from itertools import zip_longest
 from pathlib import Path
@@ -36,12 +37,11 @@ def display_pixels(image, *, percentile=99.7):
     return (np.clip(values / scale, 0, 1) * 255).astype(np.uint8)
 
 
-def source_signature(path):
-    path = Path(path).resolve(strict=True)
-    if not path.is_file():
-        raise ValueError("source is not a file: " + str(path))
+def source_state(path):
+    path = resolve_native_path(path, must_exist=True, kind="file")
     stat = path.stat()
-    return {"path": str(path), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+    return {"path": str(path), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
+            "ctime_ns": stat.st_ctime_ns, "device": stat.st_dev, "inode": stat.st_ino}
 
 
 def file_digest(path):
@@ -52,10 +52,38 @@ def file_digest(path):
     return digest.hexdigest()
 
 
-def prepare_asset(source, kind, cache_root):
+def source_signature(path, cache_root, *, verify=False):
+    """Portable content identity; native stats only guard a disposable hash memo."""
+    if type(verify) is not bool:
+        raise ValueError("verify_source must be boolean")
+    state = source_state(path)
+    key = hashlib.sha256(state["path"].encode("utf-8")).hexdigest()
+    memo = Path(cache_root) / "source_hashes" / (key + ".json")
+    digest = None
+    if not verify and memo.is_file():
+        try:
+            saved = json.loads(memo.read_text(encoding="utf-8"))
+            if (set(saved) == {"version", "state", "sha256"} and type(saved["version"]) is int and saved["version"] == 1
+                    and saved["state"] == state and isinstance(saved["sha256"], str)
+                    and re.fullmatch(r"[0-9a-f]{64}", saved["sha256"])):
+                digest = saved["sha256"]
+        except (ValueError, TypeError, OSError):
+            pass  # The hash memo is disposable, not annotation data.
+    status = "memoized"
+    if digest is None:
+        digest = file_digest(state["path"])
+        if source_state(state["path"]) != state:
+            raise ValueError("source changed while hashing: " + state["path"])
+        atomic_write_json(memo, {"version":1, "state":state, "sha256":digest})
+        status = "verified" if verify else "computed"
+    return {"identity":{"size":state["size"], "sha256":digest}, "state":state, "status":status}
+
+
+def prepare_asset(source, kind, cache_root, *, verify_source=False):
     if kind not in ("channel", "geometry"):
         raise ValueError("unknown prepared asset kind")
-    dependencies = {"kind": kind, "source": source_signature(source), "version": 1,
+    signature = source_signature(source, cache_root, verify=verify_source)
+    dependencies = {"kind": kind, "source": signature["identity"], "version": 2,
                     "settings": {"percentile": 99.7} if kind == "channel" else {"codec": "pixel-runs-zlib-u32le"}}
     key = hashlib.sha256(json.dumps(dependencies, sort_keys=True).encode()).hexdigest()
     directory = Path(cache_root) / key
@@ -77,10 +105,12 @@ def prepare_asset(source, kind, cache_root):
                     if [geometry["width"], geometry["height"]] != candidate["size"]:
                         raise ValueError("invalid cached geometry grid")
                 cached = candidate
-        except (ValueError, KeyError, OSError):
+        except (ValueError, KeyError, TypeError, OSError):
             cached = None
     if cached is None:
-        image = read_channel(source)
+        image = read_channel(signature["state"]["path"])
+        if source_state(source) != signature["state"]:
+            raise ValueError("source changed while reading pixels: " + str(source))
         if kind == "channel":
             pixels = display_pixels(image)
             atomic_write_with_retry(artifact, lambda temporary: Image.fromarray(pixels).save(temporary, format="PNG"),
@@ -97,13 +127,18 @@ def prepare_asset(source, kind, cache_root):
         status = "written"
     else:
         status = "reused"
+    if source_state(source) != signature["state"]:
+        raise ValueError("source changed during asset preparation: " + str(source))
     return {"key": key, "kind": kind, "path": str(artifact), "size": cached["size"],
+            "source":signature["state"], "source_hash":signature["status"],
             "dependencies": dependencies, "sha256": cached["sha256"], "status": status}
 
 
-def build_bundle(context, sources, selection, cache_root, out):
+def build_bundle(context, sources, selection, cache_root, out, *, verify_sources=False):
     """sources[scene] = {mask, channels:{name:path}, labels:{original_obs:integer}}."""
     validate_context(context)
+    if type(verify_sources) is not bool:
+        raise ValueError("verify_sources must be boolean")
     if (not isinstance(selection, dict) or not {"scenes", "channels"} <= set(selection) <= {"scenes", "channels", "cells"}):
         raise ValueError("selection needs explicit scenes/channels, with optional exact cells")
     for key in ("scenes", "channels"):
@@ -128,11 +163,11 @@ def build_bundle(context, sources, selection, cache_root, out):
         labels = [source["labels"].get(obs) for obs in requested]
         if any(type(n) is not int or not 0 < n <= 2**32 - 1 for n in labels) or len(labels) != len(set(labels)):
             raise ValueError("selected cells need unique positive explicit mask labels in " + scene)
-        source_signature(source["mask"])
+        source_state(source["mask"])
         for channel in selection["channels"]:
             if channel not in source["channels"]:
                 raise ValueError("missing channel " + channel + " in " + scene)
-            source_signature(source["channels"][channel])
+            source_state(source["channels"][channel])
         requested_set = set(requested)
         selected[scene] = [obs for obs in context["scenes"][scene] if obs in requested_set]
     out = Path(out)
@@ -141,7 +176,7 @@ def build_bundle(context, sources, selection, cache_root, out):
     built, assets = {}, []
     for scene, obs_ids in selected.items():
         source = sources[scene]
-        geometry_asset = prepare_asset(source["mask"], "geometry", cache_root)
+        geometry_asset = prepare_asset(source["mask"], "geometry", cache_root, verify_source=verify_sources)
         geometry = json.loads(Path(geometry_asset["path"]).read_text(encoding="utf-8"))
         mask_labels = set(geometry["labels"])
         missing = [obs for obs in obs_ids if source["labels"][obs] not in mask_labels]
@@ -150,7 +185,7 @@ def build_bundle(context, sources, selection, cache_root, out):
         assets.append(geometry_asset)
         channels = {}
         for name in selection["channels"]:
-            asset = prepare_asset(source["channels"][name], "channel", cache_root)
+            asset = prepare_asset(source["channels"][name], "channel", cache_root, verify_source=verify_sources)
             if asset["size"] != geometry_asset["size"]:
                 raise ValueError("channel/mask dimensions differ in " + scene)
             channels[name] = asset
@@ -179,7 +214,7 @@ def build_bundle(context, sources, selection, cache_root, out):
     report = {"status": "prepared", "selection": selection, "cells": sum(map(len, selected.values())),
               "assets": list(unique.values()), "written": sum(a["status"] == "written" for a in unique.values()),
               "reused": sum(a["status"] == "reused" for a in unique.values()),
-              "signature_strength": "resolved path + size + mtime_ns; artifact SHA-256 (not a raw-source content hash)",
+              "signature_strength": "full source SHA-256 + size + settings/codec; stat-memoized digests unless verify_sources=True; artifact SHA-256",
               "note": "Prepared core data only; not a finished viewer application. Full-resolution PNGs; LOD deferred."}
     atomic_write_json(out / "index.json", index)
     atomic_write_json(out / "build_report.json", report)

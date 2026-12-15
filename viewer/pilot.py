@@ -8,40 +8,21 @@ This first batch supports label/session/save operations, not image capture/mail.
 from __future__ import annotations
 
 import argparse
-import html
 import json
-import os
-import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 from support.filesystem_utils import atomic_write_json
+from .browser import run_html
 from .contracts import text, validate_context
 from .records import load_store, materialize, write_record
 
 ROOT = Path(__file__).resolve().parent
 
 
-def find_browser(explicit=None):
-    if explicit:
-        path = Path(explicit)
-        if not path.is_file():
-            raise ValueError("browser not found: " + str(path))
-        return str(path.resolve())
-    candidates = [os.environ.get("DASV_BROWSER"),
-                  r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-                  r"C:\Program Files\Google\Chrome\Application\chrome.exe"]
-    candidates += [shutil.which(name) for name in ("chromium", "chromium-browser", "google-chrome", "microsoft-edge")]
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file():
-            return candidate
-    raise ValueError("No Chromium browser found; pass --browser or set DASV_BROWSER")
-
-
 def browser_request(request, *, browser=None, timeout=60):
-    browser = find_browser(browser)
     with tempfile.TemporaryDirectory(prefix="dasv_pilot_") as temporary:
         root = Path(temporary)
         shutil.copytree(ROOT / "engine", root / "engine", ignore=shutil.ignore_patterns("__pycache__"))
@@ -50,16 +31,10 @@ def browser_request(request, *, browser=None, timeout=60):
         payload = json.dumps(request, ensure_ascii=False, allow_nan=False)
         script = "window.DASV_REQUEST = JSON.parse(" + json.dumps(payload, ensure_ascii=False).replace("</", "<\\/") + ");\n"
         (root / "request.js").write_text(script, encoding="utf-8")
-        completed = subprocess.run([
-            browser, "--headless", "--disable-gpu", "--no-first-run",
-            "--user-data-dir=" + str(root / "browser-profile"), "--dump-dom", "--virtual-time-budget=10000",
-            (root / "index.html").as_uri(),
-        ], capture_output=True, encoding="utf-8", errors="replace", timeout=timeout,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-        match = re.search(r'<pre id="DASV_RESULT">(.*?)</pre>', completed.stdout, re.S)
-        if completed.returncode != 0 or not match:
-            raise RuntimeError("Browser returned no complete core result: " + completed.stderr[-1200:])
-        return json.loads(html.unescape(match.group(1)))
+        diagnostics = {}
+        result = run_html(root / "index.html", "DASV_RESULT", browser=browser, timeout=timeout, diagnostics=diagnostics)
+        result["browser"] = diagnostics
+        return result
 
 
 def load_context(bundle):

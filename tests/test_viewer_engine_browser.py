@@ -1,9 +1,5 @@
-import html
 import json
-import os
 from pathlib import Path
-import re
-import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -11,7 +7,8 @@ from unittest import mock
 import numpy as np
 
 from viewer.geometry import encode_mask
-from viewer.pilot import execute, find_browser
+from viewer.browser import find_browser, run_html
+from viewer.pilot import execute
 from viewer.records import encode_record, load_store, materialize, semantic_key, write_record
 from test_viewer_engine_core import vectors
 
@@ -41,14 +38,7 @@ class BrowserCoreTests(unittest.TestCase):
 })();
 """, encoding="utf-8")
             (root / "index.html").write_text('<!doctype html><meta charset="utf-8"><body>' + sources + '<script src="probe.js"></script>', encoding="utf-8")
-            result = subprocess.run([BROWSER, "--headless", "--disable-gpu", "--no-first-run",
-                                     "--user-data-dir=" + str(root / "profile"),
-                                     "--dump-dom", "--virtual-time-budget=10000", (root / "index.html").as_uri()],
-                                    capture_output=True, encoding="utf-8", errors="replace", timeout=45,
-                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-            match = re.search(r'<pre id="RESULT">(.*?)</pre>', result.stdout, re.S)
-            self.assertIsNotNone(match, result.stderr[-1000:] + result.stdout[-1000:])
-            report = json.loads(html.unescape(match.group(1)))
+            report = run_html(root / "index.html", "RESULT", browser=BROWSER, timeout=45)
             self.assertNotIn("error", report, report)
             return report
 
