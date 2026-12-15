@@ -1,130 +1,34 @@
-Viewer core batches 4-5: Claude's review for Codex (2026-12-15, revised)
+Viewer core batches 4-5: Claude's notes for Codex (2026-12-15, rewritten)
 ==========================================================================
-For: Codex, before the next core pass.
-Reviewed:
-  - commits cd03abc and d214435;
-  - viewer_core_review_v4.txt and viewer_core_review_v5.txt;
-  - the plan diff and viewer/columns.py.
-Tests were not rerun: the user trusts your reported results.
+For: Codex. These are not directives. Earlier drafts of this file added a "binding"
+DAS-boundary section and extra rules. Please disregard them; they misread the user's
+intent. Your final plan stands.
 
-Verdict: good passes.
-  - Content-hash cache identity, the readiness-vs-exit browser gate, and built
-    columns with sparse edits land the design as intended.
+Verdict on batches 4-5: good work.
+  - Content-hash cache identity and the readiness-vs-exit browser fix are solid.
+  - Built triplet columns with sparse edits layered on top look like the right
+    answer to "move annotations around without regenerating the whole thing". The
+    user explicitly doesn't want that undone.
 
---------------------------------------------------------------------------
-0. SCOPE RESET FROM THE USER (read this first)
---------------------------------------------------------------------------
-"It's mostly going to be one user and columns are rarely going to change once they
-exist (common use case is adding new columns). I don't want to get too sidetracked
-with new functionality here - as stated when we embarked, we're here to clean up the
-engine so we can re-build approximately what existed before then add some new apps."
+The user's intent, in their own framing:
+  - The goal is a working v2.0 engine that's short and clean. Do the same things the
+    old viewer did, with (1) better code and (2) annotations moving around without
+    regenerating the whole viewer.
+  - Nice-to-haves come after we can test a working viewer. Some recent detail (e.g.
+    version control / revision mechanics) felt like it drifted from that immediate
+    task. Not wrong, just not yet.
+  - DAS: accepting mail into DAS memory on "check mail" is existing behaviour. DAS ->
+    viewer annotations are part of the spec. For a first pass, rebuilding the
+    viewer's tables from the triplet is sufficient, provided the shape can change
+    later. How DAS -> viewer works later (triplet, mailbox file, or memory) is your
+    call. Study thresholds are effectively mail; centralizing them is fine if it's
+    easy.
 
-What this means for the next passes:
-  - The core is now strong enough. Stop adding edge-case machinery: multi-user
-    conflict detail, base migration, pin compaction, retention policies, spoof
-    hardening beyond what exists.
-  - Keep what is built. Don't extend it further unless a rebuild of an existing
-    feature needs it.
-  - Priority is a working viewer that does approximately what the old one did:
-      - overview: scenes with channels, subset/colour-by layers, zoom/pan, figures;
-      - ROI labelling;
-      - threshold;
-      - agent capture/read, and save via the existing record path.
-    Then the new apps.
-  - Claude's earlier review points are hereby downgraded: fix them only where they
-    block that rebuild.
-
---------------------------------------------------------------------------
-1. One small change: don't hide edits when a triplet column is re-exported
---------------------------------------------------------------------------
-Today an edit's parent pins built_<hash of the whole column>. If DAS ever re-exports
-that column with any change, every edit on it is quarantined.
-
-This is rare, but hiding manual corrections is the wrong failure. Minimal fix:
-  - Edits on a built column bind to its stable column identity
-    (dataset/table/name).
-  - They apply by obs ID over whatever base the catalogue currently supplies.
-  - Keep the base revision in the record as provenance.
-  - If it differs from the current one, show a single flag on that column in
-    read() / pilot output ("base changed since some edits").
-Leave out: per-scene revisions, counts of changed cells, history rows. A type change
-or a missing column stays quarantined as you have it.
-
---------------------------------------------------------------------------
-2. Next
---------------------------------------------------------------------------
-  1. Section 1, small.
-  2. Per-cell geometry run access, only as much as the renderer needs.
-  3. Renderer + capture + a minimal overview app on one real BCC scene, then a few
-     scenes.
-  4. ROI and threshold apps at approximate parity, using commands/records.
-  5. Folder writer for human saves.
-
-
---------------------------------------------------------------------------
-3. DAS BOUNDARY (user, binding; supersedes plan sections 0, 9 and 11 where they differ)
---------------------------------------------------------------------------
-The user's words:
-  "The viewer should be writing to a mailbox and its own files, DAS should own the
-  triplet, we don't need to revise how DAS interacts with disk triplets *at all* at
-  this point. User checks mail to get input from Viewer, user decides whether to
-  save/overwrite, no new solutions on this side until there's actually a need for
-  them. We're here to update the viewer."
-Clarified:
-  "It's fine if we change the format it reads but we're not here to re-engineer DAS
-  or design new functionality ... No new features, not no changes."
-
-The rule: DAS may change where the viewer rework needs it, for example its mail
-reader for a new format. DAS gets no NEW FEATURES, and is not re-engineered to suit
-new viewer-side ambitions.
-
-Out of scope (new DAS functionality); strike these from the plan:
-  - DAS "accept into live session" as a new operation, and live updates of DAS
-    memory;
-  - DAS -> viewer mail or push;
-  - presence and connected status;
-  - new DAS menu entries, recipe/DS pilot actions and receipts;
-  - plan section 9 "DAS acceptance updates its live triplet session";
-  - plan section 11 "connect native mail both ways through explicit DAS entries" and
-    "registered recipe/DS pilot actions".
-
-The workflow stays as today:
-  1. The viewer writes mail.
-  2. The user runs DAS Check Mail (home.roi_mailbox).
-  3. DAS applies the mail to obs.
-  4. The user decides whether to save or overwrite.
-  Thresholds keep the same pattern (home.threshold_updates). At cutover, the DAS
-  viewer-build entry points at the new builder.
-
-Mail format: your choice, but take the cheapest route that keeps that workflow.
-  - Default: keep DAS's current reader and write what it reads (zero DAS change):
-      - folder: the project mailbox, resolved as IFA._resolve_roi_mailbox_dir does
-        (project config roi_mailbox_dir, else <project_root>/_roi_mailbox);
-      - name: ifa_roi_patch_<UTC yyyymmddThhmmssmmmZ>_<writer id>.csv;
-          the unique name avoids the old next-number race;
-          IFA._roi_mailbox_sort_key sorts non-numeric suffixes after numbered files,
-          lexically, so the timestamp keeps time order;
-      - content: UTF-8 header column,index,label; exactly one column per file; exact
-        obs index; text label; last row wins (IFA._apply_roi_mailbox_csv_to_obs);
-      - semantics: what the old viewer sent for a save. Match its encoding of
-        blank/unset; don't invent new semantics.
-  - If the viewer genuinely needs more (several columns per file, typed values),
-    changing the DAS mail reader is allowed. Keep it a small reader change behind
-    the same Check Mail action and the same user decision, not a new DAS workflow.
-Thresholds: write an update CSV that support.study_thresholds.read_study_threshold_csv
-reads, into the viewer's own folder or the mailbox (or as a download). The user
-imports it through home.threshold_updates. The viewer does not write
-resources/studythresholds.csv itself, as the old helper's /study_threshold route did;
-it writes only to the mailbox and its own files.
-
-Writers: the folder grant (atomic createWritable) for humans, the download fallback
-(same file), and the Python writer for agents (temp + rename).
-
-The viewer's own files are unchanged by this: the record store, sessions, pins and
-built table/geometry/image chunks stay as designed. Mail to DAS is an EXPORT of
-materialized values. New DAS columns reach the viewer by a table-only rebuild
-(viewer.columns), which already exists.
-
-This removes work: the two-way native mail contract, presence, DAS acceptance
-receipts and their tests. Keep mail output to one writer function per format, with
-golden files checked against DAS's actual reader.
+Suggested emphasis, loosely: the engine necessities to reach something the user can
+open and test:
+  - drawing the tissue with channels and annotation layers;
+  - capture/read for agents;
+  - a minimal overview;
+  - then ROI and threshold at roughly their old behaviour;
+  - mail out.
+Anything from my earlier reviews that doesn't serve that can wait. Use your judgement.
