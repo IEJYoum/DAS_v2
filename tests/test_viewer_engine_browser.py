@@ -25,7 +25,7 @@ class BrowserCoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             sources = "".join('<script src="' + (ENGINE / name).as_uri() + '"></script>'
-                              for name in ("contracts.js", "records.js", "columns.js", "geometry.js", "query.js", "commands.js"))
+                              for name in ("contracts.js", "files.js", "records.js", "columns.js", "geometry.js", "query.js", "render.js", "view.js", "commands.js"))
             payload = json.dumps(data, ensure_ascii=False, allow_nan=False)
             input_script = "const INPUT = JSON.parse(" + json.dumps(payload, ensure_ascii=False).replace("</", "<\\/") + ");\n"
             (root / "probe.js").write_text(input_script + """
@@ -166,8 +166,8 @@ class BrowserCoreTests(unittest.TestCase):
  check((await engine.do('cells.patch',patch,{operation:'fork'})).ok, 'Deliberate fork failed');
  const ambiguous = await engine.do('cells.label',{column:first.result.column,changes:{A_2:'new'}},{operation:'ambiguous'});
  check(!ambiguous.ok, 'Ambiguous stable ID silently chose a branch');
- const dirty = DASV.createSession(INPUT.context, {snapshot:{contract:'dasv.session',version:2,
-   dataset:INPUT.context.dataset,cell_index_rev:INPUT.context.cell_index_rev,committed:[],pending:INPUT.records,history:[],next:0,selections:[]},
+ const dirty = DASV.createSession(INPUT.context, {snapshot:{contract:'dasv.session',version:3,
+   dataset:INPUT.context.dataset,cell_index_rev:INPUT.context.cell_index_rev,committed:[],pending:INPUT.records,history:[],next:0,selections:[],view:{panels:[],columns:1}},
    publish:async records => ({status:'written',ids:records.map(r=>r.id)})});
  check((await dirty.do('cells.label',{column:'Healthy',value_type:'text',obs:['A_2'],value:'ok'},{operation:'healthy'})).ok, 'Quarantined pending blocked healthy edit');
  check((await dirty.do('store.save',{}, {operation:'save-healthy'})).ok && dirty.pending().length === 1, 'Save dropped quarantined pending');

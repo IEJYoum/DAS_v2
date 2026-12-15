@@ -2,7 +2,7 @@ Fresh viewer engine - final implementation plan / internal review
 ================================================================
 Date: 2026-12-15
 Branch: codex/viewer-rework-v0
-Status: Core batches implemented; latest evidence in viewer_core_review_v5.txt.
+Status: Shared renderer/review app implemented; next review gate in viewer_render_review_v6.txt.
 Supersedes the drafts in _planning/_archive/viewer_engine_20261215/.
 
 0. Binding decisions and scope
@@ -394,9 +394,16 @@ Implemented: built column sources and sparse edit-over-built (review v5):
   - Make a selected-scene table build for BCC 015475ROI16 without TIFF discovery,
     image decoding, full-study generation or source-data writes.
 Real selected-scene tables and agent/save smoke now pass for BCC 015475ROI16.
-Next: geometry per-cell run access; only then renderer/capture/folder writer and
-an explicit combined asset/table producer. No cutover or source-array migration
-is implied by a successful table-only build.
+Implemented: geometry per-cell run/hit access without scene raster, a combined
+asset/table producer, tiled image pyramids, shared screen/capture native camera,
+view revision tokens, branch-safe annotation refresh and a disk-opened review app.
+Snapshots are version 3, including view definitions; no compatibility reader.
+Live headless readiness now uses CDP/websocket-client, not one-shot --dump-dom.
+Direct browser shared-store publication remains a genuine protocol review gate:
+getDirectoryHandle(create=true) is not exclusive mkdir; do not weaken the Python
+writer's ownership guarantee. Export/import through Python is implemented instead.
+See viewer_render_review_v6.txt before implementing browser writes or a helper.
+No cutover or source-array migration is implied by the review application.
 Keep these reviewable seams separate instead of hiding them inside renderer work.
 Then complete dataset preparation/LOD, shared panel renderer, agent capture and
 browser folder load/save in the minimal review app. Human performs the real grant

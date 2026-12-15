@@ -167,7 +167,7 @@ class QueryTests(unittest.TestCase):
             first = execute(request, store, bundle=bundle, session_path=session, browser=browser_tests.BROWSER)
             self.assertTrue(first["ok"], first)
             self.assertEqual(first["commands"][-1]["result"]["rows"], [{"value":"agent_checked", "count":1}])
-            self.assertEqual(first["snapshot"]["version"], 2)
+            self.assertEqual(first["snapshot"]["version"], 3)
             self.assertEqual(len(first["snapshot"]["selections"]), 1)
             loaded = load_store(store, data["context"])
             self.assertEqual(len(loaded["records"]), 4)

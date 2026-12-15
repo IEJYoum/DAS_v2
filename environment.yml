@@ -17,6 +17,7 @@ dependencies:
       - scikit-image
       - pillow
       - tifffile
+      - websocket-client>=1.8,<2  # headless viewer CDP transport; normal file permissions
       - tqdm
       - patsy
       - statsmodels

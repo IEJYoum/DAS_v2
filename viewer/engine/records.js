@@ -141,5 +141,10 @@
     if (hash !== envelope.sha256) throw new Error('record integrity check failed');
     return C.record(JSON.parse(envelope.payload), context, {allowExternal:true});
   }
-  V.records = {semanticKey, materialize, decode};
+  async function encode(record,context){
+    C.record(record,context,{allowExternal:true});
+    const payload=JSON.stringify(record);
+    return JSON.stringify({contract:'dasv.file',version:1,payload,sha256:await V.files.hash(payload)});
+  }
+  V.records = {semanticKey, materialize, decode,encode};
 })(window);

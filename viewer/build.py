@@ -32,6 +32,8 @@ def display_pixels(image, *, percentile=99.7):
     if not 0 < percentile <= 100:
         raise ValueError("percentile must be in (0,100]")
     scale = float(np.percentile(values, percentile))
+    if scale<=0:
+        scale=float(values.max())  # A rare positive signal must not disappear when the percentile is zero.
     if scale <= 0:
         return np.zeros(values.shape, dtype=np.uint8)
     return (np.clip(values / scale, 0, 1) * 255).astype(np.uint8)
@@ -84,7 +86,7 @@ def prepare_asset(source, kind, cache_root, *, verify_source=False):
         raise ValueError("unknown prepared asset kind")
     signature = source_signature(source, cache_root, verify=verify_source)
     dependencies = {"kind": kind, "source": signature["identity"], "version": 2,
-                    "settings": {"percentile": 99.7} if kind == "channel" else {"codec": "pixel-runs-zlib-u32le"}}
+                    "settings": {"percentile": 99.7,"zero_scale":"positive_max"} if kind == "channel" else {"codec": "pixel-runs-zlib-u32le"}}
     key = hashlib.sha256(json.dumps(dependencies, sort_keys=True).encode()).hexdigest()
     directory = Path(cache_root) / key
     artifact = directory / ("image.png" if kind == "channel" else "geometry.json")

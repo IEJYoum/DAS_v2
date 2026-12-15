@@ -8,6 +8,7 @@
     const engine = DASV.createSession(request.context, {
       records: request.records || [], snapshot: request.snapshot || null, errors: request.errors || [],
       columns:request.columns || [], columnRoot:request.column_root || document.baseURI,
+      scenes:request.scenes || {},
       publish: async records => {
         publications.push(records);
         return {status: 'publication_requested', ids: records.map(r => r.id)};
@@ -23,7 +24,7 @@
       if (!result.ok) break;
     }
     await engine.ready();
-    const result = {ok: commands.every(c => c.ok), commands, publications,
+    const result = {ok: commands.every(c => c.ok), commands, publications,captures:engine.captures(),
       snapshot: engine.snapshot(), read: engine.read(), inspect: engine.inspect()};
     status.textContent = JSON.stringify(result.read, null, 2);
     const output = document.createElement('pre'); output.id = 'DASV_RESULT';

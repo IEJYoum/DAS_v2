@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
   const V = root.DASV, C = V.contracts;
-  async function decode(geometry, {maxPixels = 100000000, maxRuns = 100000000} = {}) {
+  async function decodeRuns(geometry, {maxPixels = 100000000, maxRuns = 100000000} = {}) {
     C.fields(geometry, ['contract', 'version', 'codec', 'width', 'height', 'labels', 'offsets', 'bounds', 'run_count', 'data'], 'geometry');
     if (geometry.contract !== 'dasv.geometry' || geometry.version !== 1 || geometry.codec !== 'pixel-runs-zlib-u32le') {
       throw new Error('unsupported geometry contract/version/codec');
@@ -26,7 +26,7 @@
     if (length !== count * 12) throw new Error('compressed run length does not match declaration');
     const bytes = new Uint8Array(length); let cursor = 0;
     for (const chunk of chunks) {bytes.set(chunk, cursor); cursor += chunk.length;}
-    const view = new DataView(bytes.buffer), mask = new Uint32Array(width * height), bounds = [];
+    const view = new DataView(bytes.buffer), runs = new Uint32Array(count*3), bounds = [];
     for (let cell = 0; cell < labels.length; cell++) {
       let minX = width, minY = height, maxX = 0, maxY = 0, previous = null;
       for (let i = offsets[cell]; i < offsets[cell + 1]; i++) {
@@ -36,16 +36,45 @@
         }
         previous = [y, x0]; minX = Math.min(minX, x0); minY = Math.min(minY, y);
         maxX = Math.max(maxX, x1); maxY = Math.max(maxY, y + 1);
-        for (let x = x0; x < x1; x++) {
-          const pixel = y * width + x;
-          if (mask[pixel]) throw new Error('overlapping pixel runs');
-          mask[pixel] = labels[cell];
-        }
+        runs.set([y,x0,x1],i*3);
       }
       bounds.push([minX, minY, maxX, maxY]);
     }
     if (JSON.stringify(bounds) !== JSON.stringify(geometry.bounds)) throw new Error('cell bounds do not match runs');
-    return {width, height, labels: labels.slice(), mask, bounds};
+    const order=Uint32Array.from({length:count},(_,i)=>i);
+    order.sort((a,b)=>runs[a*3]-runs[b*3] || runs[a*3+1]-runs[b*3+1]);
+    for(let i=1;i<order.length;i++) {
+      const a=order[i-1]*3,b=order[i]*3;
+      if(runs[a]===runs[b] && runs[b+1]<runs[a+2]) throw new Error('overlapping pixel runs');
+    }
+    return {width,height,labels:labels.slice(),offsets:offsets.slice(),bounds,runs,order};
   }
-  V.geometry = {decode};
+  function cell(geometry,label) {
+    if(!Number.isInteger(label)) throw new Error('mask label must be an integer');
+    let low=0,high=geometry.labels.length;
+    while(low<high){const mid=(low+high)>>>1; if(geometry.labels[mid]<label) low=mid+1; else high=mid;}
+    if(geometry.labels[low]!==label) throw new Error('unknown mask label: '+label);
+    return {bounds:geometry.bounds[low].slice(),runs:geometry.runs.subarray(geometry.offsets[low]*3,geometry.offsets[low+1]*3)};
+  }
+  function hit(geometry,x,y) {
+    if(!Number.isFinite(x)||!Number.isFinite(y)) throw new Error('hit coordinates must be finite');
+    if(x<0||y<0||x>=geometry.width||y>=geometry.height) return 0;
+    x=Math.floor(x); y=Math.floor(y);
+    let low=0,high=geometry.order.length;
+    while(low<high){const mid=(low+high)>>>1,r=geometry.order[mid]*3; if(geometry.runs[r]<y||(geometry.runs[r]===y&&geometry.runs[r+1]<=x)) low=mid+1; else high=mid;}
+    if(!low) return 0;
+    const run=geometry.order[low-1],r=run*3;
+    if(geometry.runs[r]!==y||x>=geometry.runs[r+2]) return 0;
+    low=0; high=geometry.labels.length;
+    while(low<high){const mid=(low+high)>>>1; if(geometry.offsets[mid+1]<=run) low=mid+1; else high=mid;}
+    return geometry.labels[low];
+  }
+  async function decode(geometry,limits) {
+    const decoded=await decodeRuns(geometry,limits),mask=new Uint32Array(decoded.width*decoded.height);
+    for(let c=0;c<decoded.labels.length;c++) for(let i=decoded.offsets[c];i<decoded.offsets[c+1];i++) {
+      const [y,x0,x1]=decoded.runs.subarray(i*3,i*3+3); mask.fill(decoded.labels[c],y*decoded.width+x0,y*decoded.width+x1);
+    }
+    return {...decoded,mask};
+  }
+  V.geometry = {decode,decodeRuns,cell,hit};
 })(window);

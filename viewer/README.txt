@@ -1,6 +1,6 @@
 Fresh viewer core
 =================
-Not a replacement viewer UI yet. No old viewer/classifier imports or compatibility
+Review application, not the full overview/ROI/threshold product yet. No old viewer/classifier imports or compatibility
 reader. Existing DAS entry points and original viewer files are untouched.
 
 Implemented
@@ -14,11 +14,14 @@ Implemented
   Typed cell queries, pinned selections, seeded samples and bounded column/history reads.
   Explicit small-scene/channel/cell preparation and shared derivative cache.
   Read-only scene column chunks; lazy Float64/categorical reads and sparse edits over built sources.
+  Tiled channel LOD, lossless per-cell runs, shared native-camera screen/PNG renderer.
 
 Run focused tests from DAS_v2, in the DAS environment:
   python -m unittest discover -s tests -p "test_viewer_engine_*.py" -v
 Browser tests need Chrome/Chromium/Edge. Set DASV_BROWSER or pass --browser if it
 is not discovered. Missing browser skips browser tests; it is not a browser pass.
+Headless operation also needs websocket-client>=1.8,<2 (included in environment.yml).
+The disk-opened human page does not require that Python dependency.
 
 Run the supplied synthetic agent request, choosing explicit output locations:
   python -m viewer.pilot --bundle tests/fixtures/viewer_engine_bundle
@@ -85,10 +88,10 @@ Predicate terms are ANDed; operators: eq, in, gt/gte/lt/lte, missing, present.
 Use explicit "all" for all loaded scenes or all cells. No eval, string coercion,
 regex or implicit empty=all. missing includes absent/null; eq:null only matches
 explicit null. Zero, false and empty text are present. Ordered comparisons are numeric.
-Selections pin exact IDs and source revisions, persist with session version 2,
+Selections pin exact IDs and source revisions, persist with session version 3,
 and are not recomputed on restore. Changed source revisions or out-of-scope IDs
 block selection-based edits: select again. Superset rebuilds do not expand old pins.
-Old version-1 core snapshots are intentionally rejected; use a fresh session path.
+Old version-1/2 core snapshots are intentionally rejected; use a fresh session path.
 cells.forget {selection:"pick"} releases a pin, not records or edit history. Use a
 new selection operation ID if choosing again; retrying an old operation returns
 its historical receipt, not a new pin. Scene/all-cell order is indexed once per session.
@@ -112,8 +115,33 @@ and edit records, but CSV blanks cannot distinguish it. Types are explicit.
 Changed source revisions do not silently rebase edits. Missing old bases quarantine
 those edits until an explicit migration/reference is supplied. No compatibility reader.
 
+Rendering / Review App
+  python -m viewer.render_build --assets PREPARED_IMAGE_BUNDLE --tables TABLE_BUNDLE
+    --cache CACHE_DIR --out NEW_REVIEW_BUNDLE
+The exact dataset/scene/obs-row scope must match; no guessed joins. Packaging reads
+prepared assets, not original TIFFs. Open NEW_REVIEW_BUNDLE/index.html. Scene/channel
+controls include none, gain/color, categorical overlays, wheel zoom, drag pan,
+filter-based annotation and explicit pending-edit download. No direct shared-folder
+save is claimed. Publish its native export through:
+  python -m viewer.import_records --file EXPORT.json --bundle BUNDLE --store STORE
+The existing immutable Python writer owns publication; imports do not alter DAS obs.
+
+view.set {panels:[{id,scene,region:"full"|[x,y,w,h],size:[w,h],slots:[{channel,color,gain}],
+  overlay:null|{column,opacity,revision?,colors?:[{value,color}]}],columns:1}
+view.refresh follows the selected annotation branch; an ambiguous fork fails rather
+than selecting another. view.capture {panel:"all"|id,token?:exact_render_token} uses
+the same canvases as the human page. Captures are native-region/LOD/revision aware.
+Pass --capture-dir to the pilot (CLI defaults beside --out); PNGs are content-addressed,
+not stored in history/snapshots. Capture delivery failures do not discard save receipts.
+Snapshots restore view definitions, not external saves/imports. Camera padding is
+10 output pixels; the UI rescales pointer coordinates through the actual canvas
+rectangle. Exact CSS-pixel ROI padding is still a future ROI-adapter requirement.
+Out-of-image native coordinates remain valid for later tools.
+Optional explicit palettes support DAS/allcolors handoff. Defaults are deterministic,
+not a copy of the old viewer's palette. Numeric threshold overlays remain separate work.
+
 Not implemented or claimed
-  Tissue renderer, image LOD, capture/PNG pilot output, spatial selection tools,
+  ROI drawing/threshold applications, spatial selection tools,
   blinding, mail, app extension manifests, live follow, browser folder writer,
   complete real-data build adapter and production bundle loader.
   Command-log execution replay is deliberately not exposed. Sessions restore
@@ -136,15 +164,22 @@ Review limits / physical assumptions
   reads assume source bytes have not changed while all recorded stat facts remain
   identical. Source changes observed during hashing/decoding/build abort explicitly.
   Artifact integrity is checked on reuse; no hardlink or weaker verification added.
-  Pilot/tests share browser.run_html: explicit DOM result readiness, file capture,
-  per-launch profile, bounded shutdown of its own headless process. Browser exit
-  and inherited pipe EOF are not readiness. No larger timeout or command retry.
+  Pilot/tests share browser.run_html: loopback CDP reads the LIVE result element,
+  with an isolated per-launch profile and bounded shutdown. --dump-dom could freeze
+  an empty result before async sidecars completed, so it is no longer used. No larger
+  timeout or command retry, and no relaxed file/canvas security permissions.
   Pilot results include browser timing/exit diagnostics. Unreleased scratch locks
   warn explicitly, without masking a completed command or its original failure.
   Full scene geometry can be reused across selected cell sets. Loaded context and
   session selections still retain explicit IDs; source columns are columnar and not
   stored in snapshots. Materialization merges sparse changes at tips, not full data
   per revision. Full-study query costs, pin compaction and eviction need profiling.
-  Core bundle preparation currently emits full-resolution PNGs, not image LOD.
+  Base preparation caches full-resolution grayscale PNGs; render packaging builds
+  power-of-two pixel-block pyramids and hash-verified data-URL tile scripts. Thus
+  file:// canvases stay pixel-readable without a server. Tile cache: 96, geometry:
+  8, verified text sidecars: 128 completed entries. Source-column array eviction is
+  still deferred. Capture mosaics are bounded to 4096/16M pixels; batch PNG payloads
+  are capped at 96 MiB. Larger-study profiling is not implied by a one-scene smoke.
 
-See _planning/viewer_core_review_v5.txt for the latest review scope and evidence.
+See _planning/viewer_render_review_v6.txt for evidence and the browser-publication
+protocol decision requiring review before direct browser writes are implemented.

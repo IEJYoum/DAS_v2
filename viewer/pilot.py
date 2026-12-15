@@ -8,13 +8,17 @@ This first batch supports label/session/save operations, not image capture/mail.
 from __future__ import annotations
 
 import argparse
+import base64
+import io
+import hashlib
 import json
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from PIL import Image
 
-from support.filesystem_utils import atomic_write_json
+from support.filesystem_utils import atomic_write_json, atomic_write_with_retry
 from .browser import run_html
 from .contracts import text, validate_context
 from .columns import bases, validate_columns
@@ -56,7 +60,7 @@ def load_bundle(bundle):
     return index,path
 
 
-def _execute_session(request, store, *, bundle=None, session_path=None, browser=None, strict=False):
+def _execute_session(request, store, *, bundle=None, session_path=None, browser=None, strict=False,capture_dir=None):
     required = {"contract", "version", "commands"}
     if not isinstance(request, dict) or set(request) != required or request["contract"] != "dasv.pilot" or type(request["version"]) is not int or request["version"] != 1:
         raise ValueError("invalid pilot request contract")
@@ -72,6 +76,8 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
         text(command["operation"], "command operation", opaque=True)
         if "dryRun" in command and type(command["dryRun"]) is not bool:
             raise ValueError("dryRun must be boolean")
+    if capture_dir is None and any(c["name"]=='view.capture' and not c.get('dryRun') for c in request["commands"]):
+        raise ValueError("view.capture requires capture_dir")
     disk = load_store(store, context)
     diagnostics = list(disk["errors"])
     current = disk["records"]
@@ -95,6 +101,7 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
     # Do not deduplicate conflicting IDs before the browser can quarantine them.
     result = browser_request({**request, "context": context, "records": current,
                               "snapshot": snapshot, "errors": diagnostics,"columns":columns,
+                              "scenes":index["scenes"],
                               "column_root":index_path.as_uri()}, browser=browser)
     if "snapshot" not in result:
         return result
@@ -135,19 +142,43 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
     result["errors"] = diagnostics + result["saved_state"]["errors"]
     result["error_count"] = len(result["errors"])
     result["degraded"] = bool(result["errors"])
+    captures={}
+    for key,data in result.get("captures",{}).items():
+        try:
+            text(key,"capture",opaque=True)
+            if not isinstance(data,str) or not data.startswith('data:image/png;base64,'):
+                raise ValueError("invalid capture PNG envelope")
+            raw=base64.b64decode(data.split(',',1)[1],validate=True)
+            with Image.open(io.BytesIO(raw)) as image:
+                if image.format!='PNG' or max(image.size)>4096 or image.width*image.height>16777216:
+                    raise ValueError("invalid/oversized capture")
+                image.verify()
+            target=Path(capture_dir).resolve()/(hashlib.sha256(raw).hexdigest()+".png")
+            if target.exists() and target.read_bytes()!=raw:
+                raise ValueError('immutable capture artifact has different contents: '+str(target))
+            if not target.exists():atomic_write_with_retry(target,lambda p:Path(p).write_bytes(raw),retry_seconds=1,max_minutes=1,require_nonempty=True)
+            captures[key]=str(target)
+            for entry in state['history']:
+                if entry.get('result',{}).get('capture')==key:
+                    entry['result']['path']=str(target)
+        except (ValueError,OSError) as exc:
+            result['ok']=False
+            result['errors'].append({'capture':key,'error':str(exc)})
+    result["captures"]=captures
+    result['error_count']=len(result['errors']);result['degraded']=bool(result['errors'])
     if session_path:
         atomic_write_json(session_path, state)
     return result
 
 
-def execute(request, store, *, bundle=None, session_path=None, browser=None, strict=False):
+def execute(request, store, *, bundle=None, session_path=None, browser=None, strict=False,capture_dir=None):
     """One owner per mutable pilot snapshot; shared records remain lock-free.
 
     Refuse a competing process rather than overwrite its unsaved session state.
     Crash-left reservations require explicit recovery, never automatic stealing.
     """
     if session_path is None:
-        return _execute_session(request, store, bundle=bundle, browser=browser, strict=strict)
+        return _execute_session(request, store, bundle=bundle, browser=browser, strict=strict,capture_dir=capture_dir)
     path = Path(session_path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     reservation = path.with_name(path.name + ".busy")
@@ -156,7 +187,7 @@ def execute(request, store, *, bundle=None, session_path=None, browser=None, str
     except FileExistsError:
         raise ValueError("pilot session is busy or needs explicit recovery: " + str(path))
     try:
-        return _execute_session(request, store, bundle=bundle, session_path=path, browser=browser, strict=strict)
+        return _execute_session(request, store, bundle=bundle, session_path=path, browser=browser, strict=strict,capture_dir=capture_dir)
     finally:
         reservation.rmdir()
 
@@ -169,11 +200,13 @@ def main(argv=None):
     parser.add_argument("--out", required=True)
     parser.add_argument("--session")
     parser.add_argument("--browser")
+    parser.add_argument("--capture-dir")
     parser.add_argument("--strict", action="store_true", help="Fail on any store/lineage error instead of operating on healthy columns")
     args = parser.parse_args(argv)
     try:
         result = execute(json.loads(Path(args.request).read_text(encoding="utf-8")),
-                         args.store, bundle=args.bundle, session_path=args.session, browser=args.browser, strict=args.strict)
+                         args.store, bundle=args.bundle, session_path=args.session, browser=args.browser, strict=args.strict,
+                         capture_dir=args.capture_dir or str(Path(args.out).resolve().parent/'captures'))
     except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
         result = {"ok": False, "error": str(exc)}
     atomic_write_json(args.out, result)

@@ -1,60 +1,36 @@
-import subprocess
+import json
+import time
 import unittest
 from unittest import mock
 
-from viewer.browser import run_html
+from viewer.browser import _rpc,run_html
 
 
 class TransportTests(unittest.TestCase):
-    def test_output_uses_files_not_inherited_pipe_eof_and_has_strict_results(self):
-        def launch(command, **kwargs):
-            self.assertNotEqual(kwargs["stdout"], subprocess.PIPE)
-            self.assertNotEqual(kwargs["stderr"], subprocess.PIPE)
-            self.assertNotIn("--allow-file-access-from-files", command)
-            kwargs["stdout"].write(b'<pre id="RESULT">{&quot;ok&quot;:true}</pre>')
-            kwargs["stdout"].flush()
-            return mock.Mock(returncode=0, poll=mock.Mock(return_value=0))
-        with mock.patch("viewer.browser.find_browser", return_value="browser"), mock.patch("viewer.browser.subprocess.Popen", side_effect=launch):
-            self.assertEqual(run_html(__file__, "RESULT"), {"ok":True})
+    def test_rpc_ignores_events_and_pins_response_id(self):
+        connection=mock.Mock();connection.recv.side_effect=[json.dumps({'method':'event'}),json.dumps({'id':7,'result':{'ok':True}})]
+        self.assertEqual(_rpc(connection,7,'Runtime.evaluate',{},time.monotonic()+2),{'ok':True})
+        self.assertEqual(json.loads(connection.send.call_args.args[0])['id'],7)
 
-    def test_timeout_is_not_a_retry_and_reports_the_exit_seam(self):
-        process = mock.Mock(returncode=None, poll=mock.Mock(return_value=None))
-        with mock.patch("viewer.browser.find_browser", return_value="browser"), mock.patch("viewer.browser.subprocess.Popen", return_value=process) as launch:
-            with self.assertRaisesRegex(RuntimeError, '"phase": "result"'):
-                run_html(__file__, "RESULT", timeout=0.01)
-        self.assertEqual(launch.call_count, 1)
-        process.kill.assert_called_once()
+    def test_rpc_does_not_turn_protocol_errors_into_success(self):
+        connection=mock.Mock();connection.recv.return_value=json.dumps({'id':1,'error':{'message':'failed'}})
+        with self.assertRaisesRegex(RuntimeError,'DevTools command failed'):_rpc(connection,1,'Runtime.evaluate',{},time.monotonic()+2)
 
-    def test_nonzero_exit_does_not_claim_a_successful_result(self):
-        def launch(command, **kwargs):
-            kwargs["stdout"].write(b'<pre id="RESULT">{}</pre>')
-            kwargs["stdout"].flush()
-            return mock.Mock(returncode=9, poll=mock.Mock(return_value=9))
-        with mock.patch("viewer.browser.find_browser", return_value="browser"), mock.patch("viewer.browser.subprocess.Popen", side_effect=launch):
-            with self.assertRaisesRegex(RuntimeError, '"returncode": 9'):
-                run_html(__file__, "RESULT")
+    def test_live_result_waits_past_empty_initial_element_without_replaying_commands(self):
+        process=mock.Mock(returncode=0,poll=mock.Mock(return_value=0));connection=mock.Mock()
+        responses=[{'result':{'value':''}},{'result':{'value':'{"ok":true}'}}]
+        with mock.patch('viewer.browser.find_browser',return_value='browser'),mock.patch('viewer.browser.subprocess.Popen',return_value=process) as launch,\
+             mock.patch('viewer.browser._connect_page',return_value=connection),mock.patch('viewer.browser._rpc',side_effect=responses) as rpc:
+            report={};self.assertEqual(run_html(__file__,'RESULT',diagnostics=report),{'ok':True})
+        self.assertEqual(launch.call_count,1);self.assertEqual(rpc.call_count,2);self.assertEqual(report['transport'],'cdp')
+        args=launch.call_args.args[0];self.assertNotIn('--allow-file-access-from-files',args);self.assertNotIn('--dump-dom',args)
 
-    def test_exit_without_marker_fails_without_waiting_for_timeout(self):
-        process = mock.Mock(returncode=0, poll=mock.Mock(return_value=0))
-        with mock.patch("viewer.browser.find_browser", return_value="browser"), mock.patch("viewer.browser.subprocess.Popen", return_value=process):
-            with self.assertRaisesRegex(RuntimeError, '"output_bytes": 0'):
-                run_html(__file__, "RESULT")
-
-    def test_complete_result_does_not_wait_for_background_browser_lifetime(self):
-        process = mock.Mock(returncode=None, poll=mock.Mock(return_value=None))
-        process.wait.side_effect = [subprocess.TimeoutExpired("browser", 2), None]
-        def launch(command, **kwargs):
-            kwargs["stdout"].write(b'<pre id="RESULT">{}</pre>')
-            kwargs["stdout"].flush()
-            return process
-        diagnostics = {}
-        with mock.patch("viewer.browser.find_browser", return_value="browser"), mock.patch("viewer.browser.subprocess.Popen", side_effect=launch) as launch_mock:
-            self.assertEqual(run_html(__file__, "RESULT", diagnostics=diagnostics), {})
-        self.assertEqual(launch_mock.call_count, 1)
-        self.assertTrue(diagnostics["terminated_after_result"])
-        self.assertEqual(diagnostics["phase"], "complete")
-        process.kill.assert_called_once()
+    def test_actual_work_timeout_is_reported_not_retried(self):
+        process=mock.Mock(returncode=0,poll=mock.Mock(return_value=0))
+        with mock.patch('viewer.browser.find_browser',return_value='browser'),mock.patch('viewer.browser.subprocess.Popen',return_value=process) as launch,\
+             mock.patch('viewer.browser._connect_page',return_value=mock.Mock()),mock.patch('viewer.browser._rpc',return_value={'result':{'value':''}}):
+            with self.assertRaisesRegex(RuntimeError,'deadline'):run_html(__file__,'RESULT',timeout=.01)
+        self.assertEqual(launch.call_count,1)
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__=='__main__':unittest.main()

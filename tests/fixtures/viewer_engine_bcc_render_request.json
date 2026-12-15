@@ -1,0 +1,9 @@
+{
+  "contract":"dasv.pilot","version":1,
+  "commands":[
+    {"name":"view.set","operation":"bcc-overview-view","args":{"columns":1,"panels":[{"id":"overview","scene":"015475ROI16","region":"full","size":[512,512],"slots":[{"channel":"DSDNA","color":"#0000ff","gain":1},{"channel":"CD45","color":"#ff0000","gain":1},{"channel":"PANCK","color":"#00ff00","gain":1},{"channel":null,"color":"#ffffff","gain":1}],"overlay":{"column":"predicted_class","opacity":0.35}}]}},
+    {"name":"view.capture","operation":"bcc-overview","args":{"panel":"all"}},
+    {"name":"view.set","operation":"bcc-zoom-view","args":{"columns":1,"panels":[{"id":"zoom","scene":"015475ROI16","region":[2200,2500,700,700],"size":[768,768],"slots":[{"channel":"DSDNA","color":"#0000ff","gain":1},{"channel":"CD45","color":"#ff0000","gain":1},{"channel":"PANCK","color":"#00ff00","gain":1}],"overlay":{"column":"predicted_class","opacity":0.45}}]}},
+    {"name":"view.capture","operation":"bcc-zoom","args":{"panel":"zoom"}}
+  ]
+}

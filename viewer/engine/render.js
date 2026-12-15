@@ -1,0 +1,130 @@
+(function(root){
+  'use strict';
+  const V=root.DASV,C=V.contracts;
+  function camera(region,size,padding=10){
+    if(!Array.isArray(region)||region.length!==4||region.some(v=>!Number.isFinite(v))||region[2]<=0||region[3]<=0||
+      !Array.isArray(size)||size.length!==2||size.some(v=>!Number.isInteger(v)||v<=padding*2||v>4096)||size[0]*size[1]>16777216) throw new Error('invalid native region/output size');
+    const scale=Math.min((size[0]-padding*2)/region[2],(size[1]-padding*2)/region[3]);
+    const x=(size[0]-region[2]*scale)/2-region[0]*scale,y=(size[1]-region[3]*scale)/2-region[1]*scale;
+    if(![scale,x,y,region[0]+region[2],region[1]+region[3]].every(Number.isFinite)||scale<=0) throw new Error('camera transform is not finite');
+    return {scale,x,y,toScene:(a,b)=>[(a-x)/scale,(b-y)/scale],toScreen:(a,b)=>[a*scale+x,b*scale+y]};
+  }
+  function color(value){
+    if(typeof value!=='string'||!/^#[0-9a-fA-F]{6}$/.test(value)) throw new Error('color must be #RRGGBB');
+    return [1,3,5].map(i=>parseInt(value.slice(i,i+2),16));
+  }
+  function create(context,scenes,baseURL=document.baseURI){
+    const pyramids=new Map(),tiles=new Map(),geometries=new Map();
+    async function data(ref){return JSON.parse(await V.files.read(ref,baseURL));}
+    async function geometry(scene){
+      if(!geometries.has(scene)) geometries.set(scene,(async()=>{
+        const raw=await data(scenes[scene].geometry),decoded=await V.geometry.decodeRuns(raw);
+        if(decoded.width!==scenes[scene].size[0]||decoded.height!==scenes[scene].size[1]) throw new Error('scene geometry grid mismatch: '+scene);
+        return decoded;
+      })());
+      try{const result=await geometries.get(scene);while(geometries.size>8)geometries.delete(geometries.keys().next().value);return result;}catch(e){geometries.delete(scene);throw e;}
+    }
+    async function pyramid(ref){
+      if(!pyramids.has(ref.sha256)) pyramids.set(ref.sha256,(async()=>{
+        const result=await data(ref);
+        C.fields(result,['contract','version','size','tile_size','levels'],'pyramid');
+        if(result.contract!=='dasv.pyramid'||result.version!==1||!Number.isInteger(result.tile_size)||result.tile_size<16||result.tile_size>1024||
+          !Array.isArray(result.size)||result.size.length!==2||result.size.some(n=>!Number.isInteger(n)||n<=0)||!Array.isArray(result.levels)||!result.levels.length) throw new Error('invalid image pyramid');
+        result.levels.forEach((level,i)=>{
+          C.fields(level,['scale','size','tiles'],'pyramid level');
+          if(level.scale!==2**i||!C.equal(level.size,result.size.map(n=>Math.ceil(n/level.scale)))||!Array.isArray(level.tiles)||
+            level.tiles.length!==Math.ceil(level.size[0]/result.tile_size)*Math.ceil(level.size[1]/result.tile_size)||level.tiles.some(k=>typeof k!=='string'||!/^[0-9a-f]{64}$/.test(k))) throw new Error('invalid pyramid level');
+        });return result;
+      })());
+      try{return await pyramids.get(ref.sha256);}catch(e){pyramids.delete(ref.sha256);throw e;}
+    }
+    async function tile(key){
+      if(!tiles.has(key)) tiles.set(key,(async()=>{
+        const value=await data({path:'assets/'+key+'.js',sha256:key});
+        C.fields(value,['contract','version','size','data'],'tile');
+        if(value.contract!=='dasv.tile'||value.version!==1||!Array.isArray(value.size)||value.size.length!==2||value.size.some(v=>!Number.isInteger(v)||v<1||v>1024)||typeof value.data!=='string'||!value.data.startsWith('data:image/png;base64,')) throw new Error('invalid image tile');
+        const image=new Image();image.src=value.data;await image.decode();
+        if(!C.equal([image.naturalWidth,image.naturalHeight],value.size)) throw new Error('tile grid mismatch');
+        return image;
+      })());
+      try{const result=await tiles.get(key);while(tiles.size>96)tiles.delete(tiles.keys().next().value);return result;}catch(e){tiles.delete(key);throw e;}
+    }
+    function validate(panel){
+      C.fields(panel,['id','scene','region','size','slots','overlay'],'panel');C.text(panel.id,'panel ID',true);
+      if(!C.own(context.scenes,panel.scene)||!scenes[panel.scene]?.channels) throw new Error('scene has no prepared visual assets: '+panel.scene);
+      const region=panel.region==='full'?[0,0,...scenes[panel.scene].size]:panel.region;
+      camera(region,panel.size);
+      if(!Array.isArray(panel.slots)||panel.slots.length>4) throw new Error('panel requires at most four channel slots');
+      const seen=new Set();
+      for(const slot of panel.slots){
+        C.fields(slot,['channel','color','gain'],'channel slot');color(slot.color);
+        if(!Number.isFinite(slot.gain)||slot.gain<0||slot.gain>100) throw new Error('gain must be finite in 0-100');
+        if(slot.channel!==null){if(!C.own(scenes[panel.scene].channels,slot.channel)||seen.has(slot.channel)) throw new Error('unknown/duplicate channel in '+panel.scene+': '+slot.channel);seen.add(slot.channel);}
+      }
+      if(panel.overlay!==null){
+        const fields=['column','opacity'];for(const key of ['revision','colors'])if(C.own(panel.overlay,key))fields.push(key);
+        C.fields(panel.overlay,fields,'overlay');C.text(panel.overlay.column,'overlay column');
+        if(C.own(panel.overlay,'revision')) C.text(panel.overlay.revision,'overlay revision',true);
+        if(C.own(panel.overlay,'colors')){
+          if(!Array.isArray(panel.overlay.colors))throw new Error('overlay colors must be an array');const seen=new Set();
+          for(const entry of panel.overlay.colors){C.fields(entry,['value','color'],'palette entry');if(!['string','boolean'].includes(typeof entry.value)||seen.has(entry.value))throw new Error('invalid/duplicate palette value');seen.add(entry.value);color(entry.color);}
+        }
+        if(!Number.isFinite(panel.overlay.opacity)||panel.overlay.opacity<0||panel.overlay.opacity>1) throw new Error('invalid overlay opacity');
+      }
+      return {...structuredClone(panel),region:region.slice()};
+    }
+    async function renderPanel(panel,styles){
+      const spec=validate(panel),scene=scenes[spec.scene],transform=camera(spec.region,spec.size);
+      const canvas=document.createElement('canvas');[canvas.width,canvas.height]=spec.size;
+      const target=canvas.getContext('2d',{willReadFrequently:true}),buffer=new Float32Array(canvas.width*canvas.height*3);
+      const layer=document.createElement('canvas');layer.width=canvas.width;layer.height=canvas.height;
+      const ctx=layer.getContext('2d',{willReadFrequently:true}),levels=[];let tileCount=0;
+      for(const slot of spec.slots){
+        if(slot.channel===null||slot.gain===0) continue;
+        const image=await pyramid(scene.channels[slot.channel]);
+        if(!C.equal(image.size,scene.size)) throw new Error('channel/scene grid mismatch');
+        const level=image.levels.filter(l=>l.scale<=1/transform.scale).at(-1)||image.levels[0];
+        levels.push({channel:slot.channel,scale:level.scale});
+        ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);ctx.save();
+        ctx.setTransform(transform.scale,0,0,transform.scale,transform.x,transform.y);
+        ctx.beginPath();ctx.rect(...spec.region);ctx.clip();ctx.beginPath();ctx.rect(0,0,...scene.size);ctx.clip();
+        const [x,y,w,h]=spec.region,s=image.tile_size*level.scale,nx=Math.ceil(level.size[0]/image.tile_size),ny=Math.ceil(level.size[1]/image.tile_size);
+        for(let ty=Math.max(0,Math.floor(y/s));ty<Math.min(ny,Math.ceil((y+h)/s));ty++) for(let tx=Math.max(0,Math.floor(x/s));tx<Math.min(nx,Math.ceil((x+w)/s));tx++){
+          const bitmap=await tile(level.tiles[ty*nx+tx]);
+          ctx.drawImage(bitmap,tx*s,ty*s,bitmap.width*level.scale,bitmap.height*level.scale);tileCount++;
+        }
+        ctx.restore();const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data,rgb=color(slot.color);
+        for(let i=0;i<buffer.length/3;i++){const value=Math.min(255,pixels[i*4]*slot.gain);for(let c=0;c<3;c++) buffer[i*3+c]+=value*rgb[c]/255;}
+      }
+      const output=target.createImageData(canvas.width,canvas.height);
+      for(let i=0;i<buffer.length/3;i++){for(let c=0;c<3;c++) output.data[i*4+c]=Math.min(255,Math.round(buffer[i*3+c]));output.data[i*4+3]=255;}
+      target.putImageData(output,0,0);
+      let visibleCells=0;const legend=new Map();
+      if(spec.overlay!==null){
+        const mask=await geometry(spec.scene);
+        target.save();target.setTransform(transform.scale,0,0,transform.scale,transform.x,transform.y);
+        target.beginPath();target.rect(...spec.region);target.clip();target.globalAlpha=spec.overlay.opacity;
+        for(const style of styles){
+          target.fillStyle=style.color;
+          const cell=V.geometry.cell(mask,style.label),runs=cell.runs,b=cell.bounds,[x,y,w,h]=spec.region;
+          if(b[2]<=x||b[0]>=x+w||b[3]<=y||b[1]>=y+h)continue;
+          let counted=false;
+          for(let i=0;i<runs.length;i+=3) if(runs[i]+1>y&&runs[i]<y+h&&runs[i+2]>x&&runs[i+1]<x+w){
+            if(!counted){visibleCells++;counted=true;const entry=legend.get(style.value)||{value:style.value,color:style.color,count:0};entry.count++;legend.set(style.value,entry);}target.fillRect(runs[i+1],runs[i],runs[i+2]-runs[i+1],1);
+          }
+        }
+        target.restore();
+      }
+      return {canvas,meta:{panel:spec.id,scene:spec.scene,region:spec.region,size:spec.size,lod:levels,tiles:tileCount,cells:visibleCells,styles:styles.length,overlay:spec.overlay,
+        channels:spec.slots.map(slot=>({...slot,provenance:slot.channel===null?null:scene.channels[slot.channel]})),legend:Array.from(legend.values()).sort((a,b)=>C.compare(String(a.value),String(b.value)))}};
+    }
+    return {validate,renderPanel,geometry,stats:()=>({tiles:tiles.size,tile_limit:96,pyramids:pyramids.size,geometries:geometries.size,geometry_limit:8})};
+  }
+  function categoryColor(value){
+    let hash=2166136261;for(const char of JSON.stringify(value))hash=Math.imul(hash^char.codePointAt(0),16777619)>>>0;
+    const hue=hash/0x100000000,light=.6,saturation=.72,q=light+saturation-light*saturation,p=2*light-q;
+    const component=offset=>{const t=(hue+offset+1)%1;return t<1/6?p+(q-p)*6*t:t<.5?q:t<2/3?p+(q-p)*(2/3-t)*6:p;};
+    return '#'+[1/3,0,-1/3].map(offset=>Math.round(component(offset)*255).toString(16).padStart(2,'0')).join('');
+  }
+  V.render={create,camera,color,categoryColor};
+})(window);

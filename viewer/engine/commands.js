@@ -2,15 +2,15 @@
   'use strict';
   const V = root.DASV, C = V.contracts;
   const copy = x => structuredClone(x);
-  function create(context, {records = [], snapshot = null, publish = null, errors = [], columns = [], columnRoot = document.baseURI} = {}) {
+  function create(context, {records = [], snapshot = null, publish = null, errors = [], columns = [], columnRoot = document.baseURI, scenes = {}} = {}) {
     C.context(context); context = copy(context);
     const rows = V.query.index(context);
     const built=V.columns.create(context,copy(columns),{baseURL:columnRoot});
     let committed = copy(records), pending = [], history = [], next = 0, queue = Promise.resolve();
     const selections = new Map();
     if (snapshot !== null) {
-      C.fields(snapshot, ['contract', 'version', 'dataset', 'cell_index_rev', 'committed', 'pending', 'history', 'next', 'selections'], 'session');
-      if (snapshot.contract !== 'dasv.session' || snapshot.version !== 2 || snapshot.dataset !== context.dataset ||
+      C.fields(snapshot, ['contract', 'version', 'dataset', 'cell_index_rev', 'committed', 'pending', 'history', 'next', 'selections','view'], 'session');
+      if (snapshot.contract !== 'dasv.session' || snapshot.version !== 3 || snapshot.dataset !== context.dataset ||
           typeof snapshot.cell_index_rev !== 'string') throw new Error('incompatible session snapshot');
       if (!Array.isArray(snapshot.committed) || !Array.isArray(snapshot.pending) || !Array.isArray(snapshot.history) ||
           !Number.isSafeInteger(snapshot.next) || snapshot.next < 0) throw new Error('invalid session snapshot');
@@ -31,6 +31,8 @@
     V.records.materialize(committed.concat(pending), context,{bases:built.bases});
     const registry = new Map(), publicationRequested = new Set();
     const state = () => V.records.materialize(committed.concat(pending), context,{bases:built.bases});
+    const visual=V.view.create(context,copy(scenes),built,state,()=>committed.concat(pending),snapshot===null?null:snapshot.view,columnRoot);
+    const canRender=Object.values(scenes).some(scene=>scene.geometry&&typeof scene.geometry==='object'&&scene.channels);
     const api = {};
     api.command = (name, def) => {
       C.text(name, 'command');
@@ -79,8 +81,8 @@
       queue = queue.then(run, run); return queue;
     };
     api.ready = () => queue;
-    api.snapshot = () => copy({contract: 'dasv.session', version: 2, dataset: context.dataset,
-      cell_index_rev: context.cell_index_rev, committed, pending, history, next, selections:Array.from(selections.values())});
+    api.snapshot = () => copy({contract: 'dasv.session', version: 3, dataset: context.dataset,
+      cell_index_rev: context.cell_index_rev, committed, pending, history, next, selections:Array.from(selections.values()),view:visual.snapshot()});
     api.pending = () => copy(pending);
     api.read = (args = {}) => {
       if (!C.dictionary(args) || Object.keys(args).some(k => !['offset', 'limit'].includes(k))) throw new Error('unknown read options');
@@ -93,10 +95,10 @@
             values_are:column.base===null?'column':'overrides',
             count: pairs.length, offset, limit, next_offset: offset + limit < pairs.length ? offset + limit : null};
         }), selections:Array.from(selections.values(), pin => copy(V.query.selectionSummary(pin, rows, materialized.columns, offset, limit))),
-        built:built.stats(), history: copy(history.slice(-limit)), history_count: history.length,
+        built:built.stats(),view:visual.read(), history: copy(history.slice(-limit)), history_count: history.length,
         history_truncated: history.length > limit, errors: copy(errors.concat(materialized.errors))};
     };
-    api.inspect = () => ({api: 1, capabilities: {records: true, session: true, select: true, column_queries: true, built_columns:true, render: false, capture: false, mail: false,
+    api.inspect = () => ({api: 1, capabilities: {records: true, session: true, select: true, column_queries: true, built_columns:true, render: canRender, capture: canRender, mail: false,
       publish: typeof publish === 'function'}, errors: copy(errors.concat(state().errors)),
       commands: Array.from(registry, ([name, def]) => ({name, args: copy(def.schema), required: copy(def.required || def.args), help: def.help, example: copy(def.example)}))});
     const firstScene = Object.keys(context.scenes)[0], firstObs = context.scenes[firstScene][0];
@@ -112,6 +114,27 @@
     const previewEdit = r => ({column:r.column, parent:r.parent, revision:r.id,
       affected:Object.keys(r.changes).length, scope:r.scope});
     const stageEdit = r => {pending.push(r); return {status:'staged', ...previewEdit(r), record:r.id};};
+    api.canvas=id=>visual.canvas(id);
+    api.captures=()=>visual.captures();
+    api.command('view.set',{
+      args:['panels','columns'],help:'Render explicit native regions, channel slots and categorical overlays. All panels must succeed before replacing the view.',
+      schema:{panels:'1-64 {id,scene,region:full|[x,y,w,h],size:[w,h],slots:[{channel:null|name,color:#RRGGBB,gain:0..100}],overlay:null|{column,opacity,revision?,colors?:[{value,color}]}}',columns:'grid columns 1-8'},
+      example:{panels:[{id:'main',scene:firstScene,region:'full',size:[256,256],slots:[],overlay:null}],columns:1},
+      validate:a=>{if(!canRender) throw new Error('bundle has no packaged visual assets');return visual.validate(a);},
+      preview:a=>({panels:a.panels.length,size:[a.width,a.height]}),run:a=>visual.render({panels:a.panels,columns:a.columns})
+    });
+    api.command('view.refresh',{
+      args:[],schema:{},example:{},help:'Refresh the current view from its exact annotation branches; never retarget to an unrelated fork.',
+      validate:()=>{const v=visual.snapshot();visual.validate(v);return v;},preview:v=>({panels:v.panels.length}),run:v=>visual.render(v)
+    });
+    api.command('view.capture',{
+      args:['panel','token'],required:['panel'],schema:{panel:'panel ID or all for mosaic',token:'optional exact current render token'},
+      example:{panel:'all'},help:'Capture the same panel canvases used on screen. Bitmap payload is separate from session/history.',
+      validate:(a,operation)=>{if(!canRender) throw new Error('bundle has no packaged visual assets');return {args:a,operation};},
+      preview:r=>{const read=visual.read();if(!read.ready||read.stale|| (C.own(r.args,'token')&&r.args.token!==read.token)) throw new Error('capture requires a current rendered view');
+        if(r.args.panel!=='all'&&!read.panels.some(p=>p.panel===r.args.panel)) throw new Error('unknown capture panel');return {token:read.token};},
+      run:r=>visual.capture(r.args,r.operation)
+    });
     api.command('cells.select', {
       args:['scope', 'predicate', 'sample'], required:['scope', 'predicate'],
       help:'Pin matching loaded IDs and source revisions. Predicate terms are ANDed. Empty matches never mean all.',

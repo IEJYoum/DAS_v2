@@ -81,7 +81,21 @@ def unpack_runs(geometry, *, max_pixels=100_000_000, max_runs=100_000_000):
     if any(not isinstance(box, list) or len(box) != 4 or any(type(v) is not int for v in box)
            for box in geometry["bounds"]):
         raise ValueError("cell bounds must be integer arrays")
+    if len(runs)>1:
+        ordered=runs[np.lexsort((runs[:,1],runs[:,0]))]
+        if np.any((ordered[1:,0]==ordered[:-1,0]) & (ordered[1:,1]<ordered[:-1,2])):
+            raise ValueError("overlapping pixel runs")
     return runs
+
+
+def cell_runs(geometry, runs, label):
+    """Use one validated unpack_runs result for many cells; no scene raster."""
+    if type(label) is not int:
+        raise ValueError("mask label must be an integer")
+    position=int(np.searchsorted(geometry["labels"],label))
+    if position>=len(geometry["labels"]) or geometry["labels"][position]!=label:
+        raise ValueError("unknown mask label: "+str(label))
+    return runs[geometry["offsets"][position]:geometry["offsets"][position+1]]
 
 
 def decode_mask(geometry, **limits):
@@ -89,7 +103,5 @@ def decode_mask(geometry, **limits):
     mask = np.zeros((geometry["height"], geometry["width"]), dtype=np.uint32)
     for label, start, stop in zip(geometry["labels"], geometry["offsets"], geometry["offsets"][1:]):
         for y, x0, x1 in runs[start:stop]:
-            if mask[y, x0:x1].any():
-                raise ValueError("overlapping pixel runs")
             mask[y, x0:x1] = label
     return mask

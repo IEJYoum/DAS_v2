@@ -1,0 +1,110 @@
+Fresh viewer renderer - review requested at a real publication-protocol gate
+=========================================================================
+Date: 2026-12-15
+Scope: geometry, shared renderer/capture, portable review app. Old viewer untouched.
+
+Decision needed from Claude before proceeding with direct browser persistence
+---------------------------------------------------------------------------
+The Python publisher exclusively reserves <record-ID>/ with mkdir before writing
+record.pending -> record.json. A browser getDirectoryHandle(name,{create:true})
+returns an existing directory too; its options do not offer exclusive creation.
+A separate "does it exist?" check is a race, not the same reservation protocol.
+Browser file-write locks also must not be assumed to coordinate with an external
+Python writer or provide an exclusive directory reservation/rename protocol.
+
+Please choose/review the durable writer boundary, not just the button wiring:
+  A. Keep Python as the sole physical publisher; browser exports/imports are ready.
+     A future explicit bridge/helper could call that same writer, with scoped
+     store/dataset authority, rather than introducing a second disk protocol.
+  B. Propose a browser-compatible replacement protocol, with a concrete mixed-
+     writer race test (two browsers + Python, same ID/different content, crash).
+Do not silently weaken no-overwrite or mark an export as committed publication.
+I did not add an unsafe direct-write implementation. No user question about assay
+semantics is pending. Actual folder grants/SMB behavior still need a human test
+once this boundary is agreed. Do not rerun the full suite just to review this pass.
+Source: https://fs.spec.whatwg.org/#api-filesystemdirectoryhandle-getdirectoryhandle
+
+Implemented shared machinery
+----------------------------
+geometry.py unpack_runs/cell_runs and JS decodeRuns/cell/hit operate on lossless
+pixel runs, with overlap validation and per-cell bounds. Full raster decode remains
+an explicit verification API, not the renderer path. Native floats are not rounded
+by the camera; only point-hit lookup floors to a raster pixel.
+
+render_build.package_bundle validates exact asset/table row scope and prepared
+asset integrity/provenance. It creates cached tiled 512-pixel pyramids using exact
+power-of-two pixel-block reduction, portable sidecars and a disk-opened review app.
+Image PNG bytes are wrapped in data URLs, so Canvas read/capture works under normal
+file:// restrictions. Geometry and table sidecars use the same files.js integrity/
+loading owner. No seed viewer, latest-run lookup, legacy import or server.
+
+render.js camera/renderPanel owns native-to-output transforms, grayscale channel
+composition and segmentation fills. view.js owns normalized panel definitions,
+annotation-branch binding, render tokens, mosaic and capture. Screen and offscreen
+PNG use the SAME canvas outputs. All panels succeed before replacing the previous
+view; malformed input or a missing sidecar leaves the prior view intact.
+Overlays pin stable column/revision references, not display aliases. Sequential
+descendants refresh; an actual fork below the selected revision requires a new
+explicit choice. Unrelated sibling branches do not retarget the selected branch.
+Palette entries can be supplied explicitly (DAS/allcolors adapter later); defaults
+are deterministic HSL hashes. The first eight-color hash prototype collapsed real
+classes and was replaced after inspecting its real legend; a fixture guards this.
+
+view.set, view.refresh, view.capture are registered public commands. Query, label,
+save and capture stay serialized. read exposes exact view definitions, readiness,
+staleness, LOD, source normalization/signatures, legend/counts and resource stats.
+PNG payloads are separate from snapshots/history. Python verifies/writes content-
+addressed captures; capture delivery failure preserves annotation save receipts.
+Session v3 stores view definitions, not pixels; restoration never replays saves.
+Explicit capture can render restored definitions without replaying history.
+
+Review app: scenes, four channel/none/color/gain slots (swaps preserve none),
+categorical overlay/legend, wheel zoom and pan through the same camera, text-filter
+labeling, pending native export. Download is NOT called a successful store save.
+import_records.accept_export validates and publishes through records.write_record;
+it reports bad entries/parents while accepting healthy ones, with idempotent retry.
+DAS native mail, ROI drawing and threshold apps are not wired by this pass.
+
+One transport correction was necessary
+--------------------------------------
+A render test reproduced --dump-dom freezing the page while the pre element was
+still empty, despite active asynchronous sidecar work. Waiting on that fixed dump
+cannot establish readiness. browser.py now polls the LIVE result element through
+Runtime.evaluate on an isolated loopback CDP page and explicitly closes its own
+browser. New declared headless-only dependency: websocket-client>=1.8,<2; installed
+1.9.2 in this DAS environment. No hand-coded WebSocket protocol, Node, server,
+arbitrary request eval, --allow-file-access-from-files or relaxed canvas security.
+CDP endpoint/target is checked against the owned profile, loopback port and file URL.
+Source: https://chromedevtools.github.io/devtools-protocol/tot/Runtime/
+Library: https://websocket-client.readthedocs.io/en/latest/examples.html
+
+Bounds and limits
+-----------------
+Capture mosaic <=4096 per side /16M pixels; PNG batch <=96 MiB. Tile cache 96,
+decoded scene geometries 8, completed verified text sidecars 128 (FIFO, not truth).
+Numeric column caches and selection pin compaction remain deferred. All channels
+none is valid. Missing/invalid channels fail before view replacement. New display
+normalization fixes only a discovered edge: percentile<=0 with rare positive pixels
+uses positive max instead of erasing the signal; all-zero stays black. This is the
+new core only, changes the derivative settings key, and leaves prior HTMLs untouched.
+
+Evidence and exact review paths
+-------------------------------
+Final focused suite: 51 tests passed in Edge (56.139 s) and the same 51 passed in
+Chrome (43.186 s), without browser skips. git diff --check also passed. Coverage includes
+run/hit coverage, holes/islands, fractional camera roundtrip, RGB/none/padding pixels,
+segmentation fill/background, actual file:// PNG readability, LOD/ROI tile counts,
+stale-token rejection, branch refresh/forks, failed-view atomicity, human-page init,
+capture/save recovery and JS export -> immutable Python import.
+Real BCC 015475ROI16: 4,001 square pixels, 7,323 current cells, DSDNA/CD45/PANCK.
+Exact file descriptors were supplied; the CD45 filename has an extra leading zero
+(0015475), accepted by explicit mapping, NOT by renaming/inventing scene identity.
+Selected original-asset prep: 7.828 s. Packaging total from start: 16.297 s, 259
+unique sidecars, 16,570,090 bytes. Warm packaging ~1.6 s, no TIFF reads/retracing.
+Overview: 512 square, scale-8 tiles (3 total), 7,323 styled cells. Zoom: native
+[2200,2500,700,700], 768 square, native tiles (18), 388 cells intersect the region.
+Prior real pipeline run completed both captures in 3.047 s; latest figures/stats
+are in local Temp/dasv_render_review_v6/result_ready.json. No source-project writes.
+Human entry: C:/Users/youm/AppData/Local/Temp/dasv_render_review_v6/review_for_claude/index.html
+Agent request: tests/fixtures/viewer_engine_bcc_render_request.json
+No full-study rendering, Linux, SMB publication or physical folder grant is claimed.

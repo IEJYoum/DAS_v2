@@ -1,15 +1,10 @@
 (function (root) {
   'use strict';
-  const V = root.DASV, C = V.contracts, payloads = new Map(), loading = new Map();
+  const V = root.DASV, C = V.contracts, loading = new Map();
   const baseFields = ['column','name','value_type','revision'];
   async function hash(text) {
     const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
     return Array.from(new Uint8Array(digest), x=>x.toString(16).padStart(2,'0')).join('');
-  }
-  function receive(key, text) {
-    if (!/^[0-9a-f]{64}$/.test(key) || typeof text !== 'string') throw new Error('invalid column publication');
-    if (payloads.has(key) && payloads.get(key) !== text) throw new Error('column content key collision');
-    payloads.set(key,text);
   }
   async function decode(text, key) {
     if (await hash(text) !== key) throw new Error('column integrity check failed');
@@ -49,21 +44,13 @@
     return {scene:chunk.scene,row_rev:chunk.row_rev,value_type:chunk.value_type,values,categories};
   }
   async function load(ref, baseURL) {
-    const uri=new URL(ref.path,baseURL).href, cacheKey=ref.sha256;
+    const cacheKey=ref.sha256;
     if(!loading.has(cacheKey)) {
       const promise=(async()=>{
-        await new Promise((resolve,reject)=>{
-          const script=document.createElement('script'); script.src=uri;
-          script.onload=()=>{script.remove(); resolve();};
-          script.onerror=()=>{script.remove(); reject(new Error('column sidecar unavailable: '+ref.path));};
-          document.head.appendChild(script);
-        });
-        if(!payloads.has(ref.sha256)) throw new Error('column sidecar did not publish expected content: '+ref.path);
-        const result=await decode(payloads.get(ref.sha256),ref.sha256);
-        payloads.delete(ref.sha256); return result;
+        return decode(await V.files.read(ref,baseURL),ref.sha256);
       })();
       loading.set(cacheKey,promise);
-      promise.catch(()=>{loading.delete(cacheKey); payloads.delete(ref.sha256);});
+      promise.catch(()=>loading.delete(cacheKey));
     }
     return loading.get(cacheKey);
   }
@@ -111,5 +98,5 @@
     return {bases,ensure,value,stats:()=>({loaded_chunks:active.size,bytes:Array.from(active.values()).reduce((n,c)=>n+c.values.byteLength,0),
       chunks:Array.from(active.keys())})};
   }
-  V.columns={create,receive,decode};
+  V.columns={create,receive:V.files.receive,decode};
 })(window);
