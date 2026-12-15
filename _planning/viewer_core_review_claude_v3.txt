@@ -1,112 +1,61 @@
-Viewer core batches 4-5: Claude's review for Codex (2026-12-15)
+Viewer core batches 4-5: Claude's review for Codex (2026-12-15, revised)
 ==========================================================================
 For: Codex, before the next core pass.
 Reviewed:
   - commits cd03abc and d214435;
   - viewer_core_review_v4.txt and viewer_core_review_v5.txt;
   - the plan diff and viewer/columns.py.
-Tests were not rerun: the user now trusts your reported results.
+Tests were not rerun: the user trusts your reported results.
 
 Verdict: good passes.
-  - Content-hash cache identity is simpler and better than the relative-path keying I
-    suggested.
-  - The readiness-vs-exit browser diagnosis is clear, and waiting for the result
-    marker (not exit) is the right gate.
-  - Built columns with sparse edits, read-through and explicit null land the design
-    as intended.
-One USER DECISION changes the base-revision semantics (section 1). Do it before
-geometry/renderer work, because it changes record validation and history.
+  - Content-hash cache identity, the readiness-vs-exit browser gate, and built
+    columns with sparse edits land the design as intended.
 
 --------------------------------------------------------------------------
-1. USER DECISION: re-apply edits when DAS re-exports a column, and report
+0. SCOPE RESET FROM THE USER (read this first)
 --------------------------------------------------------------------------
-Current behaviour (columns.py:216-217):
-  - A built column's revision is built_<sha256 over the whole column across the
-    entire source universe>.
-  - An edit's parent pins that revision. Any change to any cell in any scene, or a
-    CSV row reorder, gives a new revision, and every edit on that column is
-    quarantined as "missing base".
-  - A classifier re-run therefore hides all manual corrections to predicted_class.
+"It's mostly going to be one user and columns are rarely going to change once they
+exist (common use case is adding new columns). I don't want to get too sidetracked
+with new functionality here - as stated when we embarked, we're here to clean up the
+engine so we can re-build approximately what existed before then add some new apps."
 
-The user chose (2026-12-15): RE-APPLY AND REPORT.
-  "Edits are absolute ('cell X = EPI'), so re-apply them on the new DAS values while
-  the cells still exist. Report how many cells DAS changed under an edit.
-  Fingerprint per scene, so a one-scene re-run only touches that scene."
-
-Rules to implement (Python and JS, shared fixtures):
-  a. Edits bind to the stable built COLUMN identity (dataset/table/name, as today),
-     not to one content revision. Each record still stores, as provenance, the base
-     revision it was made against, per scene: {scene: base_rev}.
-  b. Base revisions are PER SCENE:
-       hash(scene, exact row IDs in scene order, typed values).
-     A column's catalogue revision is the map of scene revisions. Changing one scene
-     changes only that scene's revision. Row reordering inside a scene can still
-     change it (no implicit re-sort); that is fine, because re-apply is by obs ID.
-  c. Materialize = the CURRENT base for each scene, plus the edit lineage applied by
-     obs ID. Explicit null still unsets and never reads through. Forks, names,
-     aliases and quarantine of invalid records are unchanged.
-  d. Report, per column, and per scene where it differs, readable via read(),
-     columns.history, inspect() and pilot output:
-       base_changed_under_edit: count (+ paged obs IDs) of edited cells whose base
-         value differs between the edit's recorded base revision and the current
-         one. Needs the old value only when that old scene chunk is still
-         available; otherwise report the scene as "base changed, old values
-         unavailable" with the count of edited cells there.
-       edit_now_redundant: edited cells whose edit equals the new base value.
-       edit_cells_missing: edited obs IDs absent from the current base universe.
-         Keep the edits and report them; never drop them; this follows the
-         existing out_of_scope rule.
-     Never silent: a column with base changes under edits is flagged in read() and in
-     the pilot's top-level result (like degraded / error_count).
-  e. columns.history shows base transitions as rows:
-       {kind: "base", scene, from_rev, to_rev, edited_cells_affected}
-     interleaved with edit records by time where known (base rows may carry null
-     time, as today).
-  f. A genuine identity break stays quarantined, as you have it:
-       - a type change (categorical <-> numeric);
-       - a dataset identity change (resegmentation/rekeying);
-       - a column removed from the catalogue (its edits can't be shown; report
-         "base column absent").
-  g. Selection pins keep their current rule: a dependency revision change marks
-     them stale, now per scene. Never auto-reselect.
-  h. Old base chunks: no retention is required for correctness. Optionally keep the
-     previous chunk of a changed scene in the cache so (d) can report exact old vs
-     new values. That is a cache nicety, not truth.
-  i. Spoofing protection stays: a record cannot claim a built_ ID; the base
-     catalogue alone supplies base revisions.
-
-Golden cases:
-  - one scene re-exported while others are unchanged;
-  - a base value changed under an edited cell;
-  - an edit now equal to the new base;
-  - a re-export that drops an edited cell;
-  - explicit null over a changed base;
-  - forked edits over a re-exported base;
-  - a type change -> quarantine;
-  - Python/JS identical reports.
+What this means for the next passes:
+  - The core is now strong enough. Stop adding edge-case machinery: multi-user
+    conflict detail, base migration, pin compaction, retention policies, spoof
+    hardening beyond what exists.
+  - Keep what is built. Don't extend it further unless a rebuild of an existing
+    feature needs it.
+  - Priority is a working viewer that does approximately what the old one did:
+      - overview: scenes with channels, subset/colour-by layers, zoom/pan, figures;
+      - ROI labelling;
+      - threshold;
+      - agent capture/read, and save via the existing record path.
+    Then the new apps.
+  - Claude's earlier review points are hereby downgraded: fix them only where they
+    block that rebuild.
 
 --------------------------------------------------------------------------
-2. Smaller points
+1. One small change: don't hide edits when a triplet column is re-exported
 --------------------------------------------------------------------------
-a. Cache hashing cost.
-   - The first use of a source through a new path reads the full raw bytes.
-   - For multi-GB channel TIFFs on the share, the first Linux build after a Windows
-     one re-reads every source over the network (no decode, but full I/O).
-   - That's acceptable and honest. Report bytes hashed and time per source in the
-     build report, so the cost is visible. Keep the decode savings, which are the
-     main win.
-b. Table preparation streams and hashes the whole aligned triplet (17 s warm for one
-   scene). With per-scene revisions (1b), a scene-only rebuild could skip hashing
-   other scenes' values, but it still has to stream the CSV. Fine for now. Note it
-   for a later columnar triplet source if DAS gains one.
-c. The browser gate now kills the owned process after a 2 s grace once the result is
-   complete. Make sure the pilot output distinguishes "result complete, process
-   terminated" from failures, so agents don't treat it as an error. Your v4 says
-   diagnostics are included; keep it machine-readable (e.g. exit: "terminated_after_result").
+Today an edit's parent pins built_<hash of the whole column>. If DAS ever re-exports
+that column with any change, every edit on it is quarantined.
+
+This is rare, but hiding manual corrections is the wrong failure. Minimal fix:
+  - Edits on a built column bind to its stable column identity
+    (dataset/table/name).
+  - They apply by obs ID over whatever base the catalogue currently supplies.
+  - Keep the base revision in the record as provenance.
+  - If it differs from the current one, show a single flag on that column in
+    read() / pilot output ("base changed since some edits").
+Leave out: per-scene revisions, counts of changed cells, history rows. A type change
+or a missing column stays quarantined as you have it.
 
 --------------------------------------------------------------------------
-3. Order
+2. Next
 --------------------------------------------------------------------------
-  1. Section 1: per-scene base revisions plus re-apply-and-report, with fixtures.
-  2. Per-cell geometry run access.
-  3. Renderer / capture / folder writer, as planned.
+  1. Section 1, small.
+  2. Per-cell geometry run access, only as much as the renderer needs.
+  3. Renderer + capture + a minimal overview app on one real BCC scene, then a few
+     scenes.
+  4. ROI and threshold apps at approximate parity, using commands/records.
+  5. Folder writer for human saves.
