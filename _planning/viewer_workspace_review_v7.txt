@@ -4,9 +4,13 @@ Viewer workspaces / practical v2 review
 
 Direction
 ---------
-Python remains the physical record publisher. Direct browser filesystem writes
-are deferred, not a blocker or an invitation to redesign record publication.
-The previous v6 protocol warning still applies IF a second writer is proposed.
+Python currently remains the physical record publisher. Claude's v4 render notes
+arrived during this pass (commit d9553be), and are included in this branch. Direct
+browser saving is still required; export/import is a bridge, not its replacement.
+Next persistence pass should implement one shared flat-file format for Python and
+the browser, per that review, with explicit retry/content checks. Do not claim an
+exclusive-create guarantee from browser check-then-create. No heavier race framework
+is requested. This work did not block the ROI/threshold workspaces implemented here.
 No old viewer, classifier, IFA, controller or shared project/config edits/imports.
 
 Implemented
@@ -64,10 +68,15 @@ Real BCC 015475ROI16, 7,323 loaded cells, existing cached DSDNA/CD45/PANCK asset
   Numeric probability threshold 0.5 matched 2,801 cells in the whole scene; histogram
   and pinned selection agreed. This is a probability demo, not a stain cutoff.
   ROI/threshold captures succeeded in the same 3.359-second headless browser run.
-  No source-project writes. No all-study performance or Linux/SMB claims.
+  The smoke wrote only TEMP artifacts. The shared review output below was then
+  added beside das_triplet; source triplet/TIFF files were not changed. No all-study
+  performance, Linux rendering or browser SMB-save claims.
 
-Human entry:
-C:/Users/youm/AppData/Local/Temp/dasv_workspace_review_v7/review_final/index.html
+Stable human entry (the complete portable bundle, not pointers into TEMP):
+Z:/Multiplex_IHC_studies/Isaac_Youm/CLASSIFIER_PROJECT/runs/
+tree_inhouse_v3_bcc_test_20261207_213831_780492/viewer_v2_review/index.html
+Opened successfully from that network folder: one panel, 7,323 styled cells, no
+initialization error. This checks reading the shared bundle, not browser writes.
 It contains predicted_class, prob_inh3_root_v1_EPI and DAPI_X, not all assay markers.
 Request: tests/fixtures/viewer_engine_bcc_workspace_request.json
 Receipts/images/CSV: local Temp/dasv_workspace_review_v7/ (not committed data).
@@ -78,7 +87,8 @@ Human: try drawing edge ROIs, changing channels while focused, previewing probab
 thresholds, exporting/reopening annotations, and distinct per-scene threshold values.
 Claude: check that polygon/highlight/import contracts preserve simple ownership.
 Review threshold semantics explicitly: >=, whole loaded scene, below/missing untouched.
-No need to redesign the Python writer or repeat a full-study build to review this.
+No full-study build is necessary to review this. Browser saving remains the next
+persistence task, not something this export-only UI already fulfills.
 
 After that: selected multi-scene/larger-scene profiling and explicit DAS launch/
 table-refresh adapter using existing source/config machinery. Keep figure discovery

@@ -399,10 +399,10 @@ asset/table producer, tiled image pyramids, shared screen/capture native camera,
 view revision tokens, branch-safe annotation refresh and a disk-opened review app.
 Snapshots are version 3, including view definitions; no compatibility reader.
 Live headless readiness now uses CDP/websocket-client, not one-shot --dump-dom.
-Direct browser shared-store publication is deferred, not a blocker for a usable
-viewer. Python remains the physical writer; browser export/import is explicit.
-Do not mistake getDirectoryHandle(create=true) for exclusive mkdir. Review a new
-writer boundary only if direct browser writes become necessary.
+Python currently remains the physical writer; browser export/import is explicit.
+Claude v4 confirms direct browser saving is required, not replaced by this bridge.
+Next persistence pass should unify Python/browser flat-file publication and explicit
+retry/content checks, without mistaking browser check-then-create for exclusivity.
 No cutover or source-array migration is implied by the review application.
 Keep these reviewable seams separate instead of hiding them inside renderer work.
 ROI polygons now select mask centroids through cells.select, then reuse existing
@@ -413,8 +413,9 @@ DAS reader without changing DAS. The adapter also serves agents via viewer.mail.
 Human review of these workspaces precedes cutover; physical folder grants are no
 longer a prerequisite for testing. Run selected scenes, not a routine full rebuild.
 
-Next: real-user workspace review, selected multi-scene/large-scene profiling, then
-an explicit DAS launch/table-refresh adapter. Reuse current sources/config owners.
+Next: real-user workspace review and direct browser saves (Claude v4), selected
+multi-scene/large-scene profiling, then an explicit DAS launch/table-refresh adapter.
+Reuse current sources/config owners.
 Mail-in/live follow/independent windows are later integration work, not separate
 engines. Figures remain outside the spatial cell-selection owner.
 
