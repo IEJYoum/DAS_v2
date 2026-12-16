@@ -1,0 +1,111 @@
+Viewer agent round-trip: friction and priorities
+===============================================
+2026-12-16. Actual BCC run, not just a synthetic smoke.
+Evidence: <BCC run>/viewer_agent_checks/roundtrip_20261216/verification.json
+
+Outcome
+-------
+No human click or permission dialog was needed for the agent round-trip.
+The refreshed human-facing Main/Threshold apps also loaded successfully.
+018268ROI12: 28,437 cells. Demo cutoffs CD45 > 0.1 and PANCK > 0.1.
+Both numeric cutoffs reached resources/studythresholds.csv.
+Both native columns reached the standard mailbox and normal DAS recipe reader.
+All 56,874 saved +/- labels match the source measurements at exact indexes.
+A separate one-scene triplet was saved; original source file sizes/mtimes stayed
+unchanged. This is an operability test, not validation of biological gates.
+
+Measured execution
+------------------
+One pilot batch: 8.7 s browser time, including counts, two label records,
+publication, four-panel rendering and capture. Its CDP output was 4.46 MB.
+DAS recipe: 37.2 s, including loading the full 456,730-cell triplet and saving
+the requested 28,437-cell scene. No image generation or TIFF discovery.
+Actual UI captures: Main 9.8 s; CD45 threshold 6.5 s; PANCK threshold 5.8 s.
+These are individual local/shared-drive observations, not scalability claims.
+
+What was already made shorter
+-----------------------------
+Reuse home.analysis repeat_column=slide_scene and an exact key ending in !.
+This saves one core through the existing loop without ifp.pick, an extra subset
+project or an extra intermediate triplet.
+The saved reusable recipe now uses folder=das_triplet and a relative save
+prefix, rather than repeating the long run path. These relative forms were
+execution-tested on the small integration fixture and structurally checked for
+the real project. The real completed run retains its original absolute-path
+recipe snapshot; it was not rerun just to shorten the source recipe.
+The bundle and native store come from project config/bundle metadata.
+Full evidence remains on disk; count summaries need not expose the snapshot.
+
+Highest-value remaining friction
+--------------------------------
+1. Cutoffs are entered twice: pilot thresholds.apply and the numeric CSV recipe.
+   Verification caught any disagreement here, but ordinary agents should not
+   have to maintain two copies. Prefer one explicit cutoff request driving the
+   existing save/apply/mail owners and returning their separate receipts.
+   Do not add another threshold matrix, registry or general workflow language.
+
+2. The operation still spans a pilot request, two mail sends and a DAS recipe.
+   A narrow recipe adapter for an explicit pilot request + mail columns could
+   remove manual orchestration while retaining the existing engine and mailbox.
+   Keep partial-success receipts; do not hide these operations behind a generic
+   macro that claims everything succeeded after only one part completed.
+   No simultaneous browser/Python CSV save was attempted. Their cross-client
+   write coordination remains unresolved; do not infer concurrency safety here.
+
+3. Numeric thresholds are baked into viewer bootstrap metadata. Writing the
+   canonical CSV later does not automatically update that snapshot. I performed
+   a second code/metadata-only refresh so the actual threshold apps open at 0.1.
+   Better: after a folder grant, read/reload the canonical CSV and retain only
+   genuinely unsaved local edits. A file change should not require republishing
+   otherwise unchanged viewer code. Ungranted portable viewers need an explicit
+   snapshot/fallback, not an unauthorized filesystem fetch.
+
+4. Project owner versus triplet source remains an important ordering constraint.
+   Loading das_triplet adopts it as DAS's current folder. Mail was still found
+   through the inherited roi_mailbox_dir key. Numeric save ran before that load,
+   in its owning project. Make these contexts explicit rather than adding
+   fallback path guesses. The owner check correctly rejects the wrong project.
+   This proves annotation acceptance and CSV publication, not the SAM/gating
+   route. Consumers hard-coding data_folder/resources may still look under the
+   adopted child folder; their project ownership needs explicit alignment.
+
+Interpretation and UI
+---------------------
+5. Threshold plots have no numeric tick labels; units/source meaning is not
+   prominent near the plot. Add ticks, a cutoff label and the measurement-unit
+   caption. These data are per-ROI normalized means, NOT raw TIFF intensity.
+   Comparing gates with model-predicted classes is not independent validation.
+
+6. At 1500x1050 the scatter/histogram uses most of the top viewport and the
+   core image extends below it. A side-by-side or fit-to-viewport mode would
+   make threshold adjustment and spatial inspection much easier.
+
+7. Main app capture accepts --scene but the Main app still starts at All.
+   The scene flag controls editor focus, not the Main group's default. Make this
+   distinction explicit or support a real initial view filter.
+   Threshold X/Y currently follow channel-slot order; an explicit marker input
+   would avoid swapping channels merely to choose a screenshot's X variable.
+
+8. Canvas captures omit panel titles, units and legends. The four-panel image
+   is useful only with its companion explanation: rows CD45 then PANCK, left
+   signal, right positive labels green/negative dark gray. Add optional captions
+   and legends to capture composition, not into image/geometry data.
+
+9. --summary is compact for counts, but view.set and view.capture still repeat
+   extensive panel/provenance metadata. A true brief projection should print
+   status/counts/tokens/artifact paths, leaving expanded payloads in --out.
+
+10. GUI permission grants were not tested with a real user-picked directory.
+    Agent operations used the explicit Python filesystem publisher. UI captures
+    were launched with saved records, not a simulated browser permission grant.
+    Humans opening the viewer must grant their project folder and reload saved
+    annotations; another running GUI session was not silently mutated.
+
+Changes made in this pass
+-------------------------
+Added viewer.refresh, using the same write_runtime owner as normal packaging.
+It backs up the small runtime and config, refreshes code/metadata only, and
+does not read source TIFFs or copy/rebuild assets/columns/figures.
+Refresh is explicit, not transactional across all files; reload after completion
+and retain the backup/report for recovery. Existing review viewer was untouched.
+No palette redesign, new polling service or legacy-menu cutover was attempted.

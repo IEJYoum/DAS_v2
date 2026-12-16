@@ -37,6 +37,24 @@ function memoryFS(){
 
 
 class ProjectBuildTests(unittest.TestCase):
+    def test_runtime_refresh_is_offline_backed_up_and_keeps_all_data_files(self):
+        from viewer.refresh import refresh
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);built,_=fixture(root)
+            index=built['index'];out=Path(built['out'])
+            index['project']={'root':str(root),'annotation_store':str(root/'store'),'thresholds_relative':'study_thresholds.csv','measurements':{}}
+            (out/'index.json').write_text(json.dumps(index))
+            files={p:p.read_bytes() for folder in ('assets','columns') for p in (out/folder).iterdir()}
+            for source in root.glob('*.tif'):source.unlink()
+            report=refresh(root,root/'backup',bundle=out)
+            self.assertEqual(report['source_images_read'],0)
+            self.assertTrue((root/'backup/index.json').is_file())
+            self.assertTrue((out/'threshold.html').is_file())
+            self.assertTrue((out/'project_io.js').is_file())
+            self.assertEqual(json.loads((out/'index.json').read_text())['project']['thresholds_relative'],'resources/studythresholds.csv')
+            self.assertTrue(all(p.read_bytes()==data for p,data in files.items()))
+            with self.assertRaisesRegex(ValueError,'fresh backup'):refresh(root,root/'backup',bundle=out)
+
     def test_explicit_old_bundle_keeps_its_dataset_and_store_after_defaults_change(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);old=root/'old';old.mkdir()

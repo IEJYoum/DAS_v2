@@ -131,3 +131,25 @@ lookup. For older builds, set that key through save_project_settings first.
 Save numeric thresholds while the recipe is still in their owning project,
 before a load that changes data_folder, or use viewer.thresholds --project with
 the explicit owner. Do not invent project identity from index prefixes.
+
+Runtime-only refresh
+--------------------
+To update generated code and project bindings without TIFF reads/discovery or
+asset rebuilding, use this bounded maintenance operation:
+
+    python -m viewer.refresh --project PROJECT --backup FRESH_BACKUP_FOLDER
+
+An optional --bundle chooses an older explicit viewer. Its dataset/store remain
+its own. The command backs up the small runtime/config and refuses an existing
+backup folder. Assets, table chunks and figure files are unchanged. Reload the
+page after success; the operation is not a transaction across every file, so
+retain the backup and refresh_report.json for recovery on an interrupted copy.
+It also refreshes the baked initial threshold matrix from the canonical CSV.
+This is a snapshot refresh, not live synchronization with subsequent CSV edits.
+
+For a one-scene annotated save, use home.analysis repeat_column=slide_scene with
+an exact key ending in !, then ifp.selection -> ifp.save. That reuses the normal
+group loop without creating a new subset project. Source folder/save-prefix
+paths can be relative when their owner is explicit: after loading das_triplet,
+legacy save prefixes are relative to that active folder. Avoid repeated long
+absolute paths, but do not assume every action has the same relative-path base.

@@ -400,10 +400,14 @@ class RecipeIntegrationTests(unittest.TestCase):
         save_project_settings(self.root,{'roi_mailbox_dir':str(mailbox)})
         nested=self.root/'das_triplet';nested.mkdir()
         for path in paths.values():shutil.copyfile(path,nested/path.name)
+        saved=self.root/'demo';saved.mkdir()
         payload={'name':'viewer_to_das','steps':[
             {'do':'home.viewer_thresholds','with':{'bundle':str(self.root/'bundle'),'values':values}},
-            {'do':'home.load_prepared_data','with':{'folder':str(nested),'stem':'recipe_fixture'}},
-            {'do':'home.roi_mailbox','with':{}}]}
+            {'do':'home.load_prepared_data','with':{'folder':'das_triplet','stem':'recipe_fixture'}},
+            {'do':'home.roi_mailbox','with':{}},
+            {'do':'home.analysis','with':{'repeat_column':'slide_scene','key_strings':['scene_A!']},'steps':[
+                {'do':'ifp.selection','with':{},'steps':[
+                    {'do':'ifp.save','with':{'filename':'../demo/threshold_demo'}}]}]}]}
         state=self.state();io.init_headless();run=controler.replay_recipe(state,payload)
         self.assertEqual(run.metadata['status'],'ok')
         thresholds=pd.read_csv(self.root/'resources/studythresholds.csv',index_col='Markers')
@@ -416,6 +420,10 @@ class RecipeIntegrationTests(unittest.TestCase):
         self.assertNotIn('thresh_MarkerA',pd.read_csv(paths['obs']).columns,'Import overwrote source triplet')
         self.assertNotIn('thresh_MarkerA',pd.read_csv(nested/paths['obs'].name).columns)
         self.assertEqual(len(list(mailbox.glob('*.csv'))),2,'Mail unexpectedly deleted')
+        saved_obs=pd.read_csv(saved/'threshold_demo_scene_A_obs.csv',index_col=0)
+        self.assertEqual(len(saved_obs),4)
+        self.assertEqual(set(saved_obs['slide_scene']),{'scene_A'})
+        self.assertIn('thresh_MarkerB',saved_obs.columns)
 
     def test_every_declared_menu_target_resolves(self):
         controler.load_legacy_ifa5()

@@ -1,0 +1,53 @@
+{
+  "name": "viewer_threshold_roundtrip_20261216",
+  "description": "Demonstration gates only: CD45/PANCK > 0.1 on 018268ROI12. Save numeric cutoffs, import exact-index annotation mail, then save one scene through existing repeat machinery. Never overwrite source triplets.",
+  "steps": [
+    {
+      "do": "home.viewer_thresholds",
+      "with": {
+        "values": {
+          "CD45": {
+            "018268ROI12": 0.1
+          },
+          "PANCK": {
+            "018268ROI12": 0.1
+          }
+        }
+      }
+    },
+    {
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "das_triplet",
+        "stem": "tree_inhouse_v3_bcc_test"
+      }
+    },
+    {
+      "do": "home.roi_mailbox",
+      "with": {}
+    },
+    {
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "slide_scene",
+        "key_strings": [
+          "018268ROI12!"
+        ]
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "with": {},
+          "steps": [
+            {
+              "do": "ifp.save",
+              "with": {
+                  "filename": "../viewer_agent_checks/roundtrip_20261216/DAS/agent_thresholds"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

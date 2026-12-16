@@ -133,22 +133,28 @@ def package_bundle(asset_bundle,*,table_bundle=None,cache_root,out,tile_size=512
         for raw in project.get('figures',[]):
             source=Path(raw);name=file_digest(source)+source.suffix.lower();shutil.copyfile(source,out/'figures'/name)
             index['figures'].append({'path':'figures/'+name,'title':source.stem,'source':str(source),'view_id':'all','subset_id':'all'})
-    atomic_write_json(out/"index.json",index)
-    script="window.DASV_BUNDLE=JSON.parse("+json.dumps(canonical(index),ensure_ascii=False).replace("</","<\\/")+");\n"
-    atomic_write_with_retry(out/"bundle.js",lambda p:write_lf(p,script),retry_seconds=1,max_minutes=1)
-    shutil.copytree(ROOT/"engine",out/"engine")
-    shutil.copyfile(ROOT/"apps/review.html",out/"index.html")
-    shutil.copyfile(ROOT/"apps/review.js",out/"review.js")
-    shutil.copyfile(ROOT/'apps/panels.js',out/'panels.js')
-    if project is not None:
-        for name in ('common.js','project_io.js','main.js','roi.js','threshold.js','apps.css'):shutil.copyfile(ROOT/'apps'/name,out/name)
-        shell=(ROOT/'apps/shell.html').read_text(encoding='utf-8')
-        for app,name in (('main','index.html'),('roi','roi.html'),('threshold','threshold.html')):
-            (out/name).write_text(shell.replace('__APP__',app),encoding='utf-8')
+    write_runtime(out,index)
     report={"scenes":len(scenes),"assets":len(files),"bytes":sum(p.stat().st_size for p in files.values()),
             "note":"Portable review app. No original TIFF read or geometry reconstruction during packaging."}
     atomic_write_json(out/"render_report.json",report)
     return {"index":index,"out":str(out.resolve()),"report":report}
+
+
+def write_runtime(out,index):
+    """Write only bundle metadata, app shells and engine code; never touch data assets."""
+    out=Path(out)
+    atomic_write_json(out/"index.json",index)
+    script="window.DASV_BUNDLE=JSON.parse("+json.dumps(canonical(index),ensure_ascii=False).replace("</","<\\/")+");\n"
+    atomic_write_with_retry(out/"bundle.js",lambda p:write_lf(p,script),retry_seconds=1,max_minutes=1)
+    shutil.copytree(ROOT/"engine",out/"engine",dirs_exist_ok=True)
+    shutil.copyfile(ROOT/"apps/review.html",out/"index.html")
+    shutil.copyfile(ROOT/"apps/review.js",out/"review.js")
+    shutil.copyfile(ROOT/'apps/panels.js',out/'panels.js')
+    if 'project' in index:
+        for name in ('common.js','project_io.js','main.js','roi.js','threshold.js','apps.css'):shutil.copyfile(ROOT/'apps'/name,out/name)
+        shell=(ROOT/'apps/shell.html').read_text(encoding='utf-8')
+        for app,name in (('main','index.html'),('roi','roi.html'),('threshold','threshold.html')):
+            (out/name).write_text(shell.replace('__APP__',app),encoding='utf-8')
 
 
 def main(argv=None):
