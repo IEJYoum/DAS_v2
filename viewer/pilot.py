@@ -25,6 +25,7 @@ from .browser import run_html
 from .contracts import text, validate_context
 from .columns import bases, validate_columns
 from .records import load_store, materialize, write_record
+from . import sessions as evidence
 
 ROOT = Path(__file__).resolve().parent
 
@@ -62,7 +63,7 @@ def load_bundle(bundle):
     return index,path
 
 
-def _execute_session(request, store, *, bundle=None, session_path=None, browser=None, strict=False,capture_dir=None,transcript_path=None):
+def _execute_session(request, store, *, bundle=None, session_path=None, browser=None, strict=False,capture_dir=None,transcript_path=None,freeze_store=False):
     required = {"contract", "version", "commands"}
     if not isinstance(request, dict) or set(request) != required or request["contract"] != "dasv.pilot" or type(request["version"]) is not int or request["version"] != 1:
         raise ValueError("invalid pilot request contract")
@@ -91,6 +92,10 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
         if (not isinstance(snapshot, dict) or not isinstance(snapshot.get("committed"), list)
                 or not isinstance(snapshot.get("pending"), list)):
             raise ValueError("invalid saved session")
+        if freeze_store:
+            ordered=lambda records:sorted(records,key=lambda r:r['id'])
+            if ordered(current)!=ordered(snapshot['committed']):
+                raise ValueError('Native store changed outside this session; start a fresh session. Existing pending edits are retained in session.json.')
         disk_ids = {r["id"] for r in current}
         missing = [r for r in snapshot["committed"] if not isinstance(r, dict) or r.get("id") not in disk_ids]
         if missing:
@@ -198,7 +203,7 @@ def write_transcript(path,transcript,state,disk_records):
             if final["ok"]:entry["summary"]={"status":outcome.get("status"),"ids":len(outcome.get("ids",[]))}
             else:entry["summary"]=None;entry["error"]=final.get("error") or "save did not complete: "+str(outcome.get("status"))
         if entry["name"]=="view.capture" and entry.get("summary") and isinstance(outcome.get("path"),str):
-            entry["summary"]["sha256"]=Path(outcome["path"]).stem
+            entry["summary"]["sha256"]=Path(outcome["path"].replace('\\','/')).stem
     known={record["id"]:record for record in disk_records}
     for record in state["committed"]+state["pending"]:known.setdefault(record["id"],record)
     still=[]
@@ -227,16 +232,8 @@ def execute(request, store, *, bundle=None, session_path=None, browser=None, str
     if session_path is None:
         return _execute_session(request, store, bundle=bundle, browser=browser, strict=strict,capture_dir=capture_dir,transcript_path=transcript_path)
     path = Path(session_path).resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    reservation = path.with_name(path.name + ".busy")
-    try:
-        reservation.mkdir()
-    except FileExistsError:
-        raise ValueError("pilot session is busy or needs explicit recovery: " + str(path))
-    try:
+    with evidence.reservation(path):
         return _execute_session(request, store, bundle=bundle, session_path=path, browser=browser, strict=strict,capture_dir=capture_dir,transcript_path=transcript_path)
-    finally:
-        reservation.rmdir()
 
 
 def main(argv=None):
@@ -247,33 +244,81 @@ def main(argv=None):
     parser.add_argument("--bundle")
     parser.add_argument("--store")
     parser.add_argument('--project')
-    parser.add_argument("--out", required=True)
+    parser.add_argument("--out")
     parser.add_argument("--session")
+    parser.add_argument('--session-dir',help='Continue an explicit folder/name under PROJECT/viewer_sessions; never chooses the latest session')
+    parser.add_argument('--label',help='Label for a fresh automatic project session')
     parser.add_argument("--browser")
     parser.add_argument("--capture-dir")
     parser.add_argument("--strict", action="store_true", help="Fail on any store/lineage error instead of operating on healthy columns")
     parser.add_argument('--summary', action='store_true', help='Print command results, not state/arguments. Full evidence is still written to --out.')
     args = parser.parse_args(argv)
+    result=None;folder=None;meta=None;written=False
     try:
         if bool(args.request)==bool(args.replay):raise ValueError('provide exactly one of --request or --replay')
+        manual=any((args.out,args.store,args.session,args.transcript,args.capture_dir))
+        managed=bool(args.project and args.request and (args.session_dir or not manual))
+        if args.session_dir and (not managed or manual):raise ValueError('--session-dir requires --project/--request and cannot mix with explicit output/store/session paths')
+        if args.label and (not managed or args.session_dir):raise ValueError('--label labels a fresh automatic project session')
+        pinned=None;replay_folder=None;replay_meta=None
+        if args.session_dir:
+            from support.project_config import select_project_path
+            project=select_project_path(args.project,'DAS project',must_exist=True,kind='directory')
+            folder,meta=evidence.locate(project,args.session_dir);pinned=(folder/meta['viewer']).resolve()
+        elif args.replay and args.project:
+            from support.project_config import select_project_path
+            project=select_project_path(args.project,'DAS project',must_exist=True,kind='directory')
+            transcript=select_project_path(args.replay,'transcript',must_exist=True,kind='file')
+            if transcript.name=='transcript.json' and transcript.parent.parent==project/'viewer_sessions':
+                replay_folder,replay_meta=evidence.locate(project,transcript.parent)
+                pinned=(replay_folder/replay_meta['viewer']).resolve()
         if args.project:
             from .project import project_locations
-            configured=project_locations(args.project,bundle=args.bundle)
+            configured=project_locations(args.project,bundle=args.bundle or pinned)
             args.bundle=args.bundle or str(configured['bundle']);args.store=args.store or str(configured['store'])
             index,_=load_bundle(args.bundle)
             if index['context']['dataset']!=configured['dataset']:raise ValueError('bundle differs from configured DAS dataset')
         if args.replay:
             if not args.bundle:raise ValueError('replay needs --bundle or --project')
-            result=replay(args.replay,bundle=args.bundle,browser=args.browser)
+            if not args.out:
+                if replay_folder is None:raise ValueError('external replay requires --out; automatic evidence paths require a managed project transcript')
+                from datetime import datetime,timezone
+                args.out=replay_folder/'results'/('replay_'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')+'.json')
+                with evidence.reservation(replay_folder/'session.json'):
+                    result=replay(args.replay,bundle=args.bundle,browser=args.browser)
+                    evidence.checked_replay(replay_folder,replay_meta,result,args.out);written=True
+                folder=replay_folder
+            else:result=replay(args.replay,bundle=args.bundle,browser=args.browser)
         else:
             if not args.bundle or not args.store:raise ValueError('provide --project or explicit --bundle and --store')
-            result = execute(json.loads(Path(args.request).read_text(encoding="utf-8-sig")),
-                             args.store, bundle=args.bundle, session_path=args.session, browser=args.browser, strict=args.strict,
-                             capture_dir=args.capture_dir or str(Path(args.out).resolve().parent/'captures'),transcript_path=args.transcript)
+            request=json.loads(Path(args.request).read_text(encoding='utf-8-sig'))
+            if managed:
+                folder,meta=evidence.prepare(configured['root'],configured['bundle'],configured['store'],index,
+                    directory=args.session_dir,label=args.label or Path(args.request).stem)
+                with evidence.reservation(folder/'session.json'):
+                    args.out=evidence.begin(folder,meta,request)
+                    try:
+                        result=_execute_session(request,args.store,bundle=args.bundle,session_path=folder/'session.json',browser=args.browser,
+                            strict=args.strict,capture_dir=folder/'captures',transcript_path=folder/'transcript.json',freeze_store=True)
+                    except (ValueError,OSError,RuntimeError,subprocess.TimeoutExpired) as exc:result={'ok':False,'error':str(exc)}
+                    except KeyboardInterrupt:
+                        result={'ok':False,'error':'Interrupted; inspect session evidence before continuing'}
+                        evidence.finish(folder,meta,result,args.out)
+                        raise
+                    evidence.finish(folder,meta,result,args.out);written=True
+            else:
+                if not args.out:raise ValueError('explicit/scratch runs require --out')
+                result = execute(request,args.store,bundle=args.bundle,session_path=args.session,browser=args.browser,strict=args.strict,
+                    capture_dir=args.capture_dir or str(Path(args.out).resolve().parent/'captures'),transcript_path=args.transcript)
     except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
-        result = {"ok": False, "error": str(exc)}
-    atomic_write_json(args.out, result)
-    summary={"ok": result["ok"], "out": str(Path(args.out).resolve())}
+        if result is None:result={'ok':False,'error':str(exc)}
+        else:result.update(ok=False,evidence_error=str(exc))
+    if args.out and not written:atomic_write_json(args.out, result)
+    summary={"ok": result["ok"]}
+    if args.out:summary['out']=str(Path(args.out).resolve())
+    if folder:summary.update(session_dir=str(folder),watch=str(folder/'watch.html'),transcript=str(folder/'transcript.json'),notes_file=str(folder/'notes.md'))
+    if 'error' in result:summary['error']=result['error']
+    if 'evidence_error' in result:summary['evidence_error']=result['evidence_error']
     if args.replay and "status" in result:
         summary.update(status=result["status"],problems=result.get("problems",[]),missing_baseline=result.get("missing_baseline",[]),
                        mismatches=[{"n":e["n"],"name":e["name"],"mismatches":e["mismatches"]} for e in result.get("entries",[]) if e["mismatches"]],

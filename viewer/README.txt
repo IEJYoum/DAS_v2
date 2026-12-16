@@ -1,14 +1,16 @@
 Fresh viewer core
 =================
-Engine test host, NOT the final combined-app design. The product preserves separate
-main/ROI/threshold apps and their old workflows. No old viewer/classifier imports or compatibility
-reader. Existing DAS entry points and original viewer files are untouched.
+Agent output default: viewer.pilot --project PROJECT --request REQUEST.json
+creates PROJECT/viewer_sessions/<UTC stamp>_<label> with a preloaded watch.html,
+transcript, continuation snapshot and numbered evidence. See
+_usage_guides/viewer_recipes_v0.txt for continuation, scratch paths and replay.
 
-Project integration is not wired yet: current bundles use explicit inputs. Folder
-locations must become settings in the existing DAS project_config system through
-support.project_config, not an independent browser preference store. Browser folder
-permission is separate from knowing a configured path; config does not itself grant
-filesystem access. See the current project-adapter scope in CODEX_final_plan_v1.txt.
+Separate main/ROI/threshold apps share one engine. Project-aware generation and
+piloting use the existing support.project_config owner, not a browser preference
+store. Browser folder permission is separate from knowing a configured path.
+The production legacy HTML menu has not been switched to this engine; original
+viewer files and classifier behavior are unchanged. See the viewer recipe guide
+for the current input/output contracts.
 
 Implemented
   Exact loaded-cell context and immutable typed column records (version 1).

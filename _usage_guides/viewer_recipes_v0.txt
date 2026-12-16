@@ -36,6 +36,59 @@ viewer commands; viewer.app_pilot captures the actual app UI. Use these for
 targeted inspection/editing, not as an alternate generation workflow. Browser
 folder permission is a human grant; Python commands use the configured store.
 
+Automatic agent sessions
+------------------------
+    python -m viewer.pilot --project PROJECT --request REQUEST.json --label LABEL
+
+No output/demo creation call is needed. This creates:
+  PROJECT/viewer_sessions/<UTC timestamp>_<label>/
+    transcript.json, session.json, requests/0001.json, results/0001.json,
+    captures/, notes.md, watch.html, run.json, runtime/
+
+Open watch.html: the transcript is preloaded in the existing isolated player.
+The viewer link is relative (normally ../../VIEWER/), as are player scripts and
+capture links. Moving the project and viewer together preserves watching; no
+Z: drive letter, file:// JSON fetch, server or browser folder grant is required.
+The small player runtime is pinned per session; image assets are not copied.
+The derived watch.html embeds the transcript so it opens directly from disk.
+transcript.json remains the record, not a second annotation/threshold store.
+
+Every new invocation starts fresh unless continuation is explicit:
+
+    python -m viewer.pilot --project PROJECT --request NEXT.json --session-dir NAME
+
+NAME is the session folder's basename or its absolute path. Never use a guessed
+"latest" session. Requests/results are numbered and never overwritten. Pending
+edits remain in session.json. Changed bundle inputs, changed engine code or an
+externally changed native store refuse continuation rather than silently alter
+the replay baseline. Start a fresh session to use updated inputs; inspect old
+pending edits before abandoning them. Busy/crash-left reservations require
+explicit recovery, as with the original pilot snapshot lock.
+
+PROJECT/viewer_sessions/index.jsonl keeps one current row per session, with
+project-relative viewer/transcript/watch paths. status describes the most recent
+invocation. replay_status is NOT_CHECKED until explicit verification; a new
+request resets it. A reproduced failed command can replay CLEAN without making
+the original operation successful. Verify with:
+
+    python -m viewer.pilot --project PROJECT --replay SESSION/transcript.json
+
+For a managed transcript, this writes its replay report into results/ and
+updates the index/notes. It does not modify annotations, mail or threshold CSVs.
+Ordinary execution does NOT rerun the whole history automatically on each call.
+notes.md contains generated counts/capture links; human text outside its
+DASV GENERATED markers is preserved on continuation.
+
+Explicit --out or --store opts out of automatic session management; scratch
+runs still require --out and can use the original --session/--transcript paths.
+Do not mix those paths with --session-dir. Native store/mail/threshold/figure
+publication behavior is unchanged. Browser UI sessions still export transcripts
+explicitly; this automatic layout is for the Python agent pilot.
+
+Existing viewer_agent_checks examples are not moved. Normal project config and
+viewer ownership still govern Python execution after a project move; the
+relative watch page itself does not depend on old absolute project settings.
+
 Save destinations
 -----------------
 Thresholds use PROJECT/resources/studythresholds.csv, the same location read by

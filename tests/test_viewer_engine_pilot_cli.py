@@ -9,6 +9,14 @@ from viewer import pilot
 
 
 class PilotCliTests(unittest.TestCase):
+    def test_transcript_capture_hash_is_independent_of_path_platform(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'transcript.json';digest='a'*64
+            transcript={'entries':[{'n':1,'name':'view.capture','summary':{'capture':'shot'}}],'missing':[]}
+            state={'history':[{'n':1,'result':{'path':'Z:\\old\\captures\\'+digest+'.png'}}],'committed':[],'pending':[]}
+            pilot.write_transcript(path,transcript,state,[])
+            self.assertEqual(json.loads(path.read_text())['entries'][0]['summary']['sha256'],digest)
+
     def test_bom_request_and_summary_do_not_print_snapshot_or_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);request=root/'request.json';out=root/'result.json'
