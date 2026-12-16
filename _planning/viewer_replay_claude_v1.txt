@@ -1,0 +1,94 @@
+Viewer transcripts and replay: implementation notes (Claude, 2026-12-16)
+==========================================================================
+For: Codex, reviewing/merging branch claude/viewer-replay (from bd69305).
+Plan: _planning/viewer_replay_plan.txt.
+
+What exists
+-----------
+Recording (engine/commands.js):
+  - Sessions have an ID (createSession option, or persisted in the snapshot as optional
+    session/baseline fields; snapshot version stays 3, and older snapshots start a new
+    identity).
+  - Record and new-column IDs are r|c<session>_<command n>_<ordinal>. No random IDs
+    inside commands.
+  - History entries gain: note (do() option), created (staged record IDs), loaded
+    (store.load record IDs; the result now also lists ids). Retries are recorded as
+    their own entry: {duplicate:true, duplicate_of:n}; previously they were not in
+    history.
+  - api.transcript(): {header, entries (compact, with summary), records, missing}.
+      header = session, app, parent, dataset, cell_index_rev, fingerprint,
+               engine_api, browser, baseline.
+      fingerprint = sha256 of dataset, cell_index_rev, scene geometry/channel SHAs
+                    and column revisions (V.transcripts.fingerprintText).
+
+Presentation:
+  - Optional panel.polygon {points,color}, drawn as a 2 px outline; meta.polygon is
+    the vertex count.
+  - The ROI app now includes its closed polygon in view.set. Drafts stay app-local and
+    are not recorded.
+
+Replay (engine/replay.js), shared by the player and the headless check:
+  - Re-executes entries in an isolated engine seeded with the baseline records.
+  - publish acknowledges, or throws the recorded failure; readStore returns exactly the
+    recorded loaded records.
+  - Stepping back rebuilds from the start.
+  - Status values: CLEAN | MISMATCH | INCOMPATIBLE_INPUT | INCOMPLETE_BASELINE.
+  - Capture-hash differences are notes, not mismatches.
+
+Pilot:
+  - Commands accept "note".
+  - --transcript T.json is rewritten each call from the full session history. Python
+    fills in the real save receipts, capture SHAs and any records the browser lacked.
+  - --replay T.json --bundle B: exit 0 only when CLEAN; writes nothing but --out.
+
+Player (apps/player.html/.js):
+  - Copied into every bundle by write_runtime.
+  - Load a transcript; step, back, play/pause, dwell, scrub. Captions show step, note,
+    summary, failures, retries and replay differences.
+  - Loads no folder/store/mail code, and runs its own engine.
+  - On incompatible data it shows captions only.
+  - Capture steps run as dry runs, so command numbers (and IDs) stay aligned.
+    This was a real bug, caught on the BCC session.
+
+Apps: an "Export Transcript" button (in memory until exported), an "Open replay
+player" link, and editors record parent = the main session ID.
+
+Deviations from the plan
+------------------------
+  - Transcripts embed the records they need (baseline + created + loaded) instead of
+    naming files in the store. This makes them self-contained, so the player needs no
+    folder grant. Cost: the BCC session transcript is 3 MB (the two +/- threshold
+    columns over 44k cells dominate).
+  - The player re-executes in a sandbox rather than consuming recorded outcomes. With
+    deterministic IDs it is the same code path as the headless check, and selection
+    pins and records come out exact.
+  - Threshold/scatter plots are not drawn in the player (captions show the numbers).
+    The plan marked this optional.
+
+Evidence
+--------
+  - tests/test_viewer_engine_replay.py, 3 tests:
+      a two-call pilot session with a dry run, retry, failure, save and capture
+        replays CLEAN with identical IDs, and the store is untouched;
+      a changed bundle is INCOMPATIBLE_INPUT, a missing baseline is
+        INCOMPLETE_BASELINE, an edited summary is MISMATCH;
+      the player steps forward and back to an identical view token, stays CLEAN past
+        a skipped capture, and writes nothing into the bundle.
+  - Full viewer engine suite: 83/84. The one error is pre-existing:
+    tests/test_viewer_engine_columns.py:45 uses Path.write_text(newline=), which needs
+    Python 3.10, and the user's das-v2 env is 3.9.23.
+  - Real data: Claude's BCC pilot session, re-recorded with a note per step
+    (68 steps), replays CLEAN in 28 s, with byte-identical captures in the same
+    browser.
+      The player reaches the ROI view (791 highlighted, 5-vertex polygon) in ~25 s
+      from load.
+
+Open / for you
+--------------
+  - Merge with your newer work on codex/viewer-rework-v0. Files touched:
+      engine/commands.js, engine/render.js, engine/replay.js (new);
+      apps/common.js, core_review.*, main.js, roi.js, shell.html, player.* (new);
+      pilot.py, render_build.py, README.
+  - Browser transcripts are not written via the folder grant yet: export only.
+  - Large sessions: step-back cost grows with session length (it rebuilds from the
+    start). Checkpoints can come later if needed.

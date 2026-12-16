@@ -22,7 +22,8 @@ async function launch(){
 }
 function create(bundle,input){
  if(input.dataset&&input.dataset!==bundle.context.dataset)throw new Error('Launch dataset differs');
- const store=V.folder.create(bundle.context),engine=V.createSession(bundle.context,{columns:bundle.columns,scenes:bundle.scenes,records:input.records||[],publish:store.publish,readStore:store.read});
+ const store=V.folder.create(bundle.context),engine=V.createSession(bundle.context,{columns:bundle.columns,scenes:bundle.scenes,records:input.records||[],publish:store.publish,readStore:store.read,
+   app:document.body.dataset.app||'core',parent:input.parent||null});
  const h={bundle,input,engine,store,busy:false,actions:[],sketch:()=>null,vertex:()=>{},afterStore:async()=>{},prepareEdits:async()=>{},update:async()=>{}};
  h.notice=text=>$('notice').textContent=text;
  h.command=async(name,args)=>{const r=await engine.do(name,args,{operation:crypto.randomUUID()});if(!r.ok)throw new Error(r.error);return r.result;};
@@ -57,6 +58,8 @@ function create(bundle,input){
  const text=csv(rows);let failure='Project folder not granted or configured mailbox is outside it';
  if(h.projectHandle&&bundle.project.mailbox_relative)try{const path=await V.projectIO.mail(h.projectHandle,bundle.project.mailbox_relative,text);h.notice('Annotation mail written to '+path+'; use Check Mail in DAS.');return;}catch(e){failure=e.message;}
  download(text,'ifa_roi_patch_'+Date.now()+'_'+crypto.randomUUID()+'.csv','text/csv');h.notice('Direct mail not confirmed: '+failure+'. Downloaded fallback; check the mailbox before importing it manually.');},{settle:false});
+ // Recording lives in memory; it only persists when the user exports it.
+ $('transcript').onclick=()=>h.run(async()=>{const t=await engine.transcript();download(JSON.stringify(t),'dasv-transcript-'+t.header.app+'-'+t.header.session+'.json');h.notice('Transcript exported ('+t.entries.length+' steps). Open it in the replay player.');},{settle:false});
  $('collapse').onclick=()=>{const hidden=!$('control-body').hidden;$('control-body').hidden=hidden;$('controls').style.width=hidden?'90px':'300px';$('collapse').textContent=hidden?'Expand':'Collapse Controls';};
  h.applyImage=async()=>{const view=engine.snapshot().view;view.panels=view.panels.map(p=>({...p,slots:h.imageSlots(),overlay:h.overlay()}));await h.command('view.set',view);};$('apply').onclick=()=>h.run(h.applyImage);
  return h;
