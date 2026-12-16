@@ -135,8 +135,8 @@
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error('invalid query page');
     return {offset, limit};
   }
-  function readColumn(index, columns, args, counts, readValue) {
-    const column = resolve(columns, args.column), selected = scope(index, args.scope), paging = page(args);
+  function readColumn(index, columns, args, counts, readValue, selected=scope(index,args.scope)) {
+    const column = resolve(columns, args.column), paging = page(args);
     const header = {column:column.column, revision:column.revision, name:column.name, value_type:column.value_type, scope:selected.scenes};
     let rows;
     if (counts) {

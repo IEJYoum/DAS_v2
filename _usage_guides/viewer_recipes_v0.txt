@@ -56,3 +56,78 @@ dataset/store defaults does not disable earlier viewers. viewer_v2_root is
 separate from the legacy viewer_root. Editors try to inherit the main tab's
 folder handle; browsers that deny transfer/permission require a grant in that
 editor instead. No browser permission is assumed from knowing a path.
+
+Efficient agent operations
+--------------------------
+Use viewer.pilot --summary for command results on stdout. --out still keeps the
+full evidence; --session still owns any reusable snapshot. Do not read that
+large evidence JSON just to find the counts printed in the summary. UTF-8 BOM
+requests from Windows PowerShell are accepted. Batch independent small queries
+in one request to avoid starting a browser for each count.
+
+columns.count and columns.read accept optional selection and predicate fields,
+intersected with their scene scope. They store no new pin. For example:
+
+  {"name":"columns.count", "operation":"cd45_mix", "args":{
+    "column":"predicted_major", "scope":["018268ROI12"],
+    "predicate":[{"column":"CD45_Cell_Intensity_Average","op":"gt","value":0.1}]
+  }}
+
+selection may name an existing healthy polygon/sample pin. A stale pin is an
+error, not silently refreshed. cells.select with dryRun=true also gives counts
+and a small ID preview without storing a pin. Genuine selections remain
+explicitly released with cells.forget.
+
+Images need not have df measurements: display-only channels are allowed. The
+threshold editor offers only measured channels and explains an image-only
+viewer rather than pretending a measurement exists. Failed table preparation
+cleans its own empty workspace; partial work is retained for diagnosis. Do not
+delete/reuse a workspace belonging to an active build.
+
+Numeric cutoffs and labels are two different handoffs
+---------------------------------------------------
+Save numbers with the named home.viewer_thresholds recipe action:
+
+  {"do":"home.viewer_thresholds", "with":{
+    "values":{"CD45":{"018268ROI12":0.1},"PANCK":{"018268ROI12":0.1}}
+  }}
+
+These are demonstration cutoffs, not validated biological gates. bundle is an
+optional explicit viewer directory; otherwise the configured viewer is used.
+Only measured markers and exact scenes in that bundle are accepted. The action
+uses support.study_thresholds to merge nonblank values and atomically write the
+canonical CSV, preserving unedited coordinates. It does not label cells.
+One-step equivalent (VALUES.json contains just the marker/scene mapping):
+
+    python -m viewer.thresholds --project PROJECT --values VALUES.json
+
+As with the existing Python DAS importer, do not run a browser CSV save
+concurrently with this Python merge; cross-client Python/browser locking is
+not implemented. The browser's own tab-to-tab save protection is unchanged.
+
+For +/- annotations, run thresholds.apply in the pilot with a numeric source
+column, explicit scene cutoffs and target column, then store.save. Export the
+saved column directly to DAS's configured mailbox:
+
+    python -m viewer.mail --project PROJECT --column thresh_CD45
+
+--bundle and --store optionally select an older viewer or an explicit scratch
+store. An explicit bundle retains its own dataset/store, not newer build
+defaults. Without --out, each send makes one unique ifa_roi_patch_*.csv.
+With --out, the caller explicitly chooses the export file instead.
+
+After loading the matching triplet, a recipe can call:
+
+  {"do":"home.roi_mailbox", "with":{}}
+
+This invokes the same menu/reader as GUI Check Mail. Verify imported counts and
+columns; saving an updated triplet is separate. It never saves over the source
+triplet automatically. Collection/checking does not ingest any mail.
+
+Project context matters: loading from a nested das_triplet folder adopts that
+folder in DAS. Builds now save the existing roi_mailbox_dir key explicitly, so
+that nested session inherits the parent viewer's mailbox through normal config
+lookup. For older builds, set that key through save_project_settings first.
+Save numeric thresholds while the recipe is still in their owning project,
+before a load that changes data_folder, or use viewer.thresholds --project with
+the explicit owner. Do not invent project identity from index prefixes.

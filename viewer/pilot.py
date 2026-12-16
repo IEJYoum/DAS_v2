@@ -207,22 +207,28 @@ def main(argv=None):
     parser.add_argument("--browser")
     parser.add_argument("--capture-dir")
     parser.add_argument("--strict", action="store_true", help="Fail on any store/lineage error instead of operating on healthy columns")
+    parser.add_argument('--summary', action='store_true', help='Print command results, not state/arguments. Full evidence is still written to --out.')
     args = parser.parse_args(argv)
     try:
         if args.project:
             from .project import project_locations
-            configured=project_locations(args.project)
+            configured=project_locations(args.project,bundle=args.bundle)
             args.bundle=args.bundle or str(configured['bundle']);args.store=args.store or str(configured['store'])
             index,_=load_bundle(args.bundle)
             if index['context']['dataset']!=configured['dataset']:raise ValueError('bundle differs from configured DAS dataset')
         if not args.bundle or not args.store:raise ValueError('provide --project or explicit --bundle and --store')
-        result = execute(json.loads(Path(args.request).read_text(encoding="utf-8")),
+        result = execute(json.loads(Path(args.request).read_text(encoding="utf-8-sig")),
                          args.store, bundle=args.bundle, session_path=args.session, browser=args.browser, strict=args.strict,
                          capture_dir=args.capture_dir or str(Path(args.out).resolve().parent/'captures'))
     except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
         result = {"ok": False, "error": str(exc)}
     atomic_write_json(args.out, result)
-    print(json.dumps({"ok": result["ok"], "out": str(Path(args.out).resolve())}))
+    summary={"ok": result["ok"], "out": str(Path(args.out).resolve())}
+    if args.summary:
+        summary.update(commands=[{k:c[k] for k in ('name','operation','ok','result','error','duplicate') if k in c} for c in result.get('commands',[])],
+                       errors=result.get('errors',[]),captures=result.get('captures',{}))
+        if 'error' in result:summary['error']=result['error']
+    print(json.dumps(summary))
     return 0 if result["ok"] else 1
 
 

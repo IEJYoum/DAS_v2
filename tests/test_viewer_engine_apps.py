@@ -1,9 +1,11 @@
 """Focused regressions for the separate apps and project/browser I/O boundary."""
 import hashlib
+import csv
 import json
 from pathlib import Path
 import tempfile
 import unittest
+import shutil
 from unittest.mock import patch
 
 import test_viewer_engine_browser as browsers
@@ -35,6 +37,30 @@ function memoryFS(){
 
 
 class ProjectBuildTests(unittest.TestCase):
+    def test_explicit_old_bundle_keeps_its_dataset_and_store_after_defaults_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);old=root/'old';old.mkdir()
+            (old/'index.json').write_text(json.dumps({'context':{'dataset':'old_dataset'},'project':{'root':str(root),'annotation_store':str(root/'old_store')}}))
+            save_project_settings(root,{'viewer_last_html':str(root/'new/index.html'),'viewer_dataset_id':'new_dataset','viewer_annotation_store':str(root/'new_store')})
+            locations=project.project_locations(root,bundle=old)
+            self.assertEqual(locations['dataset'],'old_dataset');self.assertEqual(locations['store'],root/'old_store')
+
+    def test_image_only_channels_and_ambiguous_measurements(self):
+        from test_viewer_engine_columns import triplet
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for key,path in triplet(root).items():shutil.copyfile(path,root/('saved_'+key+'.csv'))
+            mask=root/'mask.tif';image=root/'Red.tif';mask.touch();image.touch()
+            save_project_settings(root,{'viewer_triplet_dir':str(root),'viewer_stem':'saved','viewer_dataset_id':'fixture',
+                'viewer_label_column':'index_suffix','viewer_scenes':'["A"]','viewer_markers':'["Red"]',
+                'viewer_mask_sources_json':json.dumps({'A':str(mask)}),'viewer_channel_sources_json':json.dumps({'A':{'Red':str(image)}})})
+            p=project.project_inputs(root)
+            self.assertEqual(p['measurements'],{})
+            self.assertEqual(set(p['sources']['A']['channels']),{'Red'})
+            self.assertFalse(any(c['table']=='df' for c in p['columns']))
+            with (root/'saved_df.csv').open('w',newline='') as stream:csv.writer(stream).writerows([['','Red','Red_Cell_Intensity_Average']])
+            with self.assertRaisesRegex(ValueError,'ambiguous measurement'):project.project_inputs(root)
+
     def test_build_preserves_legacy_root_and_uses_canonical_shared_destinations(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);save_project_settings(root,{'viewer_root':str(root/'legacy'),'study_thresholds_path':str(root/'wrong.csv')})
@@ -57,6 +83,15 @@ class ProjectBuildTests(unittest.TestCase):
             self.assertNotEqual(metadata[0]['annotation_store'],metadata[1]['annotation_store'])
             self.assertEqual(metadata[0]['thresholds_relative'],'resources/studythresholds.csv')
             self.assertEqual(metadata[0]['mailbox_relative'],'_roi_mailbox')
+            p['out']=root/'failed';work=p['cache']/'builds'/'failed'
+            with patch.object(project,'project_inputs',return_value=p),patch.object(project,'build_table_bundle',side_effect=ValueError('first write failed')):
+                with self.assertRaisesRegex(ValueError,'first write failed'):project.build_project(root)
+            self.assertFalse(work.exists(),'Failed build kept its empty workspace')
+            def partial(*args,**kwargs):
+                (work/'partial.txt').touch();raise ValueError('partial failure')
+            with patch.object(project,'project_inputs',return_value=p),patch.object(project,'build_table_bundle',side_effect=partial):
+                with self.assertRaisesRegex(ValueError,'partial failure'):project.build_project(root)
+            self.assertTrue((work/'partial.txt').is_file(),'Cleanup deleted partial work')
 
 
 @unittest.skipUnless(browsers.BROWSER,'Chromium required')

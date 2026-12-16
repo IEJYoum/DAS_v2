@@ -5,12 +5,25 @@ This is a replaceable CSV export, not immutable record publication or a DAS save
 import argparse
 import csv
 import json
+import time
+import uuid
 from pathlib import Path
 
 from support.filesystem_utils import atomic_write_with_retry
+from support.project_config import load_project_settings,select_project_path
 from .columns import bases
 from .pilot import load_bundle
 from .records import load_store, materialize
+
+
+def send_patch(project,column,*,bundle=None,store=None):
+    """Explicit send to the same configured mailbox the DAS menu reads."""
+    from .project import project_locations
+    locations=project_locations(project,bundle=bundle);settings,_=load_project_settings(locations['root'])
+    folder=select_project_path(settings.get('roi_mailbox_dir',locations['root']/'_roi_mailbox'),'ROI mailbox')
+    folder.mkdir(parents=True,exist_ok=True)
+    out=folder/('ifa_roi_patch_'+str(int(time.time()*1000))+'_'+uuid.uuid4().hex+'.csv')
+    return export_patch(locations['bundle'],store or locations['store'],column,out)
 
 
 def patch_rows(bundle,store,column):
@@ -42,9 +55,18 @@ def export_patch(bundle,store,column,out):
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    for name in ('bundle','store','column','out'):parser.add_argument('--'+name,required=True)
+    parser.add_argument('--project')
+    for name in ('bundle','store','column','out'):parser.add_argument('--'+name,required=name=='column')
     args=parser.parse_args(argv)
-    try:result=export_patch(args.bundle,args.store,args.column,args.out)
+    try:
+        if args.project and not args.out:result=send_patch(args.project,args.column,bundle=args.bundle,store=args.store)
+        else:
+            if args.project:
+                from .project import project_locations
+                locations=project_locations(args.project,bundle=args.bundle)
+                args.bundle=locations['bundle'];args.store=args.store or locations['store']
+            if not args.bundle or not args.store or not args.out:raise ValueError('provide --project, or explicit --bundle, --store and --out')
+            result=export_patch(args.bundle,args.store,args.column,args.out)
     except (ValueError,OSError) as exc:print(json.dumps({'ok':False,'error':str(exc)}));return 1
     print(json.dumps({'ok':True,**result}));return 0
 

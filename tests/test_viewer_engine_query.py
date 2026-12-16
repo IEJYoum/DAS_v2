@@ -24,6 +24,22 @@ class QueryTests(unittest.TestCase):
     probe = browser_tests.BrowserCoreTests.probe
     bundle = browser_tests.BrowserCoreTests.bundle
 
+    def test_count_and_read_intersect_selection_and_predicate_without_new_pins(self):
+        result=self.probe(fixture(),"""
+ const engine=DASV.createSession(INPUT.context,{records:INPUT.records});
+ let r=await engine.do('cells.select',{scope:'all',predicate:[{column:'class',op:'eq',value:'EPI'}]},{operation:'epi'});check(r.ok,r.error);
+ r=await engine.do('columns.count',{column:'class',scope:'all',selection:'epi',predicate:[{column:'Signal',op:'gt',value:1}]},{operation:'count'});check(r.ok,r.error);
+ check(r.result.total===2&&r.result.rows[0].value==='EPI'&&r.result.rows[0].count===2,'Count did not intersect both filters');
+ r=await engine.do('columns.read',{column:'Signal',scope:['A'],selection:'epi',limit:1},{operation:'read'});check(r.ok&&r.result.count===2&&r.result.next_offset===1,'Filtered read lost scope/pagination');
+ r=await engine.do('columns.count',{column:'class',scope:'all',predicate:[{column:'class',op:'eq',value:'absent'}]},{operation:'empty'});check(r.ok&&r.result.total===0&&r.result.rows.length===0,'Empty filter broadened');
+ check(engine.snapshot().selections.length===1,'Queries accumulated pins');
+ r=await engine.do('columns.count',{column:'class',scope:'all',selection:'unknown'},{operation:'bad'});check(!r.ok,'Unknown selection accepted');
+ await engine.do('cells.patch',{column:'class',name:'predicted_class',value_type:'text',parent:'base-class',scope:['A'],changes:{A_1:'changed'}},{operation:'change'});
+ r=await engine.do('columns.count',{column:'class',scope:'all',selection:'epi'},{operation:'stale'});check(!r.ok,'Stale selection silently used');
+ output.textContent=JSON.stringify({passed:true});
+ """)
+        self.assertTrue(result['passed'])
+
     def test_typed_filters_counts_and_missingness(self):
         result = self.probe(fixture(), """
  const engine = DASV.createSession(INPUT.context, {records:INPUT.records});

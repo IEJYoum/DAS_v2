@@ -43,12 +43,13 @@
     V.records.materialize(committed.concat(pending), context,{bases:built.bases});
     const registry = new Map(), publicationRequested = new Set();
     const state = () => V.records.materialize(committed.concat(pending), context,{bases:built.bases});
-    const visual=V.view.create(context,copy(scenes),built,state,()=>committed.concat(pending),snapshot===null?null:snapshot.view,columnRoot,id=>{
+    const getSelection=id=>{
       const pin=selections.get(id);if(!pin)throw new Error('unknown selection: '+id);
       const summary=V.query.selectionSummary(pin,rows,state().columns);
       if(summary.stale||summary.out_of_scope)throw new Error('selection is stale or outside loaded scope; select again');
       return pin;
-    });
+    };
+    const visual=V.view.create(context,copy(scenes),built,state,()=>committed.concat(pending),snapshot===null?null:snapshot.view,columnRoot,getSelection);
     const canRender=Object.values(scenes).some(scene=>scene.geometry&&typeof scene.geometry==='object'&&scene.channels);
     const api = {};
     api.command = (name, def) => {
@@ -156,7 +157,7 @@
     });
     api.command('cells.select', {
       args:['scope', 'predicate', 'sample','polygon','obs'], required:['scope', 'predicate'],
-      help:'Pin matching loaded IDs and source revisions. Predicate terms are ANDed. Empty matches never mean all.',
+      help:'Pin matching loaded IDs and source revisions. Predicate terms are ANDed. Empty matches never mean all. dryRun=true returns counts and a small ID preview without storing a pin; columns.count filters also store no pin.',
       schema:{scope:'distinct scene IDs or explicit all', predicate:'all or 1-32 AND terms {column,op,value}; op: eq | in | gt | gte | lt | lte | missing | present; missing/present omit value', sample:'optional {count,seed}; positive count and uint32 seed',polygon:'optional 3-512 native [x,y] vertices; one scene only; selects mask centroids including boundary',obs:'optional exact loaded IDs restricting eligibility; empty means no cells'},
       example:{scope:[firstScene],predicate:'all'},
       validate:async(a, operation) => {
@@ -190,15 +191,17 @@
     });
     for (const [name, counts] of [['columns.read', false], ['columns.count', true]]) {
       api.command(name, {
-        args:['column', 'scope', 'offset', 'limit'], required:['column', 'scope'],
-        help:counts ? 'Count typed values, explicit unsets and unassigned cells in a scope.' : 'Read a bounded page including explicit missingness in a scope.',
-        schema:{column:'stable ID or exact display alias', scope:'distinct scene IDs or explicit all', offset:'nonnegative page offset; default 0', limit:'1-1000 rows; default 100'},
+        args:['column', 'scope', 'offset', 'limit', 'selection', 'predicate'], required:['column', 'scope'],
+        help:counts ? 'Count values/missingness within scenes, optionally intersected with a pinned selection and/or predicate. No new pin is stored.' : 'Read a bounded page within scenes and optional selection/predicate; no new pin is stored.',
+        schema:{column:'stable ID or exact display alias', scope:'distinct scene IDs or explicit all', offset:'nonnegative page offset; default 0', limit:'1-1000 rows; default 100',selection:'optional healthy pinned selection; intersect with scope',predicate:'optional AND predicate, same syntax as cells.select; default all'},
         example:{column:'Review',scope:'all'},
         validate:async a => {
           const columns=state().columns,scope=V.query.scope(rows,a.scope);
           V.query.page(a);
-          await built.ensure([V.query.resolve(columns,a.column)],scope.scenes);
-          return V.query.readColumn(rows,columns,a,counts,built.value);
+          const predicate=C.own(a,'predicate')?a.predicate:'all',eligible=C.own(a,'selection')?new Set(getSelection(a.selection).obs):null;
+          await built.ensure([V.query.resolve(columns,a.column),...V.query.required(columns,predicate)],scope.scenes);
+          if(eligible!==null||C.own(a,'predicate'))scope.obs=V.query.select(context,rows,columns,{scope:a.scope,predicate},'query',built.value,eligible).obs;
+          return {...V.query.readColumn(rows,columns,a,counts,built.value,scope),...(C.own(a,'selection')?{selection:a.selection}:{}),...(C.own(a,'predicate')?{predicate:copy(predicate)}:{})};
         }, preview:r => r, run:r => r
       });
     }

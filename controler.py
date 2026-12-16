@@ -2516,9 +2516,11 @@ def open_html_menu(state: SessionState) -> None:
 
 def check_roi_mailbox(state: SessionState) -> None:
     """Apply downloaded viewer ROI patches only when the user asks for them."""
-    if not isinstance(state.obs, pd.DataFrame):
+    if recipe.collecting():
+        return state
+    if not isinstance(state.obs, pd.DataFrame) or state.obs.empty:
         io.iprint("No observation table is loaded.")
-        return
+        return False
     ifa5 = load_legacy_ifa5()
     list_fn = getattr(ifa5, "_list_roi_mailbox_patch_paths", None)
     ingest_fn = getattr(ifa5, "_check_and_ingest_roi_mailbox", None)
@@ -3204,6 +3206,20 @@ def _run_legacy_old_tool(state: SessionState) -> None:
         event_kind="df_mutating",
         invoker=lambda module: module.cm.main(state.df, state.obs, state.dfxy),
     )
+
+
+def startup_viewer_thresholds(state: SessionState, values=None, bundle=None):
+    """Save cutoff numbers through the shared DAS CSV owner, without relabelling cells."""
+    import json
+    values=recipe.ask('values',values,lambda:json.loads(io.iget('Thresholds JSON {marker: {slide_scene: cutoff}}: ')))
+    bundle=recipe.ask('bundle','' if bundle is None else bundle)
+    if recipe.collecting():return state
+    from viewer.thresholds import save_thresholds
+    result=save_thresholds(state.data_folder,values,bundle=bundle or None)
+    owner=recipe.current_step()
+    if owner is not None:owner.outputs.append(result['path']);owner.scope['viewer_thresholds']=values
+    io.iprint('Study thresholds:',result['path'],'| updated:',result['updated'])
+    return result
 
 
 def startup_viewer(state: SessionState, scenes=None, markers=None, dataset=None,

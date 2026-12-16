@@ -138,7 +138,8 @@ MENUS = {
         root_unported("home.svm", "Support Vector Machine", "controler:open_svm_menu"),
         root_unported("home.old_tool", "old analysis tool", "controler:open_old_tool_menu"),
         root_unported("home.html", "HTML visualization", "controler:open_html_menu"),
-        root_unported("home.roi_mailbox", "check ROI mailbox", "controler:check_roi_mailbox"),
+        Action("home.roi_mailbox", "check ROI mailbox", "controler:check_roi_mailbox",
+               "Apply project mailbox patches to the loaded obs using exact indexes; original triplet files are not saved automatically.", {}),
         root_unported("home.threshold_updates", "import study threshold updates", "controler:import_study_threshold_updates"),
         root_unported("home.recipes", "recipes", "controler:recipe_menu"),
         Action("home.viewer", "build new viewer from saved triplet", "controler:startup_viewer",
@@ -148,6 +149,11 @@ MENUS = {
                    "dataset": ("text", "Stable dataset identity; empty uses viewer_dataset_id from project config."),
                    "output_folder": ("path", "Fresh viewer folder, relative to the project or absolute; existing outputs are never overwritten."),
                    "preview_only": ("yes_no", "y = resolve saved tables and source paths without reading image pixels; n = build.")
+               }),
+        Action('home.viewer_thresholds', 'save viewer study thresholds', 'controler:startup_viewer_thresholds',
+               'Merge explicit numeric viewer cutoffs into resources/studythresholds.csv. Does not apply annotations or overwrite triplets.', {
+                   'values': ('mapping', 'Marker -> exact slide_scene -> finite cutoff; values are in the viewer measurement units, not display pixel intensities.'),
+                   'bundle?': ('path', 'Optional explicit viewer bundle; empty/omitted uses the configured viewer.')
                }),
     ],
     "ifp.main": [

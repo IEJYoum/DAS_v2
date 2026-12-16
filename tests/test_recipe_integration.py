@@ -354,13 +354,68 @@ class RecipeIntegrationTests(unittest.TestCase):
                 continue
             target = delegated.get(action.id, action.target)
             owner, name = target.split(":")
-            tree = ast.parse(paths[owner].read_text(encoding="utf-8-sig"))
+            source=paths.get(owner,ROOT.joinpath(*owner.split('.')).with_suffix('.py'))
+            tree = ast.parse(source.read_text(encoding="utf-8-sig"))
             fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == name)
             calls = [node for node in ast.walk(fn) if isinstance(node, ast.Call)
                      and isinstance(node.func, ast.Attribute) and node.func.attr == "ask"]
-            self.assertTrue(all(call.args and isinstance(call.args[0], ast.Constant) for call in calls), action.id)
-            self.assertEqual({call.args[0].value for call in calls},
+            bound=set()
+            for call in calls:
+                if call.args and isinstance(call.args[0],ast.Constant):
+                    bound.add(call.args[0].value)
+                    continue
+                # Some named ports bind an explicit [(name, value), ...] list in a loop.
+                self.assertTrue(call.args and isinstance(call.args[0],ast.Name),action.id)
+                loops=[node for node in ast.walk(fn) if isinstance(node,ast.For) and call in ast.walk(node)
+                       and isinstance(node.target,ast.Tuple) and isinstance(node.iter,(ast.List,ast.Tuple))]
+                loop=next(node for node in loops if any(isinstance(v,ast.Name) and v.id==call.args[0].id for v in node.target.elts))
+                position=next(i for i,v in enumerate(loop.target.elts) if isinstance(v,ast.Name) and v.id==call.args[0].id)
+                for row in loop.iter.elts:
+                    self.assertIsInstance(row.elts[position],ast.Constant,action.id)
+                    bound.add(row.elts[position].value)
+            self.assertEqual(bound,
                              {key.rstrip("?") for key in action.answers}, action.id)
+
+    def test_viewer_threshold_numbers_and_native_mail_reach_das_through_recipe(self):
+        from viewer.columns import build_table_bundle
+        from viewer.pilot import execute
+        from viewer.mail import send_patch
+        from viewer.browser import find_browser
+        try:find_browser()
+        except ValueError:self.skipTest('Chromium required')
+        paths={key:self.root/('recipe_fixture_'+key+'.csv') for key in ('df','obs','dfxy')}
+        tables=build_table_bundle(paths,['scene_A','scene_B'],[
+            {'table':'df','name':name,'value_type':'number'} for name in ('marker_A','marker_B')],
+            dataset='recipe_viewer_test',cache_root=self.root/'cache',out=self.root/'bundle')
+        index=tables['index'];index['project']={'root':str(self.root),'annotation_store':str(self.root/'store'),'measurements':{'MarkerA':'marker_A','MarkerB':'marker_B'}}
+        (self.root/'bundle/index.json').write_text(json.dumps(index),encoding='utf-8')
+        values={'MarkerA':{'scene_A':3,'scene_B':103},'MarkerB':{'scene_A':0,'scene_B':5}}
+        commands=[{'name':'thresholds.apply','args':{'column':index['project']['measurements'][marker],'thresholds':cutoffs,'target':'thresh_'+marker},'operation':marker} for marker,cutoffs in values.items()]
+        commands.append({'name':'store.save','args':{},'operation':'save'})
+        result=execute({'contract':'dasv.pilot','version':1,'commands':commands},self.root/'store',bundle=self.root/'bundle',strict=True)
+        self.assertTrue(result['ok'],result.get('errors'))
+        mailbox=self.root/'_roi_mailbox'
+        for marker in values:send_patch(self.root,'thresh_'+marker,bundle=self.root/'bundle')
+        from support.project_config import save_project_settings
+        save_project_settings(self.root,{'roi_mailbox_dir':str(mailbox)})
+        nested=self.root/'das_triplet';nested.mkdir()
+        for path in paths.values():shutil.copyfile(path,nested/path.name)
+        payload={'name':'viewer_to_das','steps':[
+            {'do':'home.viewer_thresholds','with':{'bundle':str(self.root/'bundle'),'values':values}},
+            {'do':'home.load_prepared_data','with':{'folder':str(nested),'stem':'recipe_fixture'}},
+            {'do':'home.roi_mailbox','with':{}}]}
+        state=self.state();io.init_headless();run=controler.replay_recipe(state,payload)
+        self.assertEqual(run.metadata['status'],'ok')
+        thresholds=pd.read_csv(self.root/'resources/studythresholds.csv',index_col='Markers')
+        self.assertEqual(thresholds.at['MarkerB','scene_A'],0)
+        for marker,cutoffs in values.items():
+            feature=index['project']['measurements'][marker]
+            expected=pd.Series(['+' if state.df.at[cell,feature]>cutoffs[state.obs.at[cell,'slide_scene']] else '-' for cell in state.obs.index],index=state.obs.index)
+            pd.testing.assert_series_equal(state.obs['thresh_'+marker],expected,check_names=False)
+        self.assertNotEqual(state.state_code(),'S000000')
+        self.assertNotIn('thresh_MarkerA',pd.read_csv(paths['obs']).columns,'Import overwrote source triplet')
+        self.assertNotIn('thresh_MarkerA',pd.read_csv(nested/paths['obs'].name).columns)
+        self.assertEqual(len(list(mailbox.glob('*.csv'))),2,'Mail unexpectedly deleted')
 
     def test_every_declared_menu_target_resolves(self):
         controler.load_legacy_ifa5()

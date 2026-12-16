@@ -124,3 +124,31 @@ Friction, roughly by how much it slowed an agent:
      - Windows PowerShell 5.1 Set-Content -Encoding utf8 writes a BOM, and the pilot
        rejects it ("decode using utf-8-sig").
      - Accepting utf-8-sig would avoid a confusing first failure on Windows.
+
+Codex follow-up (2026-12-16)
+---------------------------
+Implemented: filtered columns.count/read (selection + predicate, no new pin),
+documented dryRun select, --summary stdout with full evidence still on disk,
+BOM requests, display-only channels, and cleanup of our own empty workspace
+after table-preparation failure. Partial products and other jobs are not deleted.
+Kept Claude's Python 3.9 LF-writing fix; this test interpreter reports 3.10.20.
+
+Numeric threshold persistence is an explicit adapter, viewer.thresholds, exposed
+as home.viewer_thresholds in the existing registry. It uses the existing DAS
+CSV merger/writer, not a second engine threshold matrix. viewer.mail --project
+sends to the existing configured mailbox; home.roi_mailbox is now replayable.
+The nested-triplet recipe round-trip uses the real engine, publisher, mailbox
+reader and controller, preserving exact indexes and source CSVs. Builders save
+roi_mailbox_dir through normal project config so child sessions inherit it.
+See _usage_guides/viewer_recipes_v0.txt for commands and ownership details.
+
+Real BCC check: CD45/PANCK > 0.1 class counts for 018268ROI12 returned together
+in about four seconds, without pins or edits. Evidence is in the BCC run's
+viewer_agent_checks/handoff_v5/result.json. This is not a biological gate fit.
+Verification: 80 viewer tests and 7 recipe/threshold integration checks passed.
+
+Deferred: automatic all-scene/all-channel defaults (could silently broaden a
+repeat build), extra location/capture/polygon-preview APIs, palette/legend and
+highlight presentation. Existing generated HTML was not rewritten in this pass.
+Browser/Python simultaneous CSV writes still need coordination; the Python
+adapter preserves the existing DAS import policy rather than inventing a lock.

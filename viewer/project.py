@@ -13,11 +13,18 @@ from .columns import build_table_bundle
 from .render_build import package_bundle
 
 
-def project_locations(root):
+def project_locations(root,bundle=None):
     root=select_project_path(root,'DAS project',must_exist=True,kind='directory');settings,_=load_project_settings(root)
-    html=select_project_path(settings.get('viewer_last_html'),'configured viewer',must_exist=True,kind='file')
-    store=select_project_path(settings.get('viewer_annotation_store'),'configured annotation store')
-    return {'root':root,'bundle':html.parent,'store':store,'dataset':settings.get('viewer_dataset_id')}
+    if bundle is None:
+        html=select_project_path(settings.get('viewer_last_html'),'configured viewer',must_exist=True,kind='file');bundle=html.parent
+    path=select_project_path(bundle,'viewer bundle',must_exist=True)
+    index_path=path/'index.json' if path.is_dir() else path
+    index=json.loads(index_path.read_text(encoding='utf-8'))
+    metadata=index.get('project',{})
+    owner=select_project_path(metadata.get('root'),'viewer project',must_exist=True,kind='directory')
+    if owner!=root:raise ValueError('viewer belongs to a different DAS project')
+    store=select_project_path(metadata.get('annotation_store'),'viewer annotation store')
+    return {'root':root,'bundle':index_path.parent,'store':store,'dataset':index['context']['dataset']}
 
 
 def project_inputs(root,*,scenes=None,markers=None,dataset=None,out=None,store=None):
@@ -65,8 +72,8 @@ def project_inputs(root,*,scenes=None,markers=None,dataset=None,out=None,store=N
     measurements={}
     for marker in markers:
         matches=[name for name in features[1:] if name in (marker,marker+'_Cell_Intensity_Average')]
-        if len(matches)!=1:raise ValueError('need an explicit measurement column for '+marker)
-        measurements[marker]=matches[0]
+        if len(matches)>1:raise ValueError('ambiguous measurement column for '+marker)
+        if matches:measurements[marker]=matches[0]
     columns=[{'table':'obs','name':name,'value_type':'text'} for name in headers[1:] if name!=label_column]
     columns.extend({'table':'df','name':name,'value_type':'number'} for name in measurements.values())
     viewer_root=select_project_path(settings.get('viewer_v2_root',root),'viewer root')
@@ -85,7 +92,14 @@ def build_project(root,*,scenes=None,markers=None,dataset=None,out=None,store=No
     if work.exists():raise ValueError('build workspace already exists; choose a new output name')
     work.mkdir(parents=True)
     log('preparing aligned tables for '+', '.join(p['scenes']))
-    tables=build_table_bundle(p['paths'],p['scenes'],p['columns'],dataset=p['dataset'],cache_root=p['cache'],out=work/'tables')
+    try:
+        tables=build_table_bundle(p['paths'],p['scenes'],p['columns'],dataset=p['dataset'],cache_root=p['cache'],out=work/'tables')
+    except BaseException:
+        # Only remove our own empty workspace; preserve partial products and other runs.
+        try:
+            if work.is_dir() and not any(work.iterdir()):work.rmdir()
+        except OSError as exc:log('could not remove empty workspace '+str(work)+': '+str(exc))
+        raise
     log('preparing selected channels/masks (immutable cache reused where valid)')
     assets=build_bundle(tables['index']['context'],p['sources'],{'scenes':p['scenes'],'channels':p['markers']},p['cache'],work/'images')
     # Save through the existing owner, preserving unrelated/inherited project settings.
@@ -94,7 +108,7 @@ def build_project(root,*,scenes=None,markers=None,dataset=None,out=None,store=No
     local,_=load_project_settings(p['root'],inherit=False)
     project_id=local.get('viewer_project_id') or hashlib.sha256(str(p['root']).encode('utf-8')).hexdigest()
     mailbox=select_project_path(current.get('roi_mailbox_dir',p['root']/'_roi_mailbox'),'ROI mailbox')
-    updates={'viewer_triplet_dir':str(p['paths']['obs'].parent),'viewer_stem':p['stem'],'viewer_dataset_id':p['dataset'],'study_thresholds_path':str(threshold_path),
+    updates={'viewer_triplet_dir':str(p['paths']['obs'].parent),'viewer_stem':p['stem'],'viewer_dataset_id':p['dataset'],'study_thresholds_path':str(threshold_path),'roi_mailbox_dir':str(mailbox),
       'viewer_v2_root':str(p['out'].parent),'viewer_project_id':project_id,'viewer_annotation_store':str(p['store']),'viewer_cache_root':str(p['cache']),
       'viewer_scenes':json.dumps(p['scenes']),'viewer_markers':json.dumps(p['markers']),
       'viewer_label_column':p['settings'].get('viewer_label_column','cellid'),'viewer_last_html':str(p['out']/'index.html'),

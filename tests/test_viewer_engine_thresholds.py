@@ -6,6 +6,26 @@ import unittest
 import test_viewer_engine_browser as browser_tests
 from test_viewer_engine_render import fixture
 from viewer.browser import run_html
+from viewer.thresholds import save_thresholds
+
+
+class ThresholdAdapterTests(unittest.TestCase):
+    def test_sparse_zero_merges_and_validation_preserve_previous_file(self):
+        import pandas as pd
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);bundle,_=fixture(root)
+            index=bundle['index'];index['project']={'root':str(root),'measurements':{'CD45':'Signal'}}
+            (Path(bundle['out'])/'index.json').write_text(json.dumps(index),encoding='utf-8')
+            target=root/'resources/studythresholds.csv';target.parent.mkdir()
+            target.write_text('Markers,A,Other\nCD45,9,8\nOtherMarker,7,6\n')
+            result=save_thresholds(root,{'CD45':{'A':0}},bundle=bundle['out'])
+            saved=pd.read_csv(target,index_col='Markers')
+            self.assertEqual(result['updated'],1);self.assertEqual(saved.at['CD45','A'],0)
+            self.assertEqual(saved.at['CD45','Other'],8);self.assertEqual(saved.at['OtherMarker','A'],7)
+            original=target.read_bytes()
+            for values in ({},{'Missing':{'A':1}},{'CD45':{'wrong_scene':1}},{'CD45':{'A':True}},{'CD45':{'A':float('nan')}},{'CD45':{'A':10**400}}):
+                with self.subTest(values=values),self.assertRaises(ValueError):save_thresholds(root,values,bundle=bundle['out'])
+                self.assertEqual(target.read_bytes(),original)
 
 
 @unittest.skipUnless(browser_tests.BROWSER,'Chromium is required for threshold tests')
