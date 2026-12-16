@@ -39,6 +39,7 @@
           if(!pin.scope.includes(panel.scene))throw new Error('highlight selection does not include this scene');
           dependencies.push({selection:pin.id,obs:pin.obs});
         }
+        if(panel.selection){const pin=getSelection(panel.selection);if(!pin.scope.includes(panel.scene))throw new Error('panel selection does not include scene');dependencies.push({selection:pin.id,obs:pin.obs});}
         return panel;
       });
       const width=Math.max(...panels.map(p=>p.size[0]))*Math.min(value.columns,panels.length),height=Math.max(...panels.map(p=>p.size[1]))*Math.ceil(panels.length/value.columns);
@@ -50,13 +51,14 @@
       for(const panel of normalized.panels){
         const previous=rendered?.outputs.get(panel.id);
         if(previous&&C.equal(previous.spec,panel)){outputs.set(panel.id,previous);continue;}
-        const styles=[];
+        const styles=[],visible=panel.selection?new Set(getSelection(panel.selection).obs):null;
         if(panel.overlay!==null){
           const source=resolveOverlay(panel.overlay,state);await built.ensure([source],[panel.scene]);
           const colors=new Map((panel.overlay.colors||[]).map(entry=>[entry.value,entry.color]));
           const labels=scenes[panel.scene].labels,ids=context.scenes[panel.scene];
           if(!Array.isArray(labels)||labels.length!==ids.length) throw new Error('scene label mapping differs from loaded cells');
           for(let i=0;i<ids.length;i++){
+            if(visible&&!visible.has(ids[i]))continue;
             const {present,value}=built.value(source,ids[i]);
             if(present&&value!==null){
               if(!colors.has(value)){if(panel.overlay.colors)throw new Error('palette missing category: '+String(value));colors.set(value,V.render.categoryColor(value));}
@@ -117,7 +119,8 @@
       const output=rendered?.outputs.get(id);if(!output)throw new Error('unknown preview panel');
       V.render.camera(region,output.meta.size);previews.set(id,region.slice());
     }
-    return {validate,render,read,capture,preview,snapshot:()=>structuredClone(view),canvas:id=>rendered?.outputs.get(id)?.canvas||null,
+    function clear(){view={panels:[],columns:1};rendered=null;previews.clear();return read();}
+    return {validate,render,read,capture,preview,clear,snapshot:()=>structuredClone(view),canvas:id=>rendered?.outputs.get(id)?.canvas||null,
       captures:()=>Object.fromEntries(captures),geometry:renderer.geometry};
   }
   V.view={create};

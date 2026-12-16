@@ -1,0 +1,24 @@
+{
+  "name": "viewer_three_scene_agent_test",
+  "description": "Generate a fresh three-scene viewer from the saved classifier DAS triplet; DSDNA/CD45/PANCK, 44,243 cells. Reuses immutable project cache; leaves legacy viewers and source triplets unchanged.",
+  "steps": [
+    {
+      "do": "home.viewer",
+      "with": {
+        "scenes": [
+          "015475ROI16",
+          "001749ROI01",
+          "018268ROI12"
+        ],
+        "markers": [
+          "DSDNA",
+          "CD45",
+          "PANCK"
+        ],
+        "dataset": "bcc_tree_inhouse_v3_20261207",
+        "output_folder": "Z:/Multiplex_IHC_studies/Isaac_Youm/CLASSIFIER_PROJECT/runs/tree_inhouse_v3_bcc_test_20261207_213831_780492/viewer_v2_recipe_three_scene",
+        "preview_only": "n"
+      }
+    }
+  ]
+}

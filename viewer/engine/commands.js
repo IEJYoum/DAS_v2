@@ -134,6 +134,7 @@
     api.canvas=id=>visual.canvas(id);
     api.captures=()=>visual.captures();
     api.preview=(panel,region)=>visual.preview(panel,region);
+    api.command('view.clear',{args:[],schema:{},example:{},help:'Clear visible panels; an empty filter never keeps a previous view.',validate:()=>null,preview:()=>({panels:0}),run:()=>visual.clear()});
     api.command('view.set',{
       args:['panels','columns'],help:'Render explicit native regions, channel slots and categorical overlays. All panels must succeed before replacing the view.',
       schema:{panels:'1-64 {id,scene,region:full|[x,y,w,h],size:[w,h],slots:[{channel:null|name,color:#RRGGBB,gain:0..100}],overlay:null|{column,opacity,revision?,colors?:[{value,color}]}}',columns:'grid columns 1-8'},
@@ -154,19 +155,20 @@
       run:r=>visual.capture(r.args,r.operation)
     });
     api.command('cells.select', {
-      args:['scope', 'predicate', 'sample','polygon'], required:['scope', 'predicate'],
+      args:['scope', 'predicate', 'sample','polygon','obs'], required:['scope', 'predicate'],
       help:'Pin matching loaded IDs and source revisions. Predicate terms are ANDed. Empty matches never mean all.',
-      schema:{scope:'distinct scene IDs or explicit all', predicate:'all or 1-32 AND terms {column,op,value}; op: eq | in | gt | gte | lt | lte | missing | present; missing/present omit value', sample:'optional {count,seed}; positive count and uint32 seed',polygon:'optional 3-512 native [x,y] vertices; one scene only; selects mask centroids including boundary'},
+      schema:{scope:'distinct scene IDs or explicit all', predicate:'all or 1-32 AND terms {column,op,value}; op: eq | in | gt | gte | lt | lte | missing | present; missing/present omit value', sample:'optional {count,seed}; positive count and uint32 seed',polygon:'optional 3-512 native [x,y] vertices; one scene only; selects mask centroids including boundary',obs:'optional exact loaded IDs restricting eligibility; empty means no cells'},
       example:{scope:[firstScene],predicate:'all'},
       validate:async(a, operation) => {
         const columns=state().columns, scope=V.query.scope(rows,a.scope);
         let eligible=null;
+        if(C.own(a,'obs')){if(!Array.isArray(a.obs)||new Set(a.obs).size!==a.obs.length||a.obs.some(id=>!rows.sceneFor.has(id)||!scope.scenes.includes(rows.sceneFor.get(id))))throw new Error('explicit IDs must belong to selected scenes');eligible=new Set(a.obs);}
         if(C.own(a,'polygon')){
           V.geometry.polygon(a.polygon);if(scope.scenes.length!==1)throw new Error('polygon selection needs exactly one scene');
           const scene=scope.scenes[0];if(!scenes[scene]?.geometry)throw new Error('polygon selection requires prepared geometry');
           const labels=V.geometry.polygonLabels(await visual.geometry(scene),a.polygon),mapping=scenes[scene].labels;
           if(!Array.isArray(mapping)||mapping.length!==context.scenes[scene].length)throw new Error('scene label mapping differs from loaded cells');
-          eligible=new Set(context.scenes[scene].filter((id,i)=>labels.has(mapping[i])));
+          eligible=new Set(context.scenes[scene].filter((id,i)=>labels.has(mapping[i])&&(eligible===null||eligible.has(id))));
         }
         await built.ensure(V.query.required(columns,a.predicate),scope.scenes);
         return V.query.select(context, rows, columns, a, operation,built.value,eligible);
@@ -287,6 +289,45 @@
         return {record, selection};
       }, preview:r => ({...previewEdit(r.record),selection:r.selection}),
       run:r => ({...stageEdit(r.record),selection:r.selection})
+    });
+    api.command('columns.scatter',{
+      args:['scene','x','y','log','limit','bins'],required:['scene','x','y'],
+      schema:{scene:'one exact slide_scene',x:'numeric X column',y:'numeric context column',log:'optional ln(1000*x+1), default false',limit:'1-10000 sampled points, default 6000',bins:'8-128, default 48'},
+      example:{scene:firstScene,x:'Signal',y:'Signal'},help:'Joined numeric scatter sample, full X histogram and 75th-percentile default threshold in measurement units.',
+      validate:async a=>{
+        if(!C.own(context.scenes,a.scene))throw new Error('unknown scatter scene');
+        const log=C.own(a,'log')?a.log:false,limit=C.own(a,'limit')?a.limit:6000,bins=C.own(a,'bins')?a.bins:48;
+        if(typeof log!=='boolean'||!Number.isInteger(limit)||limit<1||limit>10000||!Number.isInteger(bins)||bins<8||bins>128)throw new Error('invalid scatter options');
+        const sources=state().columns,x=V.query.resolve(sources,a.x),y=V.query.resolve(sources,a.y);
+        if(x.value_type!=='number'||y.value_type!=='number')throw new Error('scatter needs numeric measurements');await built.ensure([x,y],[a.scene]);
+        const pairs=[],xs=[];for(const obs of context.scenes[a.scene]){
+          const xv=built.value(x,obs).value,yv=built.value(y,obs).value;if(xv!==null)xs.push(xv);
+          if(xv===null||yv===null||(log&&(xv<0||yv<0)))continue;
+          pairs.push({obs,x:log?Math.log1p(1000*xv):xv,y:log?Math.log1p(1000*yv):yv});
+        }
+        xs.sort((a,b)=>a-b);let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
+        for(const p of pairs){xmin=Math.min(xmin,p.x);xmax=Math.max(xmax,p.x);ymin=Math.min(ymin,p.y);ymax=Math.max(ymax,p.y);}
+        const counts=new Array(bins).fill(0),density=new Array(bins*bins).fill(0);
+        const bin=(value,min,max)=>max===min?0:Math.max(0,Math.min(bins-1,Math.floor((value-min)/(max-min)*bins)));
+        for(const p of pairs){counts[bin(p.x,xmin,xmax)]++;density[bin(p.y,ymin,ymax)*bins+bin(p.x,xmin,xmax)]++;}
+        const points=pairs.length>limit?Array.from({length:limit},(_,i)=>pairs[Math.floor(i*pairs.length/limit)]):pairs;
+        return {scene:a.scene,x:{column:x.column,name:x.name,revision:x.revision},y:{column:y.column,name:y.name,revision:y.revision},log,
+          total:context.scenes[a.scene].length,paired:pairs.length,points,bins,counts,density,
+          bounds:pairs.length?[xmin,xmax,ymin,ymax]:null,default_threshold:xs.length?Math.round(xs[Math.min(xs.length-1,Math.floor(xs.length*.75))]*1000)/1000:null};
+      },preview:r=>r,run:r=>r
+    });
+    api.command('thresholds.apply',{
+      args:['column','thresholds','target'],schema:{column:'numeric measurement column',thresholds:'object of exact slide_scene to finite threshold',target:'text annotation column, e.g. thresh_CD45'},
+      example:{column:'Signal',thresholds:{[firstScene]:1},target:'thresh_Signal'},help:'Legacy strict > threshold: label every targeted cell +/-; missing measurements are negative.',
+      validate:async(a,operation)=>{
+        const source=V.query.resolve(state().columns,a.column);if(source.value_type!=='number'||!C.dictionary(a.thresholds)||!Object.keys(a.thresholds).length)throw new Error('thresholds need a numeric source and explicit scene values');
+        const changes={},counts={};for(const [scene,threshold]of Object.entries(a.thresholds)){
+          if(!C.own(context.scenes,scene)||!Number.isFinite(threshold))throw new Error('invalid threshold scene/value');await built.ensure([source],[scene]);
+          let positive=0;for(const obs of context.scenes[scene]){const value=built.value(source,obs).value,label=value!==null&&value>threshold?'+':'-';changes[obs]=label;if(label==='+')positive++;}
+          counts[scene]={positive,negative:context.scenes[scene].length-positive,total:context.scenes[scene].length};
+        }
+        return {edit:registry.get('cells.label').validate({column:a.target,changes,value_type:'text'},operation),counts,source:{column:source.column,revision:source.revision}};
+      },preview:r=>({...previewEdit(r.edit.record),counts:r.counts,source:r.source}),run:r=>({...stageEdit(r.edit.record),counts:r.counts,source:r.source})
     });
     api.command('store.load',{
       args:[],schema:{},example:{},help:'Explicitly read the configured physical store. Only verified disk records become committed; unsaved work is retained.',

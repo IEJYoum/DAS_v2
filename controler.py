@@ -3204,6 +3204,43 @@ def _run_legacy_old_tool(state: SessionState) -> None:
     )
 
 
+def startup_viewer(state: SessionState, scenes=None, markers=None, dataset=None,
+                   output_folder=None, preview_only=None):
+    """Recipe entry for saved-triplet generation; leave the legacy live-data menu alone."""
+    from support.shared_utils import flexMenu
+    scenes = recipe.ask('scenes', scenes, lambda: flexMenu('Exact slide_scene (empty uses project config)', input_fn=io.iget))
+    markers = recipe.ask('markers', markers, lambda: flexMenu('Viewer marker (empty uses project config)', input_fn=io.iget))
+    dataset = recipe.ask('dataset', dataset, 'Stable viewer dataset identity (empty uses project config): ')
+    output_folder = recipe.ask('output_folder', output_folder, 'Fresh viewer output folder: ')
+    preview_only = recipe.ask('preview_only', preview_only, 'Resolve inputs only? (y): ')
+    if recipe.collecting():
+        return state
+    if preview_only not in ('y', 'n'):
+        raise recipe.RecipeError('preview_only must be y or n')
+    from support.project_config import select_project_path
+    from viewer.project import project_inputs, build_project
+    out = select_project_path(output_folder, 'viewer output', base_dir=state.data_folder)
+    kwargs = dict(scenes=scenes, markers=markers, dataset=dataset, out=out)
+    if preview_only == 'y':
+        inputs = project_inputs(state.data_folder, **kwargs)
+        summary = {'scenes': {s: len(v['labels']) for s, v in inputs['sources'].items()},
+                   'measurements': inputs['measurements'], 'output': str(inputs['out'])}
+        owner = recipe.current_step()
+        if owner is not None:
+            owner.scope['viewer_inputs'] = summary
+        io.iprint('Viewer inputs resolved (no image pixels read):', summary)
+        return summary
+    result = build_project(state.data_folder, **kwargs, config_changed=invalidate_project_config)
+    products = [Path(result['out']) / name for name in ('index.html', 'project_build_report.json')]
+    if not all(path.is_file() for path in products):
+        raise recipe.RecipeError('Viewer returned without its HTML and build report')
+    owner = recipe.current_step()
+    if owner is not None:
+        owner.outputs.extend(str(path) for path in products)
+    io.iprint('Viewer written:', products[0])
+    return result
+
+
 def _run_legacy_html(state: SessionState) -> None:
     _run_legacy_call(
         state,

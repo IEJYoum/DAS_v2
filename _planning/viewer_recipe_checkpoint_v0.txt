@@ -1,0 +1,20 @@
+Viewer recipe checkpoint
+========================
+Generation now has a named home.viewer recipe action through the ordinary
+controller and run_record. See _usage_guides/viewer_recipes_v0.txt and the
+concrete viewer_three_scene_agent_test recipe. Background startup was checked;
+completion and browser acceptance were deliberately not watched.
+
+This checkpoint also preserves the preceding in-progress project adapter and
+separate-app work. It is not a GUI cutover or full legacy-app parity claim.
+Existing production HTML launch is unchanged. Tests: 69 existing engine tests,
+30 recipe/framework tests, plus named-answer declaration lint passed.
+Standalone node syntax checking was unavailable (node not on PATH).
+
+Before app acceptance: add dedicated separate-app browser tests; make ROI CSV
+and native exports compile local batches as Save does; ensure threshold CSV
+imports replace corresponding working values and project CSV saves preserve
+other tabs' changes. Those UI paths are not covered by the existing engine
+suite. Do not infer app acceptance from recipe startup or a successful build.
+Figure packaging currently supports project-global PNGs only, not old scoped
+figure discovery. Live unsaved DAS triplets are not yet a generation input.

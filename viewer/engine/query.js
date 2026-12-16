@@ -121,7 +121,9 @@
   }
   function selectionSummary(pin, rows, columns, offset = 0, limit = 100) {
     const revisions = new Set(columns.map(c => c.revision));
+    const per_scene=Object.fromEntries(pin.scope.map(scene=>[scene,0]));for(const id of pin.obs){const scene=rows.sceneFor.get(id);if(C.own(per_scene,scene))per_scene[scene]++;}
     return {selection:pin.id, cell_index_rev:pin.cell_index_rev, scope:pin.scope, predicate:pin.predicate,
+      per_scene,
       columns:pin.columns, sample:pin.sample, matched:pin.matched, count:pin.obs.length,
       out_of_scope:pin.obs.filter(id => !rows.sceneFor.has(id)).length,
       stale:pin.columns.some(c => !revisions.has(c.revision)),

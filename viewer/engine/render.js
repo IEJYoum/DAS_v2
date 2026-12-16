@@ -51,7 +51,8 @@
       try{const result=await tiles.get(key);while(tiles.size>96)tiles.delete(tiles.keys().next().value);return result;}catch(e){tiles.delete(key);throw e;}
     }
     function validate(panel){
-      C.fields(panel,['id','scene','region','size','slots','overlay',...(C.own(panel,'highlight')?['highlight']:[])],'panel');C.text(panel.id,'panel ID',true);
+      C.fields(panel,['id','scene','region','size','slots','overlay',...(C.own(panel,'highlight')?['highlight']:[]),...(C.own(panel,'selection')?['selection']:[])],'panel');C.text(panel.id,'panel ID',true);
+      if(C.own(panel,'selection')&&panel.selection!==null)C.text(panel.selection,'panel selection',true);
       if(!C.own(context.scenes,panel.scene)||!scenes[panel.scene]?.channels) throw new Error('scene has no prepared visual assets: '+panel.scene);
       const region=panel.region==='full'?[0,0,...scenes[panel.scene].size]:panel.region;
       camera(region,panel.size);

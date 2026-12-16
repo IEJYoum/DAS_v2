@@ -118,6 +118,14 @@ MENUS = {
         root_unported("home.roi_mailbox", "check ROI mailbox", "controler:check_roi_mailbox"),
         root_unported("home.threshold_updates", "import study threshold updates", "controler:import_study_threshold_updates"),
         root_unported("home.recipes", "recipes", "controler:recipe_menu"),
+        Action("home.viewer", "build new viewer from saved triplet", "controler:startup_viewer",
+               "Generate the new viewer using saved project inputs, exact slide_scene selections and the shared asset cache. Does not use unsaved live edits.", {
+                   "scenes": ("list", "Exact slide_scene values; [] uses the configured selection."),
+                   "markers": ("list", "Channel names; [] uses the configured selection."),
+                   "dataset": ("text", "Stable dataset identity; empty uses viewer_dataset_id from project config."),
+                   "output_folder": ("path", "Fresh viewer folder, relative to the project or absolute; existing outputs are never overwritten."),
+                   "preview_only": ("yes_no", "y = resolve saved tables and source paths without reading image pixels; n = build.")
+               }),
     ],
     "ifp.main": [
         Action("ifp.selection", "general data handling", "IFprocessing7:selection", "Data handling commands.", {}, "ifp.selection"),

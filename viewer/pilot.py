@@ -51,7 +51,7 @@ def load_bundle(bundle):
     path = (path / "index.json" if path.is_dir() else path).resolve()
     index = json.loads(path.read_text(encoding="utf-8"))
     required={"contract", "version", "context", "scenes", "capabilities"}
-    if (not isinstance(index, dict) or not required <= set(index) <= required | {"columns"}
+    if (not isinstance(index, dict) or not required <= set(index) <= required | {"columns","project","figures"}
             or index["contract"] != "dasv.bundle" or type(index["version"]) is not int or index["version"] != 1):
         raise ValueError("invalid bundle index contract")
     context = validate_context(index["context"])
@@ -199,8 +199,9 @@ def execute(request, store, *, bundle=None, session_path=None, browser=None, str
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--request", required=True)
-    parser.add_argument("--bundle", required=True)
-    parser.add_argument("--store", required=True)
+    parser.add_argument("--bundle")
+    parser.add_argument("--store")
+    parser.add_argument('--project')
     parser.add_argument("--out", required=True)
     parser.add_argument("--session")
     parser.add_argument("--browser")
@@ -208,6 +209,13 @@ def main(argv=None):
     parser.add_argument("--strict", action="store_true", help="Fail on any store/lineage error instead of operating on healthy columns")
     args = parser.parse_args(argv)
     try:
+        if args.project:
+            from .project import project_locations
+            configured=project_locations(args.project)
+            args.bundle=args.bundle or str(configured['bundle']);args.store=args.store or str(configured['store'])
+            index,_=load_bundle(args.bundle)
+            if index['context']['dataset']!=configured['dataset']:raise ValueError('bundle differs from configured DAS dataset')
+        if not args.bundle or not args.store:raise ValueError('provide --project or explicit --bundle and --store')
         result = execute(json.loads(Path(args.request).read_text(encoding="utf-8")),
                          args.store, bundle=args.bundle, session_path=args.session, browser=args.browser, strict=args.strict,
                          capture_dir=args.capture_dir or str(Path(args.out).resolve().parent/'captures'))

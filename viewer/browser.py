@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import base64
 import os
 import shutil
 import subprocess
@@ -54,7 +55,7 @@ def _connect_page(profile,uri,process,deadline,report):
     raise RuntimeError('browser startup deadline exceeded')
 
 
-def run_html(path,result_id,*,browser=None,timeout=45,diagnostics=None):
+def run_html(path,result_id,*,browser=None,timeout=45,diagnostics=None,capture_path=None):
     try:import websocket
     except ImportError as exc:raise RuntimeError('Headless viewer requires websocket-client>=1.8,<2 (environment.yml)') from exc
     browser=find_browser(browser);started=time.monotonic();deadline=started+timeout
@@ -78,6 +79,13 @@ def run_html(path,result_id,*,browser=None,timeout=45,diagnostics=None):
                         result=json.loads(value);report.update(phase='complete',seconds=round(time.monotonic()-started,3),output_bytes=len(value.encode('utf-8')));break
                     time.sleep(.05)
                 else:raise RuntimeError('request result deadline exceeded')
+                if capture_path is not None:
+                    from support.filesystem_utils import atomic_write_with_retry
+                    request_id+=1;_rpc(connection,request_id,'Emulation.setDeviceMetricsOverride',{'width':1500,'height':1050,'deviceScaleFactor':1,'mobile':False},deadline)
+                    request_id+=1;capture=_rpc(connection,request_id,'Page.captureScreenshot',{'format':'png','captureBeyondViewport':False},deadline)
+                    pixels=base64.b64decode(capture['data'],validate=True)
+                    atomic_write_with_retry(capture_path,lambda p:Path(p).write_bytes(pixels),retry_seconds=1,max_minutes=1,require_nonempty=True)
+                    report['screenshot']=str(Path(capture_path).resolve())
                 connection.send(json.dumps({'id':request_id+1,'method':'Browser.close','params':{}}))
                 try:process.wait(timeout=2);report['terminated_after_result']=False
                 except subprocess.TimeoutExpired:report['terminated_after_result']=True

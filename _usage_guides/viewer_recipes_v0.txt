@@ -1,0 +1,37 @@
+Viewer generation for agents
+===========================
+
+Use the ordinary DAS recipe runner, not a browser automation loop, to generate
+a viewer. Inspect its current contract with:
+
+    python run_recipe.py --action home.viewer
+
+home.viewer reads a SAVED triplet through the project's viewer_triplet_dir and
+viewer_stem (or das_triplet/export.json). It does not consume unsaved live edits.
+obs.slide_scene is authoritative. Explicit scenes/markers select a small build;
+[] uses the configured selection. dataset is stable across related builds.
+Source mappings, cache and annotation-store paths use the DAS project config.
+The existing legacy HTML menu is not switched to this new engine by this port.
+
+Save recipes in PROJECT/recipes and copy them unchanged to
+prefab_recipes/misc recipes. Follow recipe_agent_quickstart_v0.txt.
+
+    python run_recipe.py --project PROJECT --check RECIPE
+    python run_recipe.py --project PROJECT --run RECIPE
+
+preview_only=y resolves tables and paths without reading TIFF pixels. This is
+an executed preflight, not a scientific or browser rendering test. Set it to n
+to build into a fresh output_folder. Existing output folders are rejected.
+
+For long builds, start the ordinary --run command as a background process with
+persistent stdout/stderr logs. Confirm once that the process is alive and its
+recipe_runs entry/log shows the viewer action has started, then return. Do not
+wait for completion or keep polling unless the user asks. Report the recipe,
+recipe_runs directory, logs and intended HTML path. Healthy startup is not a
+successful completed build. On a later status request inspect run.json,
+steps.jsonl, run.log, process exit evidence and project_build_report.json.
+
+After generation, viewer.pilot --project PROJECT supports small unattended
+viewer commands; viewer.app_pilot captures the actual app UI. Use these for
+targeted inspection/editing, not as an alternate generation workflow. Browser
+folder permission is a human grant; Python commands use the configured store.
