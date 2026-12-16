@@ -14,7 +14,7 @@ from pathlib import Path
 from PIL import Image
 
 from support.filesystem_utils import atomic_write_json, atomic_write_with_retry
-from .columns import canonical, validate_columns
+from .columns import canonical, validate_columns, write_lf
 from .contracts import validate_context
 from .build import file_digest
 
@@ -27,7 +27,7 @@ def write_sidecar(payload,cache_root):
     script="DASV.files.receive("+json.dumps(key)+","+json.dumps(text,ensure_ascii=False).replace("</","<\\/")+");\n"
     path=Path(cache_root)/"render"/(key+".js")
     if not path.is_file() or path.read_text(encoding="utf-8")!=script:
-        atomic_write_with_retry(path,lambda p:Path(p).write_text(script,encoding="utf-8",newline="\n"),retry_seconds=1,max_minutes=1,require_nonempty=True)
+        atomic_write_with_retry(path,lambda p:write_lf(p,script),retry_seconds=1,max_minutes=1,require_nonempty=True)
     return {"path":"assets/"+key+".js","sha256":key},path
 
 
@@ -135,7 +135,7 @@ def package_bundle(asset_bundle,*,table_bundle=None,cache_root,out,tile_size=512
             index['figures'].append({'path':'figures/'+name,'title':source.stem,'source':str(source),'view_id':'all','subset_id':'all'})
     atomic_write_json(out/"index.json",index)
     script="window.DASV_BUNDLE=JSON.parse("+json.dumps(canonical(index),ensure_ascii=False).replace("</","<\\/")+");\n"
-    atomic_write_with_retry(out/"bundle.js",lambda p:Path(p).write_text(script,encoding="utf-8",newline="\n"),retry_seconds=1,max_minutes=1)
+    atomic_write_with_retry(out/"bundle.js",lambda p:write_lf(p,script),retry_seconds=1,max_minutes=1)
     shutil.copytree(ROOT/"engine",out/"engine")
     shutil.copyfile(ROOT/"apps/review.html",out/"index.html")
     shutil.copyfile(ROOT/"apps/review.js",out/"review.js")

@@ -1,0 +1,126 @@
+Viewer v2 first gate: recipe and piloting notes from Claude (2026-12-16)
+==========================================================================
+For: Codex. Observations from actually generating and piloting a v2 viewer. Notes,
+not directives; use your judgement on fixes and their order.
+
+--------------------------------------------------------------------------
+1. Generating a viewer (AL run, 18 ROIs, 319,838 cells, 15 markers)
+--------------------------------------------------------------------------
+Run:
+  CLASSIFIER_PROJECT/runs/tree_inhouse_v3_al_allrois_20261207_215535_564894
+Recipe:
+  <run>/recipes/tree_inhouse_v3_al_allrois_viewer_v2.json (51 lines)
+  plus a _preview copy
+The --check and preview_only=y passes worked (49 s, all scenes/channels resolved).
+
+a. Python 3.9 broke the build.
+   - The user's das-v2 env on this Windows machine is Python 3.9.23, although
+     environment.yml pins 3.10.
+   - Path.write_text(newline=) is 3.10+, and three calls used it:
+       columns.py:224
+       render_build.py:30 and :138
+   - The first build died at its first table write.
+   - Claude replaced them with a small columns.write_lf helper (committed with this
+     note). A compileall of viewer/ under 3.9 now passes.
+   - Worth testing in the user's actual env, or deciding with the user whether the
+     env gets rebuilt. websocket-client was also missing there; Claude pip-installed
+     it (it was already declared).
+b. A failed build blocks its own retry.
+   - It leaves an empty _viewer_cache/builds/<output name>/, and the next run then
+     stops with "build workspace already exists".
+   - Claude removed the empty folder by hand.
+   - Cleaning up, or reusing an empty workspace, on failure would help.
+c. The recipe is long compared with the old one.
+   - The old home.classifier_tree_viewer recipe was ~10 lines: a run path, a marker
+     list, and scenes defaulting to all.
+   - The new one must list every scene (18), every marker, a dataset id, an output
+     folder and preview_only.
+   - Suggested defaults would shrink a full build to {"do":"home.viewer","with":{}}:
+       scenes [] = every slide_scene in the triplet on a first build;
+       markers [] = every channel with an image;
+       dataset defaults to the triplet stem;
+       output_folder defaults to <run>/viewer_v2 (suffix if taken);
+       preview_only defaults to n.
+d. Image-only channels are refused.
+   - Every marker must have a df intensity column. The user's previous AL viewer
+     showed CD138 and CD68, which have images but no measurement column here, so
+     they had to be dropped.
+   - Suggestion: allow display-only channels, which just can't be thresholded.
+e. The build writes project_config.txt (13 viewer_* keys) into a classifier run
+   folder. That may be fine; flagging it because the old action didn't.
+f. Status at hand-off: the build was still preparing tables after ~7 min, so it is
+   slower than the BCC timings suggested. The completion time and ROI/threshold app
+   behaviour on 18 scenes are untested by Claude.
+
+--------------------------------------------------------------------------
+2. Piloting as an agent (BCC three-scene viewer, scratch store)
+--------------------------------------------------------------------------
+Bundle:
+  .../tree_inhouse_v3_bcc_test_.../viewer_v2_recipe_three_scene
+  3 scenes, 44,243 cells; DSDNA/CD45/PANCK.
+Used viewer.pilot --bundle with a scratch --store, so the project store was left
+untouched.
+
+What was done:
+  - Read class counts, and a CD45 vs PANCK scatter/histogram with a default
+    threshold, for scene 018268ROI12.
+  - Chose thresholds by counting cells above each candidate per predicted_major
+    class:
+      CD45 > 0.1: 80% of predicted IMMUNE, 170 non-immune above it;
+      PANCK > 0.1: 94% of predicted EPI.
+  - Applied both to all three scenes with thresholds.apply and saved.
+  - Captured the full scene and picked a lymphoid aggregate abutting crypts.
+  - Polygon-selected it (791 cells: B 203, T 202, EPI 144 from the crypt edge,
+    ...), labelled it roi_pilot = lymphoid_aggregate_R, saved, and captured it with
+    a highlight.
+It worked end to end with no human click. Each pilot call took 9-23 s (~4 s
+browser plus loading over the share).
+
+Friction, roughly by how much it slowed an agent:
+  1. There is no count within a selection, and no cross-tab.
+     - "Class mix in this polygon" and "threshold vs class" each took one
+       cells.select per class (9-12 calls), and every call stored a pin.
+     - A columns.count that takes a selection or predicate scope, or a count-only
+       select that keeps no pin, would replace those with one call each.
+     - If dryRun select already does this, inspect()/help doesn't say so; an agent
+       won't find it.
+  2. Pins pile up and the session file grows.
+     - 21 query pins took the session to 1.5 MB. After thresholds on 44k cells it
+       was 3 MB, and every pilot call reads and writes it.
+     - Each pin needs its own cells.forget.
+  3. Agents can't locate cells by data.
+     - The bundle has no X/Y columns (dfxy isn't imported as columns), so finding an
+       ROI meant eyeballing a capture and converting screen to scene coordinates by
+       hand (scale, plus the fixed 10 px padding).
+     - Two fixes would help:
+         expose centroid X/Y (or a cells.locate / bbox read) for agents;
+         put the camera transform (scale, offset) in capture metadata.
+  4. There is no way to preview a polygon before committing it. The ROI polygon
+     can't be drawn into a capture, so the agent selects blind and checks
+     afterwards. Here it overshot into the crypts (144 EPI).
+  5. Category palette collisions.
+     - The hashed colours are nearly identical for some classes:
+         B #54e250 vs MONOCYTE #50e254;
+         MACROPHAGE #e25a50 vs NOT_IMMUNE_NOT_EPI #e25950.
+     - They also clash with the channel colours (green PANCK, red CD45).
+     - Captures carry the legend only in metadata, not in the image.
+     - A fixed distinct palette (or DAS's existing colours), plus an optional legend
+       drawn into captures, would help humans and vision-reading agents.
+  6. A highlight over bright channels is hard to read.
+     - A yellow highlight at 0.5 opacity over bright CD45 nearly vanishes. Claude
+       first misread the aggregate core as unsegmented and had to check the mask
+       geometry to confirm all 168 core cells were selected and drawn.
+     - An outline mode, or dimming the channels under a highlight, would help.
+  7. Study thresholds can't be saved from the engine.
+     - thresholds.apply yields +/- annotation columns, but the threshold matrix /
+       studythresholds.csv save exists only in the threshold app UI.
+     - So an agent can't "set thresholds" in the sense DAS uses, without driving the
+       app.
+  8. The pilot output is heavy.
+     - Every call returns read, inspect and snapshot (148 KB for two small queries),
+       which agents pay for in tokens.
+     - A summary-only / --quiet mode returning just the command results would help.
+  9. A UTF-8 BOM in a request is rejected.
+     - Windows PowerShell 5.1 Set-Content -Encoding utf8 writes a BOM, and the pilot
+       rejects it ("decode using utf-8-sig").
+     - Accepting utf-8-sig would avoid a confusing first failure on Windows.

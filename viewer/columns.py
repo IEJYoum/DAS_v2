@@ -26,6 +26,12 @@ def canonical(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
+def write_lf(path, text):
+    """UTF-8 text with LF line endings; Path.write_text(newline=) needs Python 3.10."""
+    with open(path, "w", encoding="utf-8", newline="\n") as stream:
+        stream.write(text)
+
+
 def row_revision(ids):
     return hashlib.sha256(canonical(ids).encode("utf-8")).hexdigest()
 
@@ -221,7 +227,7 @@ def build_table_bundle(paths, scenes, columns, *, dataset, cache_root, out):
             artifact = cache / "columns" / (key + ".js")
             reused = artifact.is_file() and artifact.read_text(encoding="utf-8") == script
             if not reused:
-                atomic_write_with_retry(artifact, lambda p:Path(p).write_text(script, encoding="utf-8", newline="\n"), retry_seconds=1, max_minutes=1, require_nonempty=True)
+                atomic_write_with_retry(artifact, lambda p:write_lf(p, script), retry_seconds=1, max_minutes=1, require_nonempty=True)
             artifacts.append({"path":str(artifact), "key":key, "status":"reused" if reused else "written", "bytes":artifact.stat().st_size})
             descriptor["scenes"][scene] = {"path":"columns/" + key + ".js", "sha256":key, "row_rev":chunk["row_rev"], "count":len(ids)}
         descriptors.append(descriptor)
