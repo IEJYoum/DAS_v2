@@ -26,9 +26,18 @@ reasoning in the replay player (see `viewer/README.txt`, "Transcripts and replay
 
 ## Procedure
 
-Run requests with `python -m viewer.pilot --project PROJECT --request R.json --out O.json
---session S.json --transcript T.json --summary` (or `--bundle` plus a scratch `--store`
-while exploring). Give every command a `note`.
+Start with `python -m viewer.pilot --project PROJECT --request R.json --label thresholding`.
+Continue using `--session-dir NAME` with the returned session folder. The transcript,
+requested capture pixels, notes and ready-to-open replay are automatic. Give every
+command a `note`. Explicit `--out`/`--store` remain available for scratch work.
+
+Request images before deciding, return from that call, inspect the PNGs, then send
+the next request with the observations/decision in its command notes. A single batch
+that applies cutoffs before capturing images is not image-guided thresholding.
+The log records which images were requested; it does not track which were opened.
+`viewer.app_pilot --project PROJECT --app threshold --scene SCENE --session-dir NAME`
+automatically logs the real app screenshot. For other tool screenshots, attach the
+PNG with `viewer.pilot --project PROJECT --session-dir NAME --image FILE.png --note CAPTION`.
 
 1. **Orient (numbers).** Per scene, read the distribution:
    `columns.histogram {column, scope:[scene], bins:64}` and/or

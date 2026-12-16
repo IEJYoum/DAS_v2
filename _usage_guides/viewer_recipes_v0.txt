@@ -49,7 +49,7 @@ Open watch.html: the transcript is preloaded in the existing isolated player.
 The viewer link is relative (normally ../../VIEWER/), as are player scripts and
 capture links. Moving the project and viewer together preserves watching; no
 Z: drive letter, file:// JSON fetch, server or browser folder grant is required.
-The small player runtime is pinned per session; image assets are not copied.
+The small player runtime is pinned per session; source image assets are not copied.
 The derived watch.html embeds the transcript so it opens directly from disk.
 transcript.json remains the record, not a second annotation/threshold store.
 
@@ -88,6 +88,34 @@ explicitly; this automatic layout is for the Python agent pilot.
 Existing viewer_agent_checks examples are not moved. Normal project config and
 viewer ownership still govern Python execution after a project move; the
 relative watch page itself does not depend on old absolute project settings.
+
+Requested images in the log
+---------------------------
+Every successful view.capture is embedded in transcript.json by content hash.
+The player shows those exact PNG pixels, not a replacement rendering of the
+current view. Log view includes thumbnails in command order. Images are stored
+once per hash, including across continued calls. Missing/corrupt embedded pixels
+are an explicit replay problem. This records requests, NOT proof of inspection.
+
+Capture a real app into the same session (omit --session-dir to start a new one):
+
+    python -m viewer.app_pilot --project PROJECT --app threshold --scene SCENE --session-dir NAME
+
+This logs its screenshot automatically and retains its app-specific result under
+results/. Main/ROI/Threshold captures use saved app state; they do not inherit
+unsaved pilot edits. Use view.capture for the pilot's pending/current panels.
+Explicit app_pilot --out FOLDER remains a scratch capture, outside session logging.
+
+For a screenshot/image requested through another tool, attach its PNG explicitly:
+
+    python -m viewer.pilot --project PROJECT --session-dir NAME --image FILE.png --note "Scatterplot requested for CD45"
+
+This adds an evidence.image event through the same session/numbered request path;
+it changes no scientific data. PNGs share the 4096-pixel-side / 16M-pixel limit.
+There is no interception of arbitrary tool calls, and no 'actually opened' flag.
+Record interpretations in ordinary command notes. For image-guided decisions,
+request/capture first, inspect the returned file, then submit the next decision;
+do not apply a cutoff and capture afterward while claiming visual selection.
 
 Save destinations
 -----------------

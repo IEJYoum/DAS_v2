@@ -8,7 +8,8 @@
   const HEADER = ['session', 'app', 'parent', 'dataset', 'cell_index_rev', 'fingerprint', 'engine_api', 'browser', 'baseline'];
 
   function validate(transcript) {
-    C.fields(transcript, ['contract', 'version', 'header', 'entries', 'records', 'missing'], 'transcript');
+    C.fields(transcript, ['contract', 'version', 'header', 'entries', 'records', 'missing', ...(C.own(transcript,'images')?['images']:[])], 'transcript');
+    if(C.own(transcript,'images')&&!C.dictionary(transcript.images))throw new Error('invalid transcript images');
     if (transcript.contract !== 'dasv.transcript' || transcript.version !== 1) throw new Error('unsupported transcript contract/version');
     C.fields(transcript.header, HEADER, 'transcript header');
     if (!Array.isArray(transcript.entries) || !C.dictionary(transcript.records) || !Array.isArray(transcript.header.baseline)) throw new Error('invalid transcript body');
@@ -31,6 +32,13 @@
     const transcript = validate(copy(input)), header = transcript.header, entries = transcript.entries, records = transcript.records;
     const fingerprint = await V.files.hash(V.transcripts.fingerprintText(bundle.context, bundle.scenes, bundle.columns || []));
     const problems = [];
+    const images=transcript.images||{};
+    const required=new Set(entries.filter(e=>e.ok&&!e.dryRun).map(e=>e.name==='evidence.image'?e.args.sha256:e.name==='view.capture'&&C.own(transcript,'images')?e.summary?.sha256:null).filter(Boolean));
+    for(const hash of required){
+      try{
+        if(typeof images[hash]!=='string'||!images[hash].startsWith('data:image/png;base64,')||await pngHash(images[hash])!==hash)throw new Error('missing/corrupt');
+      }catch(_){problems.push('recorded image missing or corrupt: '+hash);}
+    }
     if (header.dataset !== bundle.context.dataset) problems.push('transcript dataset ' + header.dataset + ' differs from this viewer (' + bundle.context.dataset + ')');
     else if (header.fingerprint !== fingerprint) problems.push('viewer data differ from the recording (bundle fingerprint changed)');
     if (header.engine_api !== 1) problems.push('transcript engine API ' + header.engine_api + ' is not supported');
@@ -116,7 +124,7 @@
     }
 
     reset();
-    return {header, entries, fingerprint, problems, missing, step, seek, reset, status,
+    return {header, entries, images, fingerprint, problems, missing, step, seek, reset, status,
       position: () => position, results: () => results, engine: () => engine};
   }
 

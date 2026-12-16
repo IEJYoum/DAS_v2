@@ -276,6 +276,11 @@ reproduces them exactly.
   Humans:  apps: "Export Transcript" (in memory until exported; not written otherwise).
            player.html in every bundle: load a transcript, step/back/play/scrub.
            'Log view' lists every recorded call in order; click one to show its state.
+           Python transcripts embed requested capture PNGs once per content hash.
+           Capture steps display the original pixels; Log view includes thumbnails.
+           app_pilot defaults to the same automatic session output; use --session-dir
+           to append app screenshots, or pilot --image PNG --note CAPTION to attach
+           an image from another tool. This records requests, not proof of inspection.
            It re-executes in its own engine with an in-memory store: it never saves,
            mails or touches the live session. Each step shows only the state its
            recorded command produced; panels can carry a committed polygon outline

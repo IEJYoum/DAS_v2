@@ -209,10 +209,14 @@ class RenderTests(unittest.TestCase):
                 {'name':'cells.label','operation':'label','args':{'column':'Review','obs':['A_1'],'value':'checked','value_type':'text'}},
                 {'name':'store.save','operation':'save','args':{}},
                 {'name':'view.capture','operation':'capture','args':{'panel':'main'}}]}
-            with mock.patch('viewer.pilot.atomic_write_with_retry',side_effect=OSError('capture folder offline')):
-                result=execute(request,root/'store',bundle=bundle['out'],session_path=root/'session.json',capture_dir=root/'captures',browser=browser_tests.BROWSER)
+            with mock.patch('viewer.sessions.save_image',side_effect=OSError('capture folder offline')):
+                result=execute(request,root/'store',bundle=bundle['out'],session_path=root/'session.json',capture_dir=root/'captures',transcript_path=root/'transcript.json',browser=browser_tests.BROWSER)
             self.assertFalse(result['ok']);self.assertFalse(result['snapshot']['pending'])
             self.assertEqual(len(load_store(root/'store',bundle['index']['context'])['records']),1)
             saved=json.loads((root/'session.json').read_text())
             self.assertEqual(saved['history'][2]['result']['status'],'written')
             self.assertEqual(result['errors'][-1]['capture'],'capture')
+            transcript=json.loads((root/'transcript.json').read_text())
+            self.assertFalse(transcript['entries'][-1]['ok'])
+            self.assertIn('capture folder offline',transcript['entries'][-1]['error'])
+            self.assertEqual(transcript['images'],{})

@@ -37,6 +37,7 @@
         return {token: r.token || null, panels: (r.panels || []).map(p => ({panel: p.panel, scene: p.scene, region: p.region, cells: p.cells, highlighted: p.highlighted,
           legend: (p.legend || []).map(e => ({value: e.value, count: e.count}))}))};
       case 'view.capture': return {...pick('capture', 'token', 'size'), ...(typeof r.path === 'string' ? {sha256: r.path.split(/[\\/]/).pop().replace(/\.png$/, '')} : {})};
+      case 'evidence.image': return pick('sha256', 'label');
       default: return null;
     }
   }
@@ -374,6 +375,16 @@
         return {record, selection};
       }, preview:r => ({...previewEdit(r.record),selection:r.selection}),
       run:r => ({...stageEdit(r.record),selection:r.selection})
+    });
+    api.command('evidence.image',{
+      args:['sha256','label'],schema:{sha256:'SHA-256 of requested PNG',label:'image source/caption'},
+      example:{sha256:'0'.repeat(64),label:'Threshold screenshot'},
+      help:'Log a requested image, not a scientific edit or proof of inspection. Python attaches exact pixels.',
+      validate:a=>{
+        if(typeof a.sha256!=='string'||!/^[a-f0-9]{64}$/.test(a.sha256))throw new Error('invalid image hash');
+        C.text(a.label,'image label');if(a.label.length>500)throw new Error('image label too long');
+        return copy(a);
+      },preview:r=>r,run:r=>r
     });
     api.command('columns.scatter',{
       args:['scene','x','y','log','limit','bins'],required:['scene','x','y'],

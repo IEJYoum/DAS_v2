@@ -3,17 +3,59 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import html
+import io
+import base64
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 from urllib.parse import quote
+from PIL import Image
 
 from support.filesystem_utils import atomic_write_json, atomic_write_with_retry, retry_io
 from .columns import write_lf
 
 SOURCE=Path(__file__).resolve().parent
+
+
+def image_bytes(raw):
+    with Image.open(io.BytesIO(raw)) as image:
+        if image.format!='PNG' or max(image.size)>4096 or image.width*image.height>16777216:
+            raise ValueError('evidence requires a PNG no larger than 4096 pixels per side / 16 megapixels')
+        image.verify()
+    return hashlib.sha256(raw).hexdigest()
+
+
+def save_image(raw,directory):
+    target=Path(directory).resolve()/(image_bytes(raw)+'.png')
+    if target.exists() and target.read_bytes()!=raw:raise ValueError('immutable capture has different contents: '+str(target))
+    if not target.exists():atomic_write_with_retry(target,lambda p:Path(p).write_bytes(raw),retry_seconds=1,max_minutes=1,require_nonempty=True)
+    return target
+
+
+def image_digest(entry):
+    if not entry.get('ok') or entry.get('dryRun'):return None
+    if entry['name']=='view.capture':return (entry.get('summary') or {}).get('sha256')
+    if entry['name']=='evidence.image':return entry['args'].get('sha256')
+    return None
+
+
+def transcript_images(transcript,path,capture_dir):
+    """Embed exact pixels once per hash; command arguments stay small and replayable."""
+    previous=json.loads(Path(path).read_text(encoding='utf-8')).get('images',{}) if Path(path).exists() else {}
+    images={}
+    for entry in transcript['entries']:
+        digest=image_digest(entry)
+        if not digest or digest in images:continue
+        target=Path(capture_dir)/(digest+'.png')
+        if target.is_file():
+            raw=target.read_bytes()
+            if image_bytes(raw)!=digest:raise ValueError('recorded image hash mismatch: '+str(target))
+            images[digest]='data:image/png;base64,'+base64.b64encode(raw).decode('ascii')
+        elif digest in previous:images[digest]=previous[digest]
+        else:raise ValueError('recorded image is missing: '+str(target))
+    transcript['images']=images
 
 
 def now():
@@ -126,9 +168,9 @@ def write_notes(folder,meta,transcript):
         if not entry['ok']:lines.append('- Failed '+entry['name']+': '+str(entry.get('error','unknown error')))
     lines.extend(['','## Captures',''])
     if meta.get('replay_result'):lines.append('[Replay verification]('+meta['replay_result']+').')
-    for entry in [e for e in entries if e['name']=='view.capture' and (e.get('summary') or {}).get('sha256')][-12:]:
-        digest=entry['summary']['sha256']
-        if (folder/'captures'/(digest+'.png')).is_file():lines.append('- ['+entry['operation']+'](captures/'+digest+'.png)')
+    for entry in [e for e in entries if image_digest(e)][-12:]:
+        digest=image_digest(entry);label=entry['args']['label'] if entry['name']=='evidence.image' else entry['operation']
+        if (folder/'captures'/(digest+'.png')).is_file():lines.append('- ['+label+'](captures/'+digest+'.png)')
     start='<!-- DASV GENERATED START -->';end='<!-- DASV GENERATED END -->'
     generated=start+'\n'+'\n'.join(lines)+'\n'+end
     path=folder/'notes.md'
