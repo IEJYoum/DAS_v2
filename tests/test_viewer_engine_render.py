@@ -1,4 +1,5 @@
 import base64
+import csv
 import json
 from pathlib import Path
 import tempfile
@@ -67,6 +68,41 @@ class GeometryRunTests(unittest.TestCase):
 @unittest.skipUnless(browser_tests.BROWSER,'Chromium is required for render tests')
 class RenderTests(unittest.TestCase):
     probe=browser_tests.BrowserCoreTests.probe
+
+    def test_slide_scene_is_authoritative_despite_misleading_ids_and_repeated_mask_labels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);scenes=['Slide 01_ROI-1','Slide 02_ROI-1'];ids=['wrong_scene_999','unrelated-index'];paths={}
+            tables={
+                'obs':[['','slide_scene','Category'],[ids[0],scenes[0],'First'],[ids[1],scenes[1],'Second']],
+                'df':[['','Signal'],[ids[0],2],[ids[1],8]],
+                'dfxy':[['','X','Y'],[ids[0],1000,1000],[ids[1],-1000,-1000]],
+            }
+            for name,rows in tables.items():
+                paths[name]=root/(name+'.csv')
+                with paths[name].open('w',encoding='utf-8',newline='') as stream:csv.writer(stream).writerows(rows)
+            prepared_tables=build_table_bundle(paths,scenes,[{'table':'obs','name':'Category','value_type':'text'}],dataset='exact-scenes',cache_root=root/'cache',out=root/'tables')
+            context=prepared_tables['index']['context'];self.assertEqual(context['scenes'],dict(zip(scenes,[[ids[0]],[ids[1]]])))
+            sources={}
+            for i,scene in enumerate(scenes):
+                mask=np.zeros((4,4),dtype=np.uint32);mask[i*2:i*2+2,i*2:i*2+2]=7
+                mask_path=root/('arbitrary-mask-'+str(i)+'.tif');image_path=root/('arbitrary-image-'+str(i)+'.tif')
+                Image.fromarray(mask).save(mask_path);Image.fromarray(np.ones((4,4),dtype=np.uint8)).save(image_path)
+                sources[scene]={'mask':mask_path,'channels':{'DNA':image_path},'labels':{ids[i]:7}}
+            assets=build_bundle(context,sources,{'scenes':scenes,'channels':['DNA']},root/'cache',root/'prepared')
+            bundle=package_bundle(assets['out'],table_bundle=prepared_tables['out'],cache_root=root/'cache',out=root/'review')
+            result=self.probe({'bundle':bundle['index'],'root':(Path(bundle['out'])/'index.json').as_uri(),'scenes':scenes,'ids':ids},r"""
+ const engine=DASV.createSession(INPUT.bundle.context,{columns:INPUT.bundle.columns,scenes:INPUT.bundle.scenes,columnRoot:INPUT.root});
+ const panels=INPUT.scenes.map((scene,i)=>({id:'panel'+i,scene,region:'full',size:[60,60],slots:[],overlay:{column:'Category',opacity:1,colors:[{value:'First',color:'#ff0000'},{value:'Second',color:'#00ff00'}]}}));
+ const rendered=await engine.do('view.set',{panels,columns:2},{operation:'view'});check(rendered.ok,rendered.error);
+ const pixel=(id,x,y)=>Array.from(engine.canvas(id).getContext('2d').getImageData(x,y,1,1).data);
+ check(DASV.contracts.equal(pixel('panel0',15,15),[255,0,0,255])&&DASV.contracts.equal(pixel('panel1',45,45),[0,255,0,255]),'Mask labels or annotations crossed scene identities');
+ const pin=await engine.do('cells.select',{scope:[INPUT.scenes[0]],predicate:'all',polygon:[[-1,-1],[5,-1],[5,5],[-1,5]]},{operation:'roi'});check(pin.ok,pin.error);
+ check(DASV.contracts.equal(pin.result.obs,[INPUT.ids[0]]),'ROI inferred scene from obs index / included other scene label 7');
+ const edit=await engine.do('cells.label',{column:'Manual',selection:'roi',value:'selected',value_type:'text'},{operation:'label'});check(edit.ok,edit.error);
+ check(DASV.contracts.equal(engine.pending()[0].changes,{[INPUT.ids[0]]:'selected'}),'Annotation leaked across scenes');
+ output.textContent=JSON.stringify({passed:true});
+""")
+            self.assertTrue(result['passed'])
 
     def test_runs_hits_camera_and_exact_pixels_share_one_canvas(self):
         with tempfile.TemporaryDirectory() as tmp:

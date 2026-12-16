@@ -418,10 +418,29 @@ DAS reader without changing DAS. The adapter also serves agents via viewer.mail.
 Human review of these workspaces precedes cutover; physical folder grants are no
 longer a prerequisite for testing. Run selected scenes, not a routine full rebuild.
 
-Next: verify browser folder saving, then restore separate main/ROI/threshold apps
-against the old behavior checklist. Selected multi-scene/large-scene profiling and
-an explicit DAS launch/table-refresh adapter follow.
-Reuse current sources/config owners.
+Project membership clarification: folder locations/settings belong in the existing
+DAS project_config file, through support.project_config.load_project_settings /
+save_project_settings and current path/checkChange machinery. No independent
+browser preference database as another path/config authority. Reuse existing
+viewer_root, segmentation, figure and project/subset inheritance policy; the new
+annotation-store setting needs one declared owner there. The bundle may carry
+resolved launch metadata, not invent competing persistent configuration.
+A configured path is NOT a browser permission grant: browser folder access still
+needs explicit permission. Do not promise a Python config string can open a native
+directory handle silently. No JS reimplementation of project config I/O.
+
+The current test host is NOT yet wired to that project/source adapter. Old DAS
+entry points/config helpers remain untouched; do not infer end-to-end integration
+from a successful explicit-input engine build. Generic table input uses obs.slide_scene
+verbatim; mask labels are explicitly associated per scene, never globally joined
+or inferred from cell index prefixes. The classifier-specific preflight's cellid/
+DAPI_X/Y assumptions are not the generic engine contract.
+
+Next: a thin project/source/config launch adapter and a small three-scene real-data
+fixture with actual marker measurements; then restore separate main/ROI/threshold
+apps against the old behavior checklist. Test small/large scenes and identical mask
+label numbers across scenes before a full-study scaling run. No broad rebuild needed
+for ordinary interaction tests; keep reusing immutable channel/geometry assets.
 Mail-in/live follow/independent windows are later integration work, not separate
 engines. Figures remain outside the spatial cell-selection owner.
 
