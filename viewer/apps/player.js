@@ -4,7 +4,7 @@
   'use strict';
   const V = window.DASV, $ = id => document.getElementById(id), bundle = window.DASV_BUNDLE;
   const source = {context: bundle.context, scenes: bundle.scenes, columns: bundle.columns || [], columnRoot: document.baseURI};
-  let replay = null, position = 0, playing = false, timer = null, busy = false, captionsOnly = false;
+  let replay = null, position = 0, playing = false, timer = null, busy = false, captionsOnly = false, logMode = false;
   $('dataset').textContent = bundle.context.dataset;
 
   function describe(entry) {
@@ -18,8 +18,34 @@
     return text.length > 400 ? text.slice(0, 400) + '...' : text;
   }
 
+  // Log view: every recorded call in order, as text; clicking one shows the state after it.
+  function buildLog() {
+    const list = $('log'); list.replaceChildren();
+    replay.entries.forEach((entry, i) => {
+      const item = document.createElement('li'), name = document.createElement('div');
+      name.className = 'name';
+      name.textContent = entry.name + (entry.dryRun ? ' (dry run)' : '') + (entry.duplicate ? ' (retry of step ' + (entry.duplicate_of + 1) + ')' : '');
+      if (!entry.ok) { const bad = document.createElement('span'); bad.className = 'failed'; bad.textContent = ' FAILED: ' + (entry.error || ''); name.append(bad); }
+      item.append(name);
+      if (entry.note) { const note = document.createElement('div'); note.className = 'note'; note.textContent = entry.note; item.append(note); }
+      const text = describe(entry);
+      if (text) { const summary = document.createElement('div'); summary.className = 'summary'; summary.textContent = text; item.append(summary); }
+      item.onclick = () => { stop(); go(i + 1); };
+      list.append(item);
+    });
+  }
+  function markLog() {
+    const items = $('log').children;
+    for (let i = 0; i < items.length; i++) {
+      if (i === position - 1) { items[i].setAttribute('aria-current', 'step'); if (logMode) items[i].scrollIntoView({block: 'nearest'}); }
+      else items[i].removeAttribute('aria-current');
+    }
+  }
+
   function show(result) {
     const total = replay ? replay.entries.length : 0;
+    $('mode').disabled = !replay; $('mode').textContent = logMode ? 'Step view' : 'Log view'; $('log').hidden = !logMode;
+    markLog();
     $('position').textContent = position + ' / ' + total;
     $('scrub').max = total; $('scrub').value = position;
     $('back').disabled = busy || position === 0; $('step').disabled = busy || position >= total; $('play').disabled = position >= total && !playing;
@@ -45,7 +71,7 @@
       label.textContent = panel.scene + (panel.polygon ? ' | polygon ' + panel.polygon + ' vertices' : '');
       figure.append(canvas, label); grid.append(figure);
     }
-    $('DASV_PLAYER_STATE').textContent = JSON.stringify({position, total, status: replay ? (captionsOnly ? 'CAPTIONS_ONLY' : replay.status()) : null,
+    $('DASV_PLAYER_STATE').textContent = JSON.stringify({position, total, mode: logMode ? 'log' : 'step', status: replay ? (captionsOnly ? 'CAPTIONS_ONLY' : replay.status()) : null,
       token: view?.token || null, panels: (view?.panels || []).map(p => ({panel: p.panel, scene: p.scene, region: p.region, cells: p.cells, highlighted: p.highlighted, polygon: p.polygon}))});
   }
 
@@ -72,7 +98,7 @@
     const problems = replay.problems.concat(replay.missing.length ? ['transcript lacks ' + replay.missing.length + ' baseline record(s)'] : []);
     captionsOnly = problems.length > 0;
     if (captionsOnly) $('problems').textContent = problems.join('; ') + '. Showing the recorded captions only; panels are not drawn.';
-    $('scrub').disabled = false; show();
+    buildLog(); $('scrub').disabled = false; show();
   }
 
   $('file').onchange = async () => {
@@ -83,7 +109,9 @@
   $('back').onclick = () => { stop(); go(position - 1); };
   $('play').onclick = () => { if (playing) { stop(); show(); } else { playing = true; tick(); } };
   $('scrub').oninput = () => { stop(); go(Number($('scrub').value)); };
-  window.DASV_PLAYER = {load, go, position: () => position,
+  const setMode = log => { logMode = !!log; stop(); show(); };
+  $('mode').onclick = () => setMode(!logMode);
+  window.DASV_PLAYER = {load, go, setMode, position: () => position,
     mismatches: () => replay ? replay.results().filter(r => r.mismatches.length).map(r => ({n: r.n, name: r.entry.name, mismatches: r.mismatches})) : []};
   if (window.DASV_TRANSCRIPT) load(window.DASV_TRANSCRIPT).catch(e => { $('problems').textContent = 'Cannot load transcript: ' + e.message; });
   show();

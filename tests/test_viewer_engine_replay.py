@@ -110,7 +110,10 @@ class ReplayTests(unittest.TestCase):
  try{await DASV_PLAYER.load(TRANSCRIPT);const total=state().total;
   await DASV_PLAYER.go(4);const shown=state();await DASV_PLAYER.go(total);const end=state();
   await DASV_PLAYER.go(2);const early=state();await DASV_PLAYER.go(4);const again=state();
-  out.textContent=JSON.stringify({ok:true,total,shown,end,early,again});}
+  DASV_PLAYER.setMode(true);const items=Array.from(document.querySelectorAll('#log li'));items[2].click();
+  while(state().position!==3)await new Promise(r=>setTimeout(r,50));
+  const log={mode:state().mode,items:items.length,current:items.findIndex(li=>li.hasAttribute('aria-current')),note:items[0].querySelector('.note')?.textContent||null};
+  out.textContent=JSON.stringify({ok:true,total,shown,end,early,again,log});}
  catch(e){out.textContent=JSON.stringify({ok:false,error:String(e.message||e)});}
  document.body.append(out);})();</script>""" % json.dumps(json.dumps(transcript)).replace('</', '<\\/')
             # A <base> keeps the player's relative script and data paths pointing into the bundle.
@@ -126,6 +129,8 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(result['shown']['panels'][0]['highlighted'], 1)
             self.assertEqual(result['early']['panels'], [])  # before the first view.set nothing is drawn
             self.assertEqual(result['again']['token'], result['shown']['token'])
+            # Log view lists every call; clicking one jumps to the state after it.
+            self.assertEqual(result['log'], {'mode': 'log', 'items': 11, 'current': 2, 'note': 'outline the top-left cell'})
             self.assertEqual(sorted(p.relative_to(out).as_posix() for p in out.rglob('*')), before)
 
 

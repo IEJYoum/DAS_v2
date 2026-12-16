@@ -273,6 +273,7 @@ reproduces them exactly.
              Capture hash differences are informational notes, not mismatches.
   Humans:  apps: "Export Transcript" (in memory until exported; not written otherwise).
            player.html in every bundle: load a transcript, step/back/play/scrub.
+           'Log view' lists every recorded call in order; click one to show its state.
            It re-executes in its own engine with an in-memory store: it never saves,
            mails or touches the live session. Each step shows only the state its
            recorded command produced; panels can carry a committed polygon outline
