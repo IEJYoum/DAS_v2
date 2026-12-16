@@ -1,0 +1,62 @@
+{
+  "version": "populations_v6",
+  "note": "v5 plus not_affirmative. Membership is unchanged. Drafted by the agent 2026-12-16; the user owns this map.",
+  "positive": {
+    "CELL": null,
+    "IMMUNE": "CELL",
+    "EPI": "CELL",
+    "ENDOTHELIAL": "CELL",
+    "LYMPHATIC": "CELL",
+    "SMOOTH_MUSCLE": "SMA_STROMAL",
+    "STROMA": "SMA_STROMAL",
+    "NERVE": "CELL",
+    "ICC": "CELL",
+    "MYELOID": "IMMUNE",
+    "LYMPHOID": "IMMUNE",
+    "MACROPHAGE": "MYELOID",
+    "DC": "MYELOID",
+    "NEUTROPHIL": "MYELOID",
+    "T": "T_B",
+    "B": "T_B",
+    "NK": "NK_PLASMA",
+    "PLASMA": "NK_PLASMA",
+    "CD4_T": "T",
+    "CD8_T": "T",
+    "T_B": "LYMPHOID",
+    "NK_PLASMA": "LYMPHOID",
+    "SMA_STROMAL": "CELL",
+    "MONOCYTE": "MYELOID",
+    "NOT_MYELOID_NOT_LYMPHOID": "IMMUNE"
+  },
+  "negative": {
+    "NOT_IMMUNE_NOT_EPI": {
+      "within": "CELL",
+      "excludes": [
+        "EPI",
+        "IMMUNE"
+      ]
+    },
+    "NOT_CD4_NOT_CD8": {
+      "within": "LYMPHOID",
+      "excludes": [
+        "CD4_T",
+        "CD8_T"
+      ]
+    },
+    "NOT_ENDO_LYMPH_SMOOTH_STROMA": {
+      "within": "NOT_IMMUNE_NOT_EPI",
+      "excludes": [
+        "ENDOTHELIAL",
+        "LYMPHATIC",
+        "SMOOTH_MUSCLE",
+        "STROMA"
+      ]
+    }
+  },
+  "non_cell": [
+    "ARTIFACT"
+  ],
+  "not_affirmative": {
+    "NOT_MYELOID_NOT_LYMPHOID": "A label in this class means the gate could not resolve the cell beyond IMMUNE; it does NOT say the cell is neither myeloid nor lymphoid. The model's own NOT_MYELOID_NOT_LYMPHOID call means the same against its own threshold. So a call of T, B or a myeloid type on such a label is a difference in resolution, not a contradiction; only a call outside IMMUNE contradicts it. F1 still counts these as errors (the label is all we have); the label-compatible score does not."
+  }
+}

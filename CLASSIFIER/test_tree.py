@@ -42,6 +42,16 @@ class Projection(unittest.TestCase):
         self.assertEqual(POPS.relation('EPI', 'NOT_IMMUNE_NOT_EPI'), OUT)
         self.assertEqual(POPS.relation('LYMPHOID', 'T'), UNKNOWN)
 
+    def test_not_affirmative_labels_affirm_only_their_parent(self):
+        from CLASSIFIER.tree.training import populations_path
+        pops = Populations(populations_path('populations_v6.json'))
+        self.assertTrue(pops.compatible('NOT_MYELOID_NOT_LYMPHOID', 'CD4_T'))   # resolved further, not wrong
+        self.assertFalse(pops.compatible('NOT_MYELOID_NOT_LYMPHOID', 'EPI'))    # contradicts IMMUNE
+        self.assertFalse(pops.compatible('MYELOID', 'CD4_T'))                   # coarse label still binds
+        self.assertTrue(pops.compatible('T', 'CD8_T'))
+        self.assertFalse(pops.compatible('EPI', 'NOT_IMMUNE_NOT_EPI'))
+        self.assertEqual(pops.relation('NOT_MYELOID_NOT_LYMPHOID', 'IMMUNE'), IN)  # membership unchanged
+
     def test_coarse_label_stops_unless_excluded(self):
         spec = {'id': 'lym', 'applies_to': 'LYMPHOID', 'outputs': ['CD4_T', 'CD8_T', 'NOT_CD4_NOT_CD8']}
         table = counts([['cd4', 5, 5, 5], ['cd8', 5, 5, 5], ['b', 5, 5, 5], ['cd7', 1, 1, 1], ['epi', 9, 9, 9]])

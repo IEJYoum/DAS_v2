@@ -5,6 +5,9 @@ A population is what a cell has been established to be.
              positive populations is also the disjointness map used for projection.
   negative:  scoped residual, {"within": W, "excludes": [E, ...]}: in W and in none of E.
   non_cell:  outputs such as the legacy ARTIFACT that are not cell populations; never routed.
+  not_affirmative: {population: note} for label classes that mean "could not resolve further",
+             not "resolved as none of the siblings" (gating 'immune other'). Membership is the same;
+             only label-compatible scoring reads it: such a label affirms just its parent.
 Routing uses exact population IDs. Membership below is only for label projection and scoring.
 """
 import hashlib
@@ -26,6 +29,7 @@ class Populations:
         self.negative = {k: {'within': v['within'], 'excludes': sorted(v['excludes'])}
                          for k, v in spec.get('negative', {}).items()}
         self.non_cell = set(spec.get('non_cell', []))
+        self.not_affirmative = dict(spec.get('not_affirmative', {}))
         roots = [k for k, v in self.parent.items() if v is None]
         if roots != ['CELL']:
             raise ValueError(f'{path}: exactly one positive root, CELL; found {roots}')
@@ -47,6 +51,9 @@ class Populations:
                     raise ValueError(f'{path}: negative {name} references unknown population {ref}')
             if not rule['excludes']:
                 raise ValueError(f'{path}: negative {name} excludes nothing')
+        for name in self.not_affirmative:
+            if self.parent.get(name) is None:
+                raise ValueError(f'{path}: not_affirmative {name} must be a positive population with a parent')
 
     def known(self, name):
         return name in self.parent or name in self.negative or name in self.non_cell
@@ -58,6 +65,18 @@ class Populations:
             chain.append(name)
             name = self.parent[name]
         return chain
+
+    def affirmed(self, concept):
+        """What a label affirmatively says: its parent for a not-affirmative class, else itself."""
+        return self.parent[concept] if concept in self.not_affirmative else concept
+
+    def compatible(self, concept, call):
+        """A call is compatible with a label unless it lies outside what the label affirms.
+
+        Coarse labels count (MYELOID vs a CD4_T call is incompatible); not-affirmative labels affirm
+        only their parent (an 'immune other' label is compatible with any immune call).
+        """
+        return self.relation(self.affirmed(concept), call) != OUT
 
     def relation(self, concept, population):
         """Is a cell known to be `concept` (positive) inside `population`? in / out / unknown.
