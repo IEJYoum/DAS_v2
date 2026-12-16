@@ -256,3 +256,25 @@ Review limits / physical assumptions
 See _planning/viewer_browser_save_review_v8.txt for saving evidence/physical test
 instructions, and viewer_app_parity_v0.txt for the binding separate-app contract.
 Current performance/save corrections: _planning/viewer_latency_update_v9.txt.
+
+Transcripts and replay
+----------------------
+Every engine session can produce a transcript: its header (session ID, app, parent
+session, dataset, bundle fingerprint, engine API, browser, baseline record IDs), one
+compact entry per command (operation, args, dryRun, optional note, ok/error, retries,
+created/loaded record IDs, result summary) and every record needed to re-execute it.
+Record and column IDs derive from (session, command number, ordinal), so a replay
+reproduces them exactly.
+  Agents:  viewer.pilot ... --transcript T.json    (rewritten each call; covers the session)
+           command entries may carry "note": "why this step" (<= 500 chars)
+           viewer.pilot --replay T.json --bundle B --out R.json
+             re-executes in an isolated engine; status CLEAN | MISMATCH |
+             INCOMPATIBLE_INPUT | INCOMPLETE_BASELINE; exit 0 only when CLEAN.
+             Capture hash differences are informational notes, not mismatches.
+  Humans:  apps: "Export Transcript" (in memory until exported; not written otherwise).
+           player.html in every bundle: load a transcript, step/back/play/scrub.
+           'Log view' lists every recorded call in order; click one to show its state.
+           It re-executes in its own engine with an in-memory store: it never saves,
+           mails or touches the live session. Each step shows only the state its
+           recorded command produced; panels can carry a committed polygon outline
+           (panel.polygon {points,color}); the ROI app records its closed polygon this way.

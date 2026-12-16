@@ -1,7 +1,8 @@
 """Headless core pilot. No permission dialog, old viewer, or web server.
 
 python -m viewer.pilot --bundle BUNDLE --request REQUEST.json --store STORE --out RESULT.json
-    [--session SESSION.json] [--browser PATH]
+    [--session SESSION.json] [--browser PATH] [--transcript T.json]
+python -m viewer.pilot --replay T.json --bundle BUNDLE --out RESULT.json
 
 Runs registered core commands, including selection/render/capture, with explicit
 Python record publication. Mail export is the separate viewer.mail adapter.
@@ -61,7 +62,7 @@ def load_bundle(bundle):
     return index,path
 
 
-def _execute_session(request, store, *, bundle=None, session_path=None, browser=None, strict=False,capture_dir=None):
+def _execute_session(request, store, *, bundle=None, session_path=None, browser=None, strict=False,capture_dir=None,transcript_path=None):
     required = {"contract", "version", "commands"}
     if not isinstance(request, dict) or set(request) != required or request["contract"] != "dasv.pilot" or type(request["version"]) is not int or request["version"] != 1:
         raise ValueError("invalid pilot request contract")
@@ -72,11 +73,13 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
     if not isinstance(request["commands"], list):
         raise ValueError("pilot commands must be an array")
     for command in request["commands"]:
-        if not isinstance(command, dict) or not {"name", "args", "operation"} <= set(command) <= {"name", "args", "operation", "dryRun"}:
+        if not isinstance(command, dict) or not {"name", "args", "operation"} <= set(command) <= {"name", "args", "operation", "dryRun", "note"}:
             raise ValueError("invalid command request fields")
         text(command["operation"], "command operation", opaque=True)
         if "dryRun" in command and type(command["dryRun"]) is not bool:
             raise ValueError("dryRun must be boolean")
+        if "note" in command and (not isinstance(command["note"], str) or len(command["note"]) > 500):
+            raise ValueError("note must be text up to 500 characters")
     if capture_dir is None and any(c["name"]=='view.capture' and not c.get('dryRun') for c in request["commands"]):
         raise ValueError("view.capture requires capture_dir")
     disk = load_store(store, context)
@@ -170,19 +173,59 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
             result['errors'].append({'capture':key,'error':str(exc)})
     result["captures"]=captures
     result['error_count']=len(result['errors']);result['degraded']=bool(result['errors'])
+    transcript=result.pop("transcript",None)
+    if transcript_path and transcript is not None:
+        write_transcript(transcript_path,transcript,state,disk["records"])
+        result["transcript"]=str(Path(transcript_path).resolve())
     if session_path:
         atomic_write_json(session_path, state)
     return result
 
 
-def execute(request, store, *, bundle=None, session_path=None, browser=None, strict=False,capture_dir=None):
+def write_transcript(path,transcript,state,disk_records):
+    """Complete the browser's transcript with outcomes only Python knows, then publish it.
+
+    The browser reports a save as publication_requested; the receipt written here is
+    the real outcome. Capture identity is the content-addressed file name.
+    """
+    by_n={entry["n"]:entry for entry in state["history"]}
+    for entry in transcript["entries"]:
+        final=by_n.get(entry["n"])
+        if final is None:continue
+        outcome=final.get("result") or {}
+        if entry["name"]=="store.save":
+            entry["ok"]=final["ok"]
+            if final["ok"]:entry["summary"]={"status":outcome.get("status"),"ids":len(outcome.get("ids",[]))}
+            else:entry["summary"]=None;entry["error"]=final.get("error") or "save did not complete: "+str(outcome.get("status"))
+        if entry["name"]=="view.capture" and entry.get("summary") and isinstance(outcome.get("path"),str):
+            entry["summary"]["sha256"]=Path(outcome["path"]).stem
+    known={record["id"]:record for record in disk_records}
+    for record in state["committed"]+state["pending"]:known.setdefault(record["id"],record)
+    still=[]
+    for record_id in transcript["missing"]:
+        if record_id in known:transcript["records"][record_id]=known[record_id]
+        else:still.append(record_id)
+    transcript["missing"]=still
+    atomic_write_json(path,transcript)
+
+
+def replay(transcript_path, *, bundle, browser=None, timeout=300):
+    """Re-execute a transcript in an isolated browser engine and report per-command differences."""
+    index,index_path=load_bundle(bundle)
+    transcript=json.loads(Path(transcript_path).read_text(encoding="utf-8-sig"))
+    request={"contract":"dasv.pilot","version":1,"commands":[],"replay":transcript,"context":index["context"],
+             "columns":index.get("columns",[]),"scenes":index["scenes"],"column_root":index_path.as_uri()}
+    return browser_request(request,browser=browser,timeout=timeout)
+
+
+def execute(request, store, *, bundle=None, session_path=None, browser=None, strict=False,capture_dir=None,transcript_path=None):
     """One owner per mutable pilot snapshot; shared records remain lock-free.
 
     Refuse a competing process rather than overwrite its unsaved session state.
     Crash-left reservations require explicit recovery, never automatic stealing.
     """
     if session_path is None:
-        return _execute_session(request, store, bundle=bundle, browser=browser, strict=strict,capture_dir=capture_dir)
+        return _execute_session(request, store, bundle=bundle, browser=browser, strict=strict,capture_dir=capture_dir,transcript_path=transcript_path)
     path = Path(session_path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     reservation = path.with_name(path.name + ".busy")
@@ -191,14 +234,16 @@ def execute(request, store, *, bundle=None, session_path=None, browser=None, str
     except FileExistsError:
         raise ValueError("pilot session is busy or needs explicit recovery: " + str(path))
     try:
-        return _execute_session(request, store, bundle=bundle, session_path=path, browser=browser, strict=strict,capture_dir=capture_dir)
+        return _execute_session(request, store, bundle=bundle, session_path=path, browser=browser, strict=strict,capture_dir=capture_dir,transcript_path=transcript_path)
     finally:
         reservation.rmdir()
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--request", required=True)
+    parser.add_argument("--request")
+    parser.add_argument("--replay", help="Re-execute this transcript in a sandbox and diff it (no store needed or written)")
+    parser.add_argument("--transcript", help="Write this session's transcript here (rewritten each call; it covers the whole session)")
     parser.add_argument("--bundle")
     parser.add_argument("--store")
     parser.add_argument('--project')
@@ -210,20 +255,29 @@ def main(argv=None):
     parser.add_argument('--summary', action='store_true', help='Print command results, not state/arguments. Full evidence is still written to --out.')
     args = parser.parse_args(argv)
     try:
+        if bool(args.request)==bool(args.replay):raise ValueError('provide exactly one of --request or --replay')
         if args.project:
             from .project import project_locations
             configured=project_locations(args.project,bundle=args.bundle)
             args.bundle=args.bundle or str(configured['bundle']);args.store=args.store or str(configured['store'])
             index,_=load_bundle(args.bundle)
             if index['context']['dataset']!=configured['dataset']:raise ValueError('bundle differs from configured DAS dataset')
-        if not args.bundle or not args.store:raise ValueError('provide --project or explicit --bundle and --store')
-        result = execute(json.loads(Path(args.request).read_text(encoding="utf-8-sig")),
-                         args.store, bundle=args.bundle, session_path=args.session, browser=args.browser, strict=args.strict,
-                         capture_dir=args.capture_dir or str(Path(args.out).resolve().parent/'captures'))
+        if args.replay:
+            if not args.bundle:raise ValueError('replay needs --bundle or --project')
+            result=replay(args.replay,bundle=args.bundle,browser=args.browser)
+        else:
+            if not args.bundle or not args.store:raise ValueError('provide --project or explicit --bundle and --store')
+            result = execute(json.loads(Path(args.request).read_text(encoding="utf-8-sig")),
+                             args.store, bundle=args.bundle, session_path=args.session, browser=args.browser, strict=args.strict,
+                             capture_dir=args.capture_dir or str(Path(args.out).resolve().parent/'captures'),transcript_path=args.transcript)
     except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
         result = {"ok": False, "error": str(exc)}
     atomic_write_json(args.out, result)
     summary={"ok": result["ok"], "out": str(Path(args.out).resolve())}
+    if args.replay and "status" in result:
+        summary.update(status=result["status"],problems=result.get("problems",[]),missing_baseline=result.get("missing_baseline",[]),
+                       mismatches=[{"n":e["n"],"name":e["name"],"mismatches":e["mismatches"]} for e in result.get("entries",[]) if e["mismatches"]],
+                       notes=[{"n":e["n"],"notes":e["notes"]} for e in result.get("entries",[]) if e["notes"]])
     if args.summary:
         summary.update(commands=[{k:c[k] for k in ('name','operation','ok','result','error','duplicate') if k in c} for c in result.get('commands',[])],
                        errors=result.get('errors',[]),captures=result.get('captures',{}))

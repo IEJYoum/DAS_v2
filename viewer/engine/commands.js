@@ -14,18 +14,62 @@
   function byID(records){
     const index=new Map();for(const record of records){const id=record?.id;if(!index.has(id))index.set(id,[]);index.get(id).push(record);}return index;
   }
-  function create(context, {records = [], snapshot = null, publish = null, readStore=null, errors = [], columns = [], columnRoot = document.baseURI, scenes = {}} = {}) {
+  // Summaries keep transcripts readable: counts and identities, never full payloads.
+  function summarize(entry) {
+    const r = entry.result;
+    if (!entry.ok || !r || typeof r !== 'object') return null;
+    const pick = (...keys) => Object.fromEntries(keys.filter(k => C.own(r, k)).map(k => [k, copy(r[k])]));
+    switch (entry.name) {
+      case 'cells.select': return pick('selection', 'count', 'matched', 'per_scene');
+      case 'cells.forget': return pick('selection', 'status');
+      case 'columns.count': return {...pick('column', 'revision', 'total', 'assigned', 'unset', 'unassigned'), rows: (r.rows || []).slice(0, 50)};
+      case 'columns.read': return pick('column', 'revision', 'count', 'next_offset');
+      case 'columns.history': return pick('column', 'revision', 'count');
+      case 'columns.histogram': return pick('column', 'total', 'counts', 'edges', 'at_or_above');
+      case 'columns.scatter': return pick('scene', 'total', 'paired', 'default_threshold', 'bounds');
+      case 'thresholds.apply': return pick('column', 'revision', 'affected', 'counts');
+      case 'cells.label': case 'cells.patch': return pick('column', 'parent', 'revision', 'affected');
+      case 'records.import': return pick('staged', 'duplicates');
+      case 'store.save': return {...pick('status'), ids: (r.ids || []).length};
+      case 'store.load': return pick('loaded', 'pending');
+      case 'undo': return pick('record', 'status');
+      case 'view.set': case 'view.refresh': case 'view.clear':
+        return {token: r.token || null, panels: (r.panels || []).map(p => ({panel: p.panel, scene: p.scene, region: p.region, cells: p.cells, highlighted: p.highlighted,
+          legend: (p.legend || []).map(e => ({value: e.value, count: e.count}))}))};
+      case 'view.capture': return {...pick('capture', 'token', 'size'), ...(typeof r.path === 'string' ? {sha256: r.path.split(/[\\/]/).pop().replace(/\.png$/, '')} : {})};
+      default: return null;
+    }
+  }
+  // Content identity of the bundle a transcript was recorded against (same rule as viewer/replay.py).
+  function fingerprintText(context, scenes, columns) {
+    const parts = [context.dataset, context.cell_index_rev];
+    for (const scene of Object.keys(scenes).sort(C.compare)) {
+      const s = scenes[scene];
+      parts.push('scene', scene, s.geometry?.sha256 || '', ...Object.keys(s.channels || {}).sort(C.compare).flatMap(c => [c, s.channels[c]?.sha256 || '']));
+    }
+    for (const column of [...columns].sort((a, b) => C.compare(a.column, b.column))) parts.push('column', column.column, column.revision);
+    return parts.join('\n');
+  }
+  function create(context, {records = [], snapshot = null, publish = null, readStore=null, errors = [], columns = [], columnRoot = document.baseURI, scenes = {}, session = null, app = 'core', parent = null} = {}) {
     C.context(context); context = copy(context);
     const rows = V.query.index(context);
     const built=V.columns.create(context,copy(columns),{baseURL:columnRoot});
     let committed = copy(records), pending = [], history = [], next = 0, queue = Promise.resolve(),storeErrors=[];
     const selections = new Map();
+    let sessionID = session, baseline = committed.map(r => r?.id);
     if (snapshot !== null) {
-      C.fields(snapshot, ['contract', 'version', 'dataset', 'cell_index_rev', 'committed', 'pending', 'history', 'next', 'selections','view'], 'session');
+      // session/baseline were added for transcripts; older snapshots start a new transcript identity.
+      const tracked = C.own(snapshot, 'session');
+      C.fields(snapshot, ['contract', 'version', 'dataset', 'cell_index_rev', 'committed', 'pending', 'history', 'next', 'selections','view', ...(tracked ? ['session', 'baseline'] : [])], 'session');
       if (snapshot.contract !== 'dasv.session' || snapshot.version !== 3 || snapshot.dataset !== context.dataset ||
           typeof snapshot.cell_index_rev !== 'string') throw new Error('incompatible session snapshot');
       if (!Array.isArray(snapshot.committed) || !Array.isArray(snapshot.pending) || !Array.isArray(snapshot.history) ||
           !Number.isSafeInteger(snapshot.next) || snapshot.next < 0) throw new Error('invalid session snapshot');
+      if (tracked) {
+        C.text(snapshot.session, 'session', true);
+        if (!Array.isArray(snapshot.baseline) || snapshot.baseline.some(id => typeof id !== 'string')) throw new Error('invalid session baseline');
+        sessionID = snapshot.session; baseline = copy(snapshot.baseline);
+      } else baseline = snapshot.committed.map(r => r?.id);
       committed = copy(snapshot.committed); pending = copy(snapshot.pending); history = copy(snapshot.history); next = snapshot.next;
       if (!Array.isArray(snapshot.selections)) throw new Error('invalid saved selections');
       for (const value of copy(snapshot.selections)) {
@@ -40,6 +84,17 @@
         C.text(entry.operation, 'history operation', true); seen.add(entry.n);
       }
     }
+    if (sessionID === null) sessionID = crypto.randomUUID().replaceAll('-', '');
+    C.text(sessionID, 'session', true);
+    if (parent !== null) C.text(parent, 'parent session', true);
+    // Every record this session has seen, so a transcript can carry the exact inputs it used.
+    const seenRecords = new Map(committed.concat(pending).map(r => [r?.id, r]));
+    // Record/column IDs derive from (session, command number, ordinal): a replay reproduces them exactly.
+    let idCommand = null, idOrdinal = 0;
+    const newID = prefix => {
+      if (idCommand === null) throw new Error('IDs are only issued inside a command');
+      return prefix + sessionID + '_' + idCommand + '_' + (idOrdinal++);
+    };
     V.records.materialize(committed.concat(pending), context,{bases:built.bases});
     const registry = new Map(), publicationRequested = new Set();
     const state = () => V.records.materialize(committed.concat(pending), context,{bases:built.bases});
@@ -68,39 +123,66 @@
       const validOptions = C.dictionary(options);
       const operation = validOptions && C.own(options, 'operation') ? options.operation : crypto.randomUUID();
       const dryRun = validOptions && C.own(options, 'dryRun') ? options.dryRun : false;
+      const note = validOptions && C.own(options, 'note') ? options.note : null;
       const n = next++, input = copy(args);
       const run = async () => {
         const entry = {n, operation, name, args: input, dryRun, ok: false};
+        if (note !== null) entry.note = note;
+        idCommand = n; idOrdinal = 0;
         try {
-          if (!validOptions || Object.keys(options).some(k => !['operation', 'dryRun'].includes(k))) throw new Error('unknown command options');
+          if (!validOptions || Object.keys(options).some(k => !['operation', 'dryRun', 'note'].includes(k))) throw new Error('unknown command options');
           C.text(operation, 'operation', true);
           if (typeof dryRun !== 'boolean') throw new Error('dryRun must be boolean');
+          if (note !== null && (typeof note !== 'string' || note.length > 500)) throw new Error('note must be text up to 500 characters');
           const def = registry.get(name);
           if (!def) throw new Error('unknown command: ' + name);
           if (!C.dictionary(input) || Object.keys(input).some(k => !def.args.includes(k)) ||
               (def.required || def.args).some(k => !C.own(input, k))) throw new Error('command arguments fields do not match');
-          const prior = history.find(e => e.operation === operation && !e.dryRun && e.ok);
+          const prior = history.find(e => e.operation === operation && !e.dryRun && e.ok && !e.duplicate);
           if (!dryRun && prior) {
             if (prior.name !== name || !C.equal(prior.args, input)) throw new Error('operation ID reused with different command');
+            // Retries are part of what happened: record them, pointing at the original outcome.
+            history.push({...entry, ok: true, duplicate: true, duplicate_of: prior.n});
             return {...copy(prior), duplicate: true};
           }
+          const before = new Set(pending.map(r => r?.id));
           const validated = await def.validate(input, operation);
           entry.result = copy(await (dryRun ? def.preview(validated) : def.run(validated)));
           entry.ok = true;
+          const created = pending.filter(r => !before.has(r?.id)).map(r => r.id);
+          if (created.length) entry.created = created;
+          if (name === 'store.load' && !dryRun) entry.loaded = copy(entry.result.ids);
+          for (const r of pending) seenRecords.set(r.id, r);
         } catch (err) {
           entry.error = String(err.message || err);
           // A malformed operation identifier is logged without poisoning restore.
           try {C.text(entry.operation, 'operation', true);} catch (_) {
             entry.requested_operation = entry.operation; entry.operation = 'invalid-' + n;
           }
-        }
+        } finally {idCommand = null;}
         history.push(entry); return copy(entry);
       };
       queue = queue.then(run, run); return queue;
     };
     api.ready = () => queue;
     api.snapshot = () => copy({contract: 'dasv.session', version: 3, dataset: context.dataset,
-      cell_index_rev: context.cell_index_rev, committed, pending, history, next, selections:Array.from(selections.values()),view:visual.snapshot()});
+      cell_index_rev: context.cell_index_rev, session: sessionID, baseline, committed, pending, history, next, selections:Array.from(selections.values()),view:visual.snapshot()});
+    api.session = () => sessionID;
+    // Transcript: header + compact entries + every record needed to re-execute them.
+    // Callers that own extra records (e.g. the Python pilot's disk store) may add to `records`.
+    api.transcript = async () => {
+      const needed = new Set(baseline);
+      for (const e of history) for (const id of [...(e.created || []), ...(e.loaded || [])]) needed.add(id);
+      const records = {}, missing = [];
+      for (const id of needed) seenRecords.has(id) ? records[id] = copy(seenRecords.get(id)) : missing.push(id);
+      return {contract: 'dasv.transcript', version: 1,
+        header: {session: sessionID, app, parent, dataset: context.dataset, cell_index_rev: context.cell_index_rev,
+          fingerprint: await V.files.hash(fingerprintText(context, scenes, columns)), engine_api: 1,
+          browser: typeof navigator === 'object' ? navigator.userAgent : null, baseline: copy(baseline)},
+        entries: history.map(e => ({...Object.fromEntries(['n', 'operation', 'name', 'args', 'dryRun', 'note', 'ok', 'error', 'duplicate', 'duplicate_of', 'created', 'loaded']
+          .filter(k => C.own(e, k)).map(k => [k, copy(e[k])])), summary: summarize(e)})),
+        records, missing};
+    };
     api.pending = () => copy(pending);
     api.read = (args = {}) => {
       if (!C.dictionary(args) || Object.keys(args).some(k => !['offset', 'limit'].includes(k))) throw new Error('unknown read options');
@@ -121,7 +203,7 @@
       commands: Array.from(registry, ([name, def]) => ({name, args: copy(def.schema), required: copy(def.required || def.args), help: def.help, example: copy(def.example)}))});
     const firstScene = Object.keys(context.scenes)[0], firstObs = context.scenes[firstScene][0];
     const validateEdit = (a, operation) => {
-      const record = {contract: 'dasv.record', version: 1, id: crypto.randomUUID(), operation,
+      const record = {contract: 'dasv.record', version: 1, id: newID('r'), operation,
         dataset: context.dataset, cell_index_rev: context.cell_index_rev, ...copy(a), by: 'engine', at: new Date().toISOString()};
       C.record(record, context);
       const result = V.records.materialize(committed.concat(pending, [record]), context,{bases:built.bases});
@@ -286,7 +368,7 @@
           scope.add(sceneFor.get(id));
         }
         if (existing && C.own(a, 'value_type') && a.value_type !== existing.value_type) throw new Error('column type mismatch');
-        const record = validateEdit({column:existing?.column || crypto.randomUUID(), name:existing?.base_name || a.column,
+        const record = validateEdit({column:existing?.column || newID('c'), name:existing?.base_name || a.column,
           value_type:existing?.value_type || a.value_type, parent:existing?.revision || null,
           scope:Array.from(scope).sort(C.compare), changes}, operation);
         return {record, selection};
@@ -346,7 +428,8 @@
         const retained=pending.concat(lost).filter(r=>!same(r));
         const seen=new Map();pending=retained.filter(r=>{const matches=seen.get(r?.id)||[];if(matches.some(other=>C.equal(other,r)))return false;matches.push(r);seen.set(r?.id,matches);return true;});committed=copy(result.records);
         storeErrors=copy(result.errors);if(lost.length)storeErrors.push({error:'previously saved records missing/changed; retained as pending',records:lost.map(r=>r?.id)});
-        return {loaded:committed.length,pending:pending.length,incomplete:result.pending,errors:copy(storeErrors.concat(state().errors))};
+        for(const record of committed)seenRecords.set(record.id,record);
+        return {loaded:committed.length,pending:pending.length,incomplete:result.pending,errors:copy(storeErrors.concat(state().errors)),ids:committed.map(r=>r.id)};
       }
     });
     api.command('store.save', {
@@ -387,4 +470,5 @@
     return api;
   }
   V.createSession = create;
+  V.transcripts = {summarize, fingerprintText};
 })(window);

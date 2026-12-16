@@ -27,7 +27,7 @@ V.apps.main=async h=>{
  function open(app,panel){
   if(h.engine.pending().length)throw new Error('Save pending annotations before launching an independent editor');
   const exact=h.engine.snapshot().selections.find(p=>p.id===pin),nonce=crypto.randomUUID();
-  const input={dataset:h.bundle.context.dataset,scene:panel.scene,slots:h.imageSlots(),overlay:$('overlay').value,records:h.engine.snapshot().committed};
+  const input={dataset:h.bundle.context.dataset,parent:h.engine.session(),scene:panel.scene,slots:h.imageSlots(),overlay:$('overlay').value,records:h.engine.snapshot().committed};
   if(app==='roi'){const sceneCells=new Set(h.bundle.context.scenes[panel.scene]);input.editable=exact.obs.filter(id=>sceneCells.has(id));}
   const child=window.open(app+'.html?scene='+encodeURIComponent(panel.scene)+'&launch='+nonce,'_blank');if(!child)throw new Error('Allow editor tabs/popups for this viewer');launches.set(nonce,{window:child,input,timer:setTimeout(()=>launches.delete(nonce),15000)});
  }

@@ -1,0 +1,116 @@
+Viewer transcript and replay: plan (2026-12-16)
+===============================================
+
+Goal
+----
+Each viewer engine session leaves a transcript.
+  - Humans load it in a separate player and step through what actually happened.
+  - Agents rerun it headless into a fresh scratch store and diff the results.
+The player is a window, not a dramatisation. It shows only states that were actually
+rendered; nothing is inferred or animated. A polygon appears in one step, as issued.
+
+Decisions (settle first)
+------------------------
+D1 Transcript = the engine's existing history entries plus, per entry:
+     note?          a one-line reason supplied with the command
+     summary        compact result: counts, selection size, legend counts, capture ref
+     created        full content of the records the command created
+     loaded         store.load/import: the exact record file names read
+   Keep the existing fields: n, operation, name, args, dryRun, ok, error, and
+   duplicate outcomes. Failed commands stay in the transcript.
+D2 Session header:
+     session id; app (main | roi | threshold); parent launch (session id + launch
+     operation) for editors;
+     bundle fingerprint (sha256 of index.json); dataset id; engine API version;
+     browser name/version;
+     baseline: the record file names present in the store at session start.
+D3 IDs derive deterministically: record id = hash(session id, operation id, ordinal).
+   Rerunning into a fresh store reproduces the same IDs, so later arguments stay
+   valid. No remapping layer. (Different sessions have different session ids, so
+   there are no collisions.)
+D4 Presentation is view state.
+     - Add an optional panel.polygon (outline only) to the view spec.
+     - Plots: the player renders a recorded columns.scatter result as the same plot
+       the app draws. That is a recorded result, not an invention. Optional for v1.
+     - App-local drafts (an unfinished polygon, threshold typing) are not commands and
+       are not shown, unless the app commits them as view state.
+     - The ROI app draws its polygon via panel.polygon, so humans and agents record
+       the same way.
+D5 Durability.
+     - Pilot sessions append to a transcript file automatically.
+     - Browser sessions keep the transcript in memory. It is written via the folder
+       grant when one exists, else exported on request. Never claim durable logging
+       without a write.
+
+Phase 1 - Recording
+-------------------
+  - Engine: attach note, summary, created and loaded to history entries; add the
+    session header.
+  - D3 deterministic IDs.
+  - D4 panel.polygon in view.set, rendered as an outline. The ROI app switches its
+    draft display to it.
+  - Pilot:
+      a per-command `note` field in requests;
+      --transcript <path> appends the header + entries;
+      --quiet returns only the command summaries.
+  - Apps: an "Export transcript" control. Editor transcripts link to the main
+    session's launch.
+
+Phase 2 - Browser player (separate page, isolated engine)
+---------------------------------------------------------
+  - Sandbox:
+      - player.html in its own tab, with its own engine instance and an in-memory
+        store substitute;
+      - the store substitute acknowledges saves, so pending/committed state behaves
+        as it did, but nothing touches disk, the mailbox or the live session.
+  - Seeding: load the baseline records by name from the store (folder grant or
+    bundle-relative read). Missing baseline files mean an explicit "incomplete
+    baseline" state, not silent playback.
+  - Playback consumes RECORDED OUTCOMES, with no re-execution:
+      - created records are applied at their step;
+      - view.set entries are rendered;
+      - other commands only update the caption.
+  - Controls: play / pause / step forward / step back / scrub, plus dwell time.
+    Step back rebuilds the state from the start (or from cached checkpoints).
+  - Caption: step n/N, command, the agent's note, the summary, ok/failed.
+    Failed commands are shown as failed.
+  - Compatibility: if the bundle fingerprint differs, show "different viewer data"
+    and still step through captions, but don't render panels as if they matched.
+
+Phase 3 - Headless re-execution and diff (agents)
+-------------------------------------------------
+  - viewer.pilot --replay <transcript> --bundle B --out DIR
+  - Requires a fresh scratch DIR; writes nowhere else.
+  - Seeds the baseline records, re-executes every command in order and compares per
+    command:
+      ok/error;
+      counts, selection sizes, legend counts;
+      created record content;
+      capture hashes (informational, same browser/version only).
+  - Results:
+      CLEAN;
+      MISMATCH (per command);
+      INCOMPATIBLE INPUT (bundle fingerprint or engine version differs; reported,
+        not passed).
+  - Exit non-zero unless CLEAN.
+
+Out of scope
+------------
+  - Animation or tweening.
+  - A global ordering across app sessions.
+  - Cross-browser pixel determinism claims.
+  - Replaying human drafts that were never committed as commands.
+
+Acceptance tests
+----------------
+  - Claude's BCC pilot session (thresholds, ROI polygon, labels, captures),
+    re-recorded with notes:
+      Phase 3 replay is CLEAN, with identical record IDs;
+      the Phase 2 player steps through it with captions, and the polygon outline
+      appears at its view.set.
+  - A failed save and a partial save are recorded, and replayed as failed/partial.
+  - A session with a mid-session store.load replays with the same loaded records.
+  - Stepping backward reproduces earlier panels exactly.
+  - A live session's drafts, pending edits, store and mailbox are unchanged by
+    opening and using the player.
+  - A changed bundle yields INCOMPATIBLE INPUT, not CLEAN.

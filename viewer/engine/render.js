@@ -51,7 +51,10 @@
       try{const result=await tiles.get(key);while(tiles.size>96)tiles.delete(tiles.keys().next().value);return result;}catch(e){tiles.delete(key);throw e;}
     }
     function validate(panel){
-      C.fields(panel,['id','scene','region','size','slots','overlay',...(C.own(panel,'highlight')?['highlight']:[]),...(C.own(panel,'selection')?['selection']:[])],'panel');C.text(panel.id,'panel ID',true);
+      C.fields(panel,['id','scene','region','size','slots','overlay',...['highlight','selection','polygon'].filter(k=>C.own(panel,k))],'panel');C.text(panel.id,'panel ID',true);
+      if(C.own(panel,'polygon')&&panel.polygon!==null){
+        C.fields(panel.polygon,['points','color'],'polygon');V.geometry.polygon(panel.polygon.points);color(panel.polygon.color);
+      }
       if(C.own(panel,'selection')&&panel.selection!==null)C.text(panel.selection,'panel selection',true);
       if(!C.own(context.scenes,panel.scene)||!scenes[panel.scene]?.channels) throw new Error('scene has no prepared visual assets: '+panel.scene);
       const region=panel.region==='full'?[0,0,...scenes[panel.scene].size]:panel.region;
@@ -140,8 +143,14 @@
       }
       if(spec.overlay!==null)await fill(styles,spec.overlay.opacity,style=>{visibleCells++;const entry=legend.get(style.value)||{value:style.value,color:style.color,count:0};entry.count++;legend.set(style.value,entry);});
       if(spec.highlight)await fill(highlight,spec.highlight.opacity,()=>highlighted++);
+      if(spec.polygon){
+        // Outline in output pixels so it stays a constant 2 px at any zoom.
+        target.save();target.strokeStyle=spec.polygon.color;target.lineWidth=2;target.beginPath();
+        spec.polygon.points.forEach(([x,y],i)=>{const [sx,sy]=transform.toScreen(x,y);i?target.lineTo(sx,sy):target.moveTo(sx,sy);});
+        target.closePath();target.stroke();target.restore();
+      }
       return {canvas,meta:{panel:spec.id,scene:spec.scene,region:spec.region,size:spec.size,lod:base.levels.map(level=>({...level})),tiles:base.tileCount,cells:visibleCells,styles:styles.length,overlay:spec.overlay,
-        highlight:spec.highlight||null,highlighted,channels:spec.slots.map(slot=>({...slot,provenance:slot.channel===null?null:scene.channels[slot.channel]})),legend:Array.from(legend.values()).sort((a,b)=>C.compare(String(a.value),String(b.value)))}};
+        highlight:spec.highlight||null,highlighted,polygon:spec.polygon?spec.polygon.points.length:0,channels:spec.slots.map(slot=>({...slot,provenance:slot.channel===null?null:scene.channels[slot.channel]})),legend:Array.from(legend.values()).sort((a,b)=>C.compare(String(a.value),String(b.value)))}};
     }
     return {validate,renderPanel,geometry,stats:()=>({tiles:tiles.size,tile_limit:96,pyramids:pyramids.size,geometries:geometries.size,geometry_limit:8,bases:bases.size,base_pixels:basePixels,base_pixel_limit:16777216,base_builds:baseBuilds,base_hits:baseHits})};
   }

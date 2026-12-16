@@ -150,6 +150,7 @@ def write_runtime(out,index):
     shutil.copyfile(ROOT/"apps/review.html",out/"index.html")
     shutil.copyfile(ROOT/"apps/review.js",out/"review.js")
     shutil.copyfile(ROOT/'apps/panels.js',out/'panels.js')
+    for name in ('player.html','player.js'):shutil.copyfile(ROOT/'apps'/name,out/name)
     if 'project' in index:
         for name in ('common.js','project_io.js','main.js','roi.js','threshold.js','apps.css'):shutil.copyfile(ROOT/'apps'/name,out/name)
         shell=(ROOT/'apps/shell.html').read_text(encoding='utf-8')

@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DAS Replay</title>
+<style>
+:root{--bg:#141418;--panel:#11151a;--ink:#e6e6e6;--muted:#9aa4ad;--accent:#ffbd45;--bad:#ff6b6b}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px "Segoe UI",system-ui,sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:8px 12px;background:var(--panel);flex-wrap:wrap}
+header strong{font-size:14px}button,input,select{font:inherit;background:#222830;color:var(--ink);border:1px solid #3a424c;border-radius:4px;padding:4px 8px}
+button:disabled{opacity:.4}#scrub{flex:1;min-width:160px}
+#caption{padding:10px 12px;background:#1a1f26;border-bottom:1px solid #2a3038;min-height:3.2em}
+#caption .step{color:var(--muted)}#caption .note{color:var(--accent);font-size:14px;margin:4px 0}#caption .summary{color:var(--muted);font-family:Consolas,monospace;white-space:pre-wrap}
+#caption .failed{color:var(--bad)}#problems{color:var(--bad);padding:0 12px}
+#body{display:flex;align-items:flex-start}#panels{display:flex;flex-wrap:wrap;gap:8px;padding:12px;flex:1}#panels figure{margin:0}#panels canvas{max-width:min(100%,768px);height:auto;display:block}
+#panels figcaption{color:var(--muted);padding:4px 0}
+#log{margin:0;padding:8px 12px 8px 36px;width:420px;flex:none;max-height:calc(100vh - 140px);overflow:auto;border-right:1px solid #2a3038;background:#161b21}
+#log li{padding:5px 4px;border-bottom:1px solid #222830;cursor:pointer}#log li:hover{background:#1f262e}#log li[aria-current]{background:#2b3440;outline:1px solid var(--accent)}
+#log .name{color:var(--ink)}#log .note{color:var(--accent)}#log .summary{color:var(--muted);font-family:Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}#log .failed{color:var(--bad)}
+</style>
+<body>
+<header><strong>DAS Replay</strong><span id="dataset"></span>
+<label>Transcript <input id="file" type="file" accept=".json"></label>
+<button id="back" disabled>&#9664; Back</button><button id="play" disabled>Play</button><button id="step" disabled>Step &#9654;</button>
+<label>Dwell (s) <input id="dwell" type="number" min="0.2" max="30" step="0.2" value="2" style="width:4em"></label>
+<button id="mode" disabled>Log view</button><input id="scrub" type="range" min="0" max="0" value="0" disabled><span id="position">0 / 0</span></header>
+<div id="problems"></div>
+<div id="caption">Load a transcript to watch a recorded session. Replay never saves, sends mail or touches your annotation store.</div>
+<main id="body"><ol id="log" hidden></ol><section id="panels"></section></main>
+<pre id="DASV_PLAYER_STATE" hidden></pre>
+<script src="bundle.js"></script><script src="engine/contracts.js"></script><script src="engine/files.js"></script><script src="engine/records.js"></script>
+<script src="engine/columns.js"></script><script src="engine/geometry.js"></script><script src="engine/query.js"></script><script src="engine/render.js"></script>
+<script src="engine/view.js"></script><script src="engine/commands.js"></script><script src="engine/replay.js"></script>
+<script src="player.js"></script>
+</body></html>
