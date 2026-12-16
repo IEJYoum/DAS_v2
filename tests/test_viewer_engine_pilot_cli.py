@@ -13,7 +13,7 @@ class PilotCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'transcript.json';digest='a'*64
             transcript={'entries':[{'n':1,'name':'view.capture','summary':{'capture':'shot'}}],'missing':[]}
-            state={'history':[{'n':1,'result':{'path':'Z:\\old\\captures\\'+digest+'.png'}}],'committed':[],'pending':[]}
+            state={'history':[{'n':1,'ok':True,'result':{'path':'Z:\\old\\captures\\'+digest+'.png'}}],'committed':[],'pending':[]}
             pilot.write_transcript(path,transcript,state,[])
             self.assertEqual(json.loads(path.read_text())['entries'][0]['summary']['sha256'],digest)
 

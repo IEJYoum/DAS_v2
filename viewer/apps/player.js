@@ -7,6 +7,16 @@
   let replay = null, position = 0, playing = false, timer = null, busy = false, captionsOnly = false, logMode = false;
   $('dataset').textContent = bundle.context.dataset;
 
+  function imageFor(entry) {
+    if(!entry?.ok||entry.dryRun)return null;
+    const sha256=entry.name==='evidence.image'?entry.args.sha256:entry.name==='view.capture'?entry.summary?.sha256:null;
+    return sha256&&replay.images[sha256]?{sha256,src:replay.images[sha256],label:entry.name==='evidence.image'?entry.args.label:entry.operation}:null;
+  }
+  function imageElement(image) {
+    const img=document.createElement('img');img.src=image.src;img.alt=image.label;img.loading='lazy';
+    return img;
+  }
+
   function describe(entry) {
     const s = entry.summary;
     if (!s) return '';
@@ -30,6 +40,7 @@
       if (entry.note) { const note = document.createElement('div'); note.className = 'note'; note.textContent = entry.note; item.append(note); }
       const text = describe(entry);
       if (text) { const summary = document.createElement('div'); summary.className = 'summary'; summary.textContent = text; item.append(summary); }
+      const image=imageFor(entry);if(image)item.append(imageElement(image));
       item.onclick = () => { stop(); go(i + 1); };
       list.append(item);
     });
@@ -65,13 +76,19 @@
     }
     const grid = $('panels'); grid.replaceChildren();
     const engine = captionsOnly || !replay ? null : replay.engine(), view = engine ? engine.read().view : null;
-    for (const panel of view?.panels || []) {
+    const image=imageFor(entry);
+    if(image){
+      const figure=document.createElement('figure'),label=document.createElement('figcaption');
+      label.textContent='Requested image: '+image.label;figure.append(imageElement(image),label);grid.append(figure);
+    }
+    for (const panel of (image?[]:(view?.panels || []))) {
       const canvas = engine.canvas(panel.panel); if (!canvas) continue;
       const figure = document.createElement('figure'), label = document.createElement('figcaption');
       label.textContent = panel.scene + (panel.polygon ? ' | polygon ' + panel.polygon + ' vertices' : '');
       figure.append(canvas, label); grid.append(figure);
     }
     $('DASV_PLAYER_STATE').textContent = JSON.stringify({position, total, mode: logMode ? 'log' : 'step', status: replay ? (captionsOnly ? 'CAPTIONS_ONLY' : replay.status()) : null,
+      images:image?[{sha256:image.sha256,label:image.label}]:[],
       token: view?.token || null, panels: (view?.panels || []).map(p => ({panel: p.panel, scene: p.scene, region: p.region, cells: p.cells, highlighted: p.highlighted, polygon: p.polygon}))});
   }
 

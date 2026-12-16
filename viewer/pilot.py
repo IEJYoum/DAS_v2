@@ -11,16 +11,14 @@ from __future__ import annotations
 
 import argparse
 import base64
-import io
-import hashlib
 import json
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from PIL import Image
+from uuid import uuid4
 
-from support.filesystem_utils import atomic_write_json, atomic_write_with_retry
+from support.filesystem_utils import atomic_write_json
 from .browser import run_html
 from .contracts import text, validate_context
 from .columns import bases, validate_columns
@@ -81,6 +79,12 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
             raise ValueError("dryRun must be boolean")
         if "note" in command and (not isinstance(command["note"], str) or len(command["note"]) > 500):
             raise ValueError("note must be text up to 500 characters")
+        if command['name']=='evidence.image' and not command.get('dryRun'):
+            if not isinstance(command['args'],dict):raise ValueError('image arguments must be an object')
+            digest=command['args'].get('sha256','')
+            if not isinstance(digest,str) or len(digest)!=64 or any(c not in '0123456789abcdef' for c in digest):raise ValueError('invalid image hash')
+            if capture_dir is None or evidence.image_bytes((Path(capture_dir)/(digest+'.png')).read_bytes())!=digest:
+                raise ValueError('image evidence requires matching pixels in capture_dir')
     if capture_dir is None and any(c["name"]=='view.capture' and not c.get('dryRun') for c in request["commands"]):
         raise ValueError("view.capture requires capture_dir")
     disk = load_store(store, context)
@@ -161,14 +165,7 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
             if not isinstance(data,str) or not data.startswith('data:image/png;base64,'):
                 raise ValueError("invalid capture PNG envelope")
             raw=base64.b64decode(data.split(',',1)[1],validate=True)
-            with Image.open(io.BytesIO(raw)) as image:
-                if image.format!='PNG' or max(image.size)>4096 or image.width*image.height>16777216:
-                    raise ValueError("invalid/oversized capture")
-                image.verify()
-            target=Path(capture_dir).resolve()/(hashlib.sha256(raw).hexdigest()+".png")
-            if target.exists() and target.read_bytes()!=raw:
-                raise ValueError('immutable capture artifact has different contents: '+str(target))
-            if not target.exists():atomic_write_with_retry(target,lambda p:Path(p).write_bytes(raw),retry_seconds=1,max_minutes=1,require_nonempty=True)
+            target=evidence.save_image(raw,capture_dir)
             captures[key]=str(target)
             for entry in state['history']:
                 if entry.get('result',{}).get('capture')==key:
@@ -176,18 +173,24 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
         except (ValueError,OSError) as exc:
             result['ok']=False
             result['errors'].append({'capture':key,'error':str(exc)})
+            for entry in state['history']+result['commands']:
+                if entry.get('result',{}).get('capture')==key:
+                    entry.update(ok=False,error='Capture delivery failed: '+str(exc))
     result["captures"]=captures
-    result['error_count']=len(result['errors']);result['degraded']=bool(result['errors'])
     transcript=result.pop("transcript",None)
+    # Evidence export must not strand edits/receipts that the engine already produced.
+    if session_path:atomic_write_json(session_path,state)
     if transcript_path and transcript is not None:
-        write_transcript(transcript_path,transcript,state,disk["records"])
-        result["transcript"]=str(Path(transcript_path).resolve())
-    if session_path:
-        atomic_write_json(session_path, state)
+        try:
+            write_transcript(transcript_path,transcript,state,disk["records"],capture_dir=capture_dir)
+            result["transcript"]=str(Path(transcript_path).resolve())
+        except (ValueError,OSError) as exc:
+            result['ok']=False;result['errors'].append({'transcript':str(transcript_path),'error':str(exc)})
+    result['error_count']=len(result['errors']);result['degraded']=bool(result['errors'])
     return result
 
 
-def write_transcript(path,transcript,state,disk_records):
+def write_transcript(path,transcript,state,disk_records,*,capture_dir=None):
     """Complete the browser's transcript with outcomes only Python knows, then publish it.
 
     The browser reports a save as publication_requested; the receipt written here is
@@ -202,8 +205,10 @@ def write_transcript(path,transcript,state,disk_records):
             entry["ok"]=final["ok"]
             if final["ok"]:entry["summary"]={"status":outcome.get("status"),"ids":len(outcome.get("ids",[]))}
             else:entry["summary"]=None;entry["error"]=final.get("error") or "save did not complete: "+str(outcome.get("status"))
-        if entry["name"]=="view.capture" and entry.get("summary") and isinstance(outcome.get("path"),str):
-            entry["summary"]["sha256"]=Path(outcome["path"].replace('\\','/')).stem
+        if entry["name"]=="view.capture":
+            if not final['ok']:entry.update(ok=False,summary=None,error=final.get('error','Capture delivery failed'))
+            elif entry.get("summary") and isinstance(outcome.get("path"),str):
+                entry["summary"]["sha256"]=Path(outcome["path"].replace('\\','/')).stem
     known={record["id"]:record for record in disk_records}
     for record in state["committed"]+state["pending"]:known.setdefault(record["id"],record)
     still=[]
@@ -211,6 +216,7 @@ def write_transcript(path,transcript,state,disk_records):
         if record_id in known:transcript["records"][record_id]=known[record_id]
         else:still.append(record_id)
     transcript["missing"]=still
+    if capture_dir is not None:evidence.transcript_images(transcript,path,capture_dir)
     atomic_write_json(path,transcript)
 
 
@@ -236,9 +242,11 @@ def execute(request, store, *, bundle=None, session_path=None, browser=None, str
         return _execute_session(request, store, bundle=bundle, session_path=path, browser=browser, strict=strict,capture_dir=capture_dir,transcript_path=transcript_path)
 
 
-def main(argv=None):
+def main(argv=None,*,report=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--request")
+    parser.add_argument('--image',help='Attach a PNG to the session timeline (no scientific edit)')
+    parser.add_argument('--note',help='Caption/source for --image')
     parser.add_argument("--replay", help="Re-execute this transcript in a sandbox and diff it (no store needed or written)")
     parser.add_argument("--transcript", help="Write this session's transcript here (rewritten each call; it covers the whole session)")
     parser.add_argument("--bundle")
@@ -253,12 +261,13 @@ def main(argv=None):
     parser.add_argument("--strict", action="store_true", help="Fail on any store/lineage error instead of operating on healthy columns")
     parser.add_argument('--summary', action='store_true', help='Print command results, not state/arguments. Full evidence is still written to --out.')
     args = parser.parse_args(argv)
-    result=None;folder=None;meta=None;written=False
+    result=None;folder=None;meta=None;written=False;image_path=None
     try:
-        if bool(args.request)==bool(args.replay):raise ValueError('provide exactly one of --request or --replay')
+        if sum(bool(v) for v in (args.request,args.replay,args.image))!=1:raise ValueError('provide exactly one of --request, --replay or --image')
+        if args.note and not args.image:raise ValueError('--note requires --image')
         manual=any((args.out,args.store,args.session,args.transcript,args.capture_dir))
-        managed=bool(args.project and args.request and (args.session_dir or not manual))
-        if args.session_dir and (not managed or manual):raise ValueError('--session-dir requires --project/--request and cannot mix with explicit output/store/session paths')
+        managed=bool(args.project and (args.request or args.image) and (args.session_dir or not manual))
+        if args.session_dir and (not managed or manual):raise ValueError('--session-dir requires --project with --request/--image and cannot mix with explicit output/store/session paths')
         if args.label and (not managed or args.session_dir):raise ValueError('--label labels a fresh automatic project session')
         pinned=None;replay_folder=None;replay_meta=None
         if args.session_dir:
@@ -291,13 +300,16 @@ def main(argv=None):
             else:result=replay(args.replay,bundle=args.bundle,browser=args.browser)
         else:
             if not args.bundle or not args.store:raise ValueError('provide --project or explicit --bundle and --store')
-            request=json.loads(Path(args.request).read_text(encoding='utf-8-sig'))
+            raw=Path(args.image).read_bytes() if args.image else None
+            request={'contract':'dasv.pilot','version':1,'commands':[{'name':'evidence.image','operation':'image_'+uuid4().hex,
+                'args':{'sha256':evidence.image_bytes(raw),'label':args.note or Path(args.image).name}}]} if args.image else json.loads(Path(args.request).read_text(encoding='utf-8-sig'))
             if managed:
                 folder,meta=evidence.prepare(configured['root'],configured['bundle'],configured['store'],index,
-                    directory=args.session_dir,label=args.label or Path(args.request).stem)
+                    directory=args.session_dir,label=args.label or Path(args.request or args.image).stem)
                 with evidence.reservation(folder/'session.json'):
                     args.out=evidence.begin(folder,meta,request)
                     try:
+                        if raw is not None:image_path=evidence.save_image(raw,folder/'captures')
                         result=_execute_session(request,args.store,bundle=args.bundle,session_path=folder/'session.json',browser=args.browser,
                             strict=args.strict,capture_dir=folder/'captures',transcript_path=folder/'transcript.json',freeze_store=True)
                     except (ValueError,OSError,RuntimeError,subprocess.TimeoutExpired) as exc:result={'ok':False,'error':str(exc)}
@@ -308,6 +320,8 @@ def main(argv=None):
                     evidence.finish(folder,meta,result,args.out);written=True
             else:
                 if not args.out:raise ValueError('explicit/scratch runs require --out')
+                args.capture_dir=args.capture_dir or str(Path(args.out).resolve().parent/'captures')
+                if raw is not None:image_path=evidence.save_image(raw,args.capture_dir)
                 result = execute(request,args.store,bundle=args.bundle,session_path=args.session,browser=args.browser,strict=args.strict,
                     capture_dir=args.capture_dir or str(Path(args.out).resolve().parent/'captures'),transcript_path=args.transcript)
     except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
@@ -316,6 +330,7 @@ def main(argv=None):
     if args.out and not written:atomic_write_json(args.out, result)
     summary={"ok": result["ok"]}
     if args.out:summary['out']=str(Path(args.out).resolve())
+    if image_path:summary['image']=str(image_path)
     if folder:summary.update(session_dir=str(folder),watch=str(folder/'watch.html'),transcript=str(folder/'transcript.json'),notes_file=str(folder/'notes.md'))
     if 'error' in result:summary['error']=result['error']
     if 'evidence_error' in result:summary['evidence_error']=result['evidence_error']
@@ -327,7 +342,8 @@ def main(argv=None):
         summary.update(commands=[{k:c[k] for k in ('name','operation','ok','result','error','duplicate') if k in c} for c in result.get('commands',[])],
                        errors=result.get('errors',[]),captures=result.get('captures',{}))
         if 'error' in result:summary['error']=result['error']
-    print(json.dumps(summary))
+    if report is None:print(json.dumps(summary))
+    else:report(summary)
     return 0 if result["ok"] else 1
 
 
