@@ -306,14 +306,17 @@
           pairs.push({obs,x:log?Math.log1p(1000*xv):xv,y:log?Math.log1p(1000*yv):yv});
         }
         xs.sort((a,b)=>a-b);let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
-        for(const p of pairs){xmin=Math.min(xmin,p.x);xmax=Math.max(xmax,p.x);ymin=Math.min(ymin,p.y);ymax=Math.max(ymax,p.y);}
+        const shownX=xs.filter(v=>!log||v>=0).map(v=>log?Math.log1p(1000*v):v);
+        for(const x of shownX){xmin=Math.min(xmin,x);xmax=Math.max(xmax,x);}
+        for(const p of pairs){ymin=Math.min(ymin,p.y);ymax=Math.max(ymax,p.y);}
         const counts=new Array(bins).fill(0),density=new Array(bins*bins).fill(0);
         const bin=(value,min,max)=>max===min?0:Math.max(0,Math.min(bins-1,Math.floor((value-min)/(max-min)*bins)));
-        for(const p of pairs){counts[bin(p.x,xmin,xmax)]++;density[bin(p.y,ymin,ymax)*bins+bin(p.x,xmin,xmax)]++;}
+        for(const x of shownX)counts[bin(x,xmin,xmax)]++;
+        for(const p of pairs)density[bin(p.y,ymin,ymax)*bins+bin(p.x,xmin,xmax)]++;
         const points=pairs.length>limit?Array.from({length:limit},(_,i)=>pairs[Math.floor(i*pairs.length/limit)]):pairs;
         return {scene:a.scene,x:{column:x.column,name:x.name,revision:x.revision},y:{column:y.column,name:y.name,revision:y.revision},log,
-          total:context.scenes[a.scene].length,paired:pairs.length,points,bins,counts,density,
-          bounds:pairs.length?[xmin,xmax,ymin,ymax]:null,default_threshold:xs.length?Math.round(xs[Math.min(xs.length-1,Math.floor(xs.length*.75))]*1000)/1000:null};
+          total:context.scenes[a.scene].length,paired:pairs.length,histogram_total:shownX.length,points,bins,counts,density,
+          bounds:shownX.length?[xmin,xmax,pairs.length?ymin:0,pairs.length?ymax:1]:null,default_threshold:xs.length?Math.round(xs[Math.min(xs.length-1,Math.floor(xs.length*.75))]*1000)/1000:null};
       },preview:r=>r,run:r=>r
     });
     api.command('thresholds.apply',{

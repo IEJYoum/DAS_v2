@@ -13,14 +13,17 @@ async function launch(){
  if(root.DASV_LAUNCH)return root.DASV_LAUNCH;
  const params=new URLSearchParams(location.search),scene=params.get('scene'),nonce=params.get('launch');
  if(!nonce)return {scene};if(!opener)throw new Error('Editor launch requires its main viewer');
- return new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Main viewer did not provide the editor launch snapshot')),5000);
- const receive=e=>{if(e.source!==opener||e.data?.kind!=='dasv.launch'||e.data.nonce!==nonce)return;clearTimeout(timer);removeEventListener('message',receive);resolve(e.data.launch);};
- addEventListener('message',receive);opener.postMessage({kind:'dasv.ready',nonce},'*');});
+ return new Promise((resolve,reject)=>{
+ const clean=()=>{clearTimeout(timer);removeEventListener('message',receive);removeEventListener('messageerror',retry);};
+ const timer=setTimeout(()=>{clean();reject(new Error('Main viewer did not provide the editor launch snapshot'));},5000);
+ const receive=e=>{if(e.source!==opener||e.data?.kind!=='dasv.launch'||e.data.nonce!==nonce)return;clean();opener.postMessage({kind:'dasv.launched',nonce},'*');resolve(e.data.launch);};
+ const retry=e=>{if(e.source===opener)opener.postMessage({kind:'dasv.ready',nonce,withoutHandle:true},'*');};
+ addEventListener('message',receive);addEventListener('messageerror',retry);opener.postMessage({kind:'dasv.ready',nonce},'*');});
 }
 function create(bundle,input){
  if(input.dataset&&input.dataset!==bundle.context.dataset)throw new Error('Launch dataset differs');
  const store=V.folder.create(bundle.context),engine=V.createSession(bundle.context,{columns:bundle.columns,scenes:bundle.scenes,records:input.records||[],publish:store.publish,readStore:store.read});
- const h={bundle,input,engine,store,busy:false,actions:[],sketch:()=>null,vertex:()=>{},afterStore:async()=>{},update:async()=>{}};
+ const h={bundle,input,engine,store,busy:false,actions:[],sketch:()=>null,vertex:()=>{},afterStore:async()=>{},prepareEdits:async()=>{},update:async()=>{}};
  h.notice=text=>$('notice').textContent=text;
  h.command=async(name,args)=>{const r=await engine.do(name,args,{operation:crypto.randomUUID()});if(!r.ok)throw new Error(r.error);return r.result;};
  h.state=()=>{const read=engine.read();h.panels.update(read.view);$('state').textContent=JSON.stringify(read,null,2);$('status').textContent=read.pending+' pending edits | '+read.view.panels.length+' scene(s)'+(read.view.stale?' | stale: refresh':'');};
@@ -39,20 +42,21 @@ function create(bundle,input){
  h.overlay=()=>$('overlay').value?{column:$('overlay').value,opacity:Number($('opacity').value)}:null;
  h.panel=(scene,id='scene',extra={})=>({id,scene,region:'full',size:[512,512],slots:h.imageSlots(),overlay:h.overlay(),...extra});
  h.reload=async()=>{const r=await h.command('store.load',{});h.fillColumns();await h.afterStore();h.notice('Loaded '+r.loaded+' records. '+JSON.stringify(r.errors));};
- $('grant').onclick=()=>h.run(async()=>{
-   const project=bundle.project;if(!project)throw new Error('Missing project metadata');const directory=await showDirectoryPicker({mode:'readwrite'});
-   const text=await(await(await directory.getFileHandle(project.config_file)).getFile()).text();
-   const setting=key=>text.split(/\r?\n/).map(l=>l.trim()).find(l=>l.startsWith(key+'='))?.slice(key.length+1).trim();
-   if(setting('viewer_dataset_id')!==bundle.context.dataset||setting('viewer_annotation_store')!==project.annotation_store)throw new Error('Selected project/config does not match this viewer; launch again through DAS');
-   let target=directory;for(const part of project.store_relative.split('/')){if(!part||part==='.'||part==='..')throw new Error('Invalid configured store path');target=await target.getDirectoryHandle(part,{create:true});}
-   await store.choose(target);h.projectHandle=directory;await h.reload();
- },{settle:false});
- $('save').onclick=()=>h.run(async()=>{const r=await h.command('store.save',{});h.notice(r.status==='unchanged'?'No unsaved annotations.':'Annotations saved in '+bundle.project.annotation_store);},{settle:false});
+ h.attachProject=async(directory,request=false)=>{
+   let permission=await directory.queryPermission({mode:'readwrite'});
+   if(permission!=='granted'&&request)permission=await directory.requestPermission({mode:'readwrite'});
+   if(permission!=='granted')throw new Error('Project folder needs a read/write grant in this tab');
+   const target=await V.projectIO.bind(directory,bundle.project,bundle.context);await store.choose(target);h.projectHandle=directory;
+ };
+ $('grant').onclick=()=>h.run(async()=>{await h.attachProject(await showDirectoryPicker({mode:'readwrite'}),true);await h.reload();},{settle:false});
+ $('save').onclick=()=>h.run(async()=>{await h.prepareEdits();const r=await h.command('store.save',{});h.notice(r.status==='unchanged'?'No unsaved annotations.':'Annotations saved in '+bundle.project.annotation_store);},{settle:false});
  $('refresh').onclick=()=>h.run(()=>h.reload(),{settle:false});
- $('export').onclick=()=>h.run(async()=>{const records=await Promise.all(engine.pending().map(r=>V.records.encode(r,bundle.context)));download(JSON.stringify({contract:'dasv.export',version:1,dataset:bundle.context.dataset,records}),'dasv-edits-'+Date.now()+'.json');},{settle:false});
- $('mail').onclick=()=>h.run(async()=>{const c=V.query.resolve(engine.read().columns,$('mail-column').value);if(c.value_type!=='text'||!c.count)throw new Error('Choose a text annotation column with changes');const rows=[['column','index','label']];
+ $('export').onclick=()=>h.run(async()=>{await h.prepareEdits();const records=await Promise.all(engine.pending().map(r=>V.records.encode(r,bundle.context)));download(JSON.stringify({contract:'dasv.export',version:1,dataset:bundle.context.dataset,records}),'dasv-edits-'+Date.now()+'.json');},{settle:false});
+ $('mail').onclick=()=>h.run(async()=>{await h.prepareEdits();const c=V.query.resolve(engine.read().columns,$('mail-column').value);if(c.value_type!=='text'||!c.count)throw new Error('Choose a text annotation column with changes');const rows=[['column','index','label']];
  for(let offset=0;offset<c.count;offset+=1000)for(const [id,value]of Object.entries(engine.read({offset,limit:1000}).columns.find(s=>s.revision===c.revision).values)){if(id!==id.trim()||c.name!==c.name.trim()||value===null)throw new Error('Mailbox cannot preserve padded names/indexes or nulls');rows.push([c.name,id,value]);}
- download(csv(rows),'ifa_roi_patch_'+Date.now()+'.csv','text/csv');h.notice('Downloaded annotation mail; explicitly accept it in DAS.');},{settle:false});
+ const text=csv(rows);let failure='Project folder not granted or configured mailbox is outside it';
+ if(h.projectHandle&&bundle.project.mailbox_relative)try{const path=await V.projectIO.mail(h.projectHandle,bundle.project.mailbox_relative,text);h.notice('Annotation mail written to '+path+'; use Check Mail in DAS.');return;}catch(e){failure=e.message;}
+ download(text,'ifa_roi_patch_'+Date.now()+'_'+crypto.randomUUID()+'.csv','text/csv');h.notice('Direct mail not confirmed: '+failure+'. Downloaded fallback; check the mailbox before importing it manually.');},{settle:false});
  $('collapse').onclick=()=>{const hidden=!$('control-body').hidden;$('control-body').hidden=hidden;$('controls').style.width=hidden?'90px':'300px';$('collapse').textContent=hidden?'Expand':'Collapse Controls';};
  h.applyImage=async()=>{const view=engine.snapshot().view;view.panels=view.panels.map(p=>({...p,slots:h.imageSlots(),overlay:h.overlay()}));await h.command('view.set',view);};$('apply').onclick=()=>h.run(h.applyImage);
  return h;
@@ -60,7 +64,8 @@ function create(bundle,input){
 async function start(){
  const ready=document.createElement('pre');ready.id='DASV_APP_READY';ready.hidden=true;document.body.append(ready);
  try{const input=await launch(),h=create(root.DASV_BUNDLE,input);root.DASV_SESSION=h.engine;root.DASV_APP=h;
- const app=document.body.dataset.app;$('title').textContent=app==='main'?'DAS Study Viewer':app==='roi'?'ROI Editor':'Threshold Editor';await V.apps[app](h,input);h.state();
+ let grantNotice='';if(input.projectHandle)try{await h.attachProject(input.projectHandle);await h.reload();}catch(e){grantNotice='Shared folder grant unavailable: '+e.message+'. Open DAS Project Folder to save.';}
+ const app=document.body.dataset.app;$('title').textContent=app==='main'?'DAS Study Viewer':app==='roi'?'ROI Editor':'Threshold Editor';await V.apps[app](h,input);h.state();if(grantNotice)h.notice(grantNotice);
  ready.textContent=JSON.stringify({ok:true,app,scene:h.scene||null,view:h.engine.read().view,plots:h.plotInfo||null});
  }catch(e){$('notice').textContent='Error: '+e.message;ready.textContent=JSON.stringify({ok:false,error:e.message});}
 }

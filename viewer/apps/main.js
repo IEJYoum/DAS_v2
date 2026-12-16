@@ -20,13 +20,16 @@ V.apps.main=async h=>{
    await h.command('view.set',{panels:scenes.map((scene,i)=>h.panel(scene,'scene'+i,{size:[size,size],selection:pin})),columns:Math.min(4,scenes.length)});h.notice(selected.count+' cells across '+scenes.length+' slide_scenes.');}
   if(previous)await h.command('cells.forget',{selection:previous});
  }
- const launches=new Map();addEventListener('message',e=>{const entry=launches.get(e.data?.nonce);if(!entry||entry.window!==e.source||e.data.kind!=='dasv.ready')return;e.source.postMessage({kind:'dasv.launch',nonce:e.data.nonce,launch:entry.input},'*');launches.delete(e.data.nonce);});
+ const launches=new Map();addEventListener('message',e=>{const entry=launches.get(e.data?.nonce);if(!entry||entry.window!==e.source)return;
+  if(e.data.kind==='dasv.launched'){clearTimeout(entry.timer);launches.delete(e.data.nonce);return;}if(e.data.kind!=='dasv.ready')return;
+  const send=launch=>e.source.postMessage({kind:'dasv.launch',nonce:e.data.nonce,launch},'*');
+  try{send(e.data.withoutHandle?entry.input:{...entry.input,projectHandle:h.projectHandle});}catch(error){send(entry.input);h.notice('Folder grant could not be shared; open the DAS project folder in the editor. '+error.message);}});
  function open(app,panel){
   if(h.engine.pending().length)throw new Error('Save pending annotations before launching an independent editor');
   const exact=h.engine.snapshot().selections.find(p=>p.id===pin),nonce=crypto.randomUUID();
   const input={dataset:h.bundle.context.dataset,scene:panel.scene,slots:h.imageSlots(),overlay:$('overlay').value,records:h.engine.snapshot().committed};
-  if(app==='roi')input.editable=exact.obs.filter(id=>h.bundle.context.scenes[panel.scene].includes(id));
-  const child=window.open(app+'.html?scene='+encodeURIComponent(panel.scene)+'&launch='+nonce,'_blank');if(!child)throw new Error('Allow editor tabs/popups for this viewer');launches.set(nonce,{window:child,input});
+  if(app==='roi'){const sceneCells=new Set(h.bundle.context.scenes[panel.scene]);input.editable=exact.obs.filter(id=>sceneCells.has(id));}
+  const child=window.open(app+'.html?scene='+encodeURIComponent(panel.scene)+'&launch='+nonce,'_blank');if(!child)throw new Error('Allow editor tabs/popups for this viewer');launches.set(nonce,{window:child,input,timer:setTimeout(()=>launches.delete(nonce),15000)});
  }
  h.actions.push({label:'ROI',run:panel=>open('roi',panel)},{label:'Thresh',run:panel=>open('threshold',panel)});
  $('group').onchange=()=>h.run(async()=>{await values('group','group-value');await show();});$('subset').onchange=()=>h.run(async()=>{await values('subset','subset-value');await show();});

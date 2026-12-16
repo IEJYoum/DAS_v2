@@ -69,7 +69,7 @@ def project_inputs(root,*,scenes=None,markers=None,dataset=None,out=None,store=N
         measurements[marker]=matches[0]
     columns=[{'table':'obs','name':name,'value_type':'text'} for name in headers[1:] if name!=label_column]
     columns.extend({'table':'df','name':name,'value_type':'number'} for name in measurements.values())
-    viewer_root=select_project_path(settings.get('viewer_root',root),'viewer root')
+    viewer_root=select_project_path(settings.get('viewer_v2_root',root),'viewer root')
     out=select_project_path(out or viewer_root/'viewer_v2','viewer output')
     if out.exists():raise ValueError('output already exists; choose a new output folder')
     store=select_project_path(store or settings.get('viewer_annotation_store',root/'_viewer_annotations'),'annotation store')
@@ -89,19 +89,23 @@ def build_project(root,*,scenes=None,markers=None,dataset=None,out=None,store=No
     log('preparing selected channels/masks (immutable cache reused where valid)')
     assets=build_bundle(tables['index']['context'],p['sources'],{'scenes':p['scenes'],'channels':p['markers']},p['cache'],work/'images')
     # Save through the existing owner, preserving unrelated/inherited project settings.
-    threshold_path=select_project_path(p['settings'].get('study_thresholds_path',p['root']/'study_thresholds.csv'),'study thresholds')
-    if not threshold_path.is_relative_to(p['root']):raise ValueError('study_thresholds_path must be inside the granted project')
+    threshold_path=p['root']/'resources'/'studythresholds.csv'
+    current,_=load_project_settings(p['root'])
+    local,_=load_project_settings(p['root'],inherit=False)
+    project_id=local.get('viewer_project_id') or hashlib.sha256(str(p['root']).encode('utf-8')).hexdigest()
+    mailbox=select_project_path(current.get('roi_mailbox_dir',p['root']/'_roi_mailbox'),'ROI mailbox')
     updates={'viewer_triplet_dir':str(p['paths']['obs'].parent),'viewer_stem':p['stem'],'viewer_dataset_id':p['dataset'],'study_thresholds_path':str(threshold_path),
-      'viewer_root':str(p['out'].parent),'viewer_annotation_store':str(p['store']),'viewer_cache_root':str(p['cache']),
+      'viewer_v2_root':str(p['out'].parent),'viewer_project_id':project_id,'viewer_annotation_store':str(p['store']),'viewer_cache_root':str(p['cache']),
       'viewer_scenes':json.dumps(p['scenes']),'viewer_markers':json.dumps(p['markers']),
       'viewer_label_column':p['settings'].get('viewer_label_column','cellid'),'viewer_last_html':str(p['out']/'index.html'),
       'viewer_mask_sources_json':json.dumps({**json.loads(p['settings'].get('viewer_mask_sources_json','{}')),**{s:str(v['mask']) for s,v in p['sources'].items()}}),
       'viewer_channel_sources_json':json.dumps({**json.loads(p['settings'].get('viewer_channel_sources_json','{}')),**{s:{m:str(path) for m,path in v['channels'].items()} for s,v in p['sources'].items()}})}
     save_project_settings(p['root'],updates,on_update=config_changed)
     config=p['root']/project_config_filename();p['store'].mkdir(parents=True,exist_ok=True)
-    project={'root':str(p['root']),'config_file':config.name,'config_sha256':hashlib.sha256(config.read_bytes()).hexdigest(),
+    project={'root':str(p['root']),'project_id':project_id,'config_file':config.name,
       'annotation_store':str(p['store']),'store_relative':p['store'].relative_to(p['root']).as_posix(),
       'thresholds_relative':threshold_path.relative_to(p['root']).as_posix(),'initial_thresholds':{},
+      'mailbox_relative':mailbox.relative_to(p['root']).as_posix() if mailbox.is_relative_to(p['root']) else None,
       'measurements':p['measurements'],'measurement_note':p['export'].get('df','Numeric measurements from the DAS triplet.'),
       'figures':[]}
     if threshold_path.is_file():

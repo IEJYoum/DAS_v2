@@ -11,10 +11,12 @@ Existing production HTML launch is unchanged. Tests: 69 existing engine tests,
 30 recipe/framework tests, plus named-answer declaration lint passed.
 Standalone node syntax checking was unavailable (node not on PATH).
 
-Before app acceptance: add dedicated separate-app browser tests; make ROI CSV
-and native exports compile local batches as Save does; ensure threshold CSV
-imports replace corresponding working values and project CSV saves preserve
-other tabs' changes. Those UI paths are not covered by the existing engine
-suite. Do not infer app acceptance from recipe startup or a successful build.
+Separate-app regression tests now cover ROI batch exports, threshold CSV
+imports, dirty-coordinate merges/concurrent writes, exact-index direct mail
+and fallback, stable project binding, and an actual editor launch when folder
+cloning fails. File operations use a deterministic handle double: a real
+user-picked folder's cross-tab grant still needs a manual browser check.
+Do not infer full app acceptance from recipe startup or a successful build.
+Current checks: 75 viewer engine/app tests and 5 recipe/threshold tests pass.
 Figure packaging currently supports project-global PNGs only, not old scoped
 figure discovery. Live unsaved DAS triplets are not yet a generation input.

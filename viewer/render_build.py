@@ -141,7 +141,7 @@ def package_bundle(asset_bundle,*,table_bundle=None,cache_root,out,tile_size=512
     shutil.copyfile(ROOT/"apps/review.js",out/"review.js")
     shutil.copyfile(ROOT/'apps/panels.js',out/'panels.js')
     if project is not None:
-        for name in ('common.js','main.js','roi.js','threshold.js','apps.css'):shutil.copyfile(ROOT/'apps'/name,out/name)
+        for name in ('common.js','project_io.js','main.js','roi.js','threshold.js','apps.css'):shutil.copyfile(ROOT/'apps'/name,out/name)
         shell=(ROOT/'apps/shell.html').read_text(encoding='utf-8')
         for app,name in (('main','index.html'),('roi','roi.html'),('threshold','threshold.html')):
             (out/name).write_text(shell.replace('__APP__',app),encoding='utf-8')

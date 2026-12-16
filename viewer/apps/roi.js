@@ -15,10 +15,13 @@ V.apps.roi=async(h,input)=>{
  $('finish').onclick=()=>h.run(finish);$('back').onclick=()=>h.run(async()=>{points.pop();});$('discard').onclick=()=>h.run(clear);
  $('submit').onclick=()=>h.run(async()=>{if(compiled)throw new Error('Retry the attempted save before adding batches');if(!ids.length)throw new Error('No cells in polygon/subset');const column=$('roi-column').value,label=$('roi-label').value;V.contracts.text(column,'column');batches.push({column,label,ids:ids.slice()});await clear();renderBatches();});
  $('toggle').onclick=()=>h.run(async()=>{const view=h.engine.snapshot().view;view.panels[0].overlay=view.panels[0].overlay?null:h.overlay();await h.command('view.set',view);});
- $('save').onclick=()=>h.run(async()=>{
-  if(!h.store.name())throw new Error('Open the configured DAS project folder before saving');
+ h.prepareEdits=async()=>{
+  if(!batches.length)return;
   if(!compiled){const columns=new Map();for(const b of batches){if(!columns.has(b.column))columns.set(b.column,{});for(const id of b.ids)columns.get(b.column)[id]=b.label;}
-   for(const [column,changes]of columns)await h.command('cells.label',{column,changes,value_type:'text'});compiled=true;}
+   for(const [column,changes]of columns)await h.command('cells.label',{column,changes,value_type:'text'});compiled=true;h.fillColumns();if(columns.size===1)$('mail-column').value=columns.keys().next().value;}
+ };
+ $('save').onclick=()=>h.run(async()=>{
+  if(!h.store.name())throw new Error('Open the configured DAS project folder before saving');await h.prepareEdits();
   await h.command('store.save',{});batches.length=0;compiled=false;h.fillColumns();renderBatches();h.notice('ROI annotations saved. Reload annotations in the main viewer to see them.');
  },{settle:false});
  h.afterStore=async()=>{await paint();};await paint();h.notice('Editable cells: '+editable.count+'. Polygons use mask centroids; click the first vertex to close.');

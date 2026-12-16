@@ -35,3 +35,24 @@ After generation, viewer.pilot --project PROJECT supports small unattended
 viewer commands; viewer.app_pilot captures the actual app UI. Use these for
 targeted inspection/editing, not as an alternate generation workflow. Browser
 folder permission is a human grant; Python commands use the configured store.
+
+Save destinations
+-----------------
+Thresholds use PROJECT/resources/studythresholds.csv, the same location read by
+DAS's threshold-update/SamType path (PROJECT is the DAS data folder). Saves
+merge only explicitly edited marker/scene values into the latest file. A busy
+writer or failed readback leaves edits in memory for retry. Old differently
+named CSVs are not silently imported, removed or chosen by timestamp.
+
+Send Annotation Mail writes unique ifa_roi_patch_*.csv files into the configured
+roi_mailbox_dir, normally PROJECT/_roi_mailbox. Exact observation indexes are
+preserved. Without a project grant, on a failed write, or when the mailbox is
+outside the granted project, it downloads a fallback and says so. DAS still
+imports mail only when asked. Saving native edits does not implicitly send mail.
+
+Each viewer retains its original annotation store. A stable viewer_project_id
+in the existing project config identifies the project; a later build changing
+dataset/store defaults does not disable earlier viewers. viewer_v2_root is
+separate from the legacy viewer_root. Editors try to inherit the main tab's
+folder handle; browsers that deny transfer/permission require a grant in that
+editor instead. No browser permission is assumed from knowing a path.
