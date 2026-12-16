@@ -108,7 +108,7 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
         return result
     receipts, written = [], {}
     for publication in result["publications"]:
-        for record in publication:
+        for position,record in enumerate(publication):
             try:
                 receipt = write_record(store, record, context)
                 written[record["id"]] = record
@@ -116,6 +116,9 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
                 receipt = {"status": "failed", "id": record["id"], "error": str(exc)}
                 result["ok"] = False
             receipts.append(receipt)
+            if receipt['status']=='failed':
+                receipts.extend({'status':'failed','id':r['id'],'error':'not attempted: earlier record in save batch failed'} for r in publication[position+1:])
+                break
     state = result["snapshot"]
     state["committed"].extend(written.values())
     state["pending"] = [r for r in state["pending"] if r["id"] not in written]

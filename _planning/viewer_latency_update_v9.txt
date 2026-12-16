@@ -1,0 +1,49 @@
+Viewer latency and save corrections
+==================================
+2026-12-15. Separate-app parity remains the next product step; this is engine work.
+
+Changes
+-------
+Tile reads: bounded batches of six, painted in the original deterministic order.
+Renderer: a per-panel channel-composite cache separate from annotation/highlight
+fills, bounded to 16M pixels /64 entries. Matching panel definitions and revisions
+reuse their final canvases; moving one panel does not repaint unchanged panels.
+Host: retains panel DOM; immediate CSS pan/zoom previews transform image and polygon
+together. Wheel bursts settle after 120 ms, drag on release, through view.set.
+No normalization changes, precomputed data changes, GPU color approximations or
+different capture renderer. Transient preview sets ready=false in the engine and
+capture refuses it. ROI starts only after settling. Fractional viewport dimensions
+are preserved; integer clientWidth caused a drift caught/fixed by the new test.
+Save/Reload cancel a transient camera rather than depending on image-tile I/O.
+
+Claude findings addressed:
+  - Browser and Python pilot stop a save batch after its first failed record.
+    Core orders batches parent-first, including reversed/restored pending lists.
+    No newly published child is stranded behind a failed parent. Retry retains work.
+  - store.load groups disk records and deduplicates retained work by ID, comparing
+    content only within the same ID. Conflicting payloads remain distinct/visible.
+  - Remembering folder handles in IndexedDB remains deferred, as requested optional.
+
+Verification
+------------
+68 tests passed in Edge (82.000 s) and Chrome (63.868 s), without browser skips.
+Tests cover parent-failure/retry in both writers, reversed ordering, ID-scoped
+comparison counts, tile concurrency, cache reuse/pixel equivalence, unchanged DOM,
+coalesced multi-panel wheel input, immediate drag, capture readiness and ROI native
+coordinates after gestures. Persistence is also tested during a camera preview.
+Actual 7,323-cell BCC ROI and threshold captures are byte-for-byte identical in
+decoded RGBA pixels to the v7 captures. No original TIFFs/triplet/old HTML changed.
+
+Headless single-scene timings, indicative not desktop FPS or controlled disk-cold
+benchmarks: first detailed shared-drive tile view ~1.38 s before, ~0.56 s after.
+Repeated EXACT unchanged views ~7-13 ms after versus ~75-140 ms before; this measures
+eliminated redundant work, not a claim that arbitrary new views now take 7 ms.
+Changed overlays still need painting; unseen tiles still need network reads.
+The main interaction win is immediate gesture preview plus one settled render.
+No all-study or large-store throughput claim. No source files deleted/rewritten.
+
+Published self-contained test copy; earlier copies and annotation stores preserved:
+Z:/Multiplex_IHC_studies/Isaac_Youm/CLASSIFIER_PROJECT/runs/
+tree_inhouse_v3_bcc_test_20261207_213831_780492/viewer_v2_review_fast/index.html
+The existing flat annotation store can be selected here; its format is unchanged.
+Native snapshot/store/mail semantics are not replaced by the image caches.

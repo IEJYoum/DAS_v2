@@ -2,7 +2,7 @@ Fresh viewer engine - final implementation plan / internal review
 ================================================================
 Date: 2026-12-15
 Branch: codex/viewer-rework-v0
-Status: Shared engine test host; browser saving under review; separate-app parity is binding.
+Status: Browser saving user-verified; latency/save corrections in viewer_latency_update_v9.txt.
 Supersedes the drafts in _planning/_archive/viewer_engine_20261215/.
 
 0. Binding decisions and scope

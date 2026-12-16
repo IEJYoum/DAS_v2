@@ -8,6 +8,8 @@ from test_viewer_engine_core import vectors
 from viewer.records import load_store,materialize
 from test_viewer_engine_render import fixture as render_fixture
 from viewer.browser import run_html
+from viewer.pilot import execute
+from unittest import mock
 
 
 FAKE_FOLDER=r"""
@@ -29,6 +31,55 @@ FAKE_FOLDER=r"""
 class FolderTests(unittest.TestCase):
     probe=browser_tests.BrowserCoreTests.probe
 
+    def test_failed_parent_stops_browser_batch_and_reversed_pending_is_ordered(self):
+        fixture,_=vectors()
+        result=self.probe({'context':fixture['context']},FAKE_FOLDER+r"""
+ const disk=memory(),folder=DASV.folder.create(INPUT.context);await folder.choose(disk.handle);
+ const start=DASV.createSession(INPUT.context),ids=INPUT.context.scenes.A;
+ await start.do('cells.label',{column:'ROI',obs:[ids[0]],value:'parent',value_type:'text'},{operation:'parent'});
+ await start.do('cells.label',{column:'ROI',obs:[ids[1]],value:'child'},{operation:'child'});
+ const [parent,child]=start.pending(),parentName=DASV.folder.name(parent,await DASV.records.encode(parent,INPUT.context)),childName=DASV.folder.name(child,await DASV.records.encode(child,INPUT.context));
+ const snapshot=start.snapshot();snapshot.pending.reverse();
+ const engine=DASV.createSession(INPUT.context,{snapshot,publish:folder.publish});disk.failClose.add(parentName);
+ check(!(await engine.do('store.save',{}, {operation:'save'})).ok,'Failed parent reported success');
+ check(!disk.files.has(childName)&&engine.pending().length===2,'Child published without parent or work lost');
+ check(!(await folder.read()).records.length,'A fresh reader saw a stranded child');
+ disk.failClose.clear();check((await engine.do('store.save',{}, {operation:'save'})).ok,'Retry did not complete parent then child');
+ const read=await folder.read();check(read.records.length===2&&!DASV.records.materialize(read.records,INPUT.context).errors.length,'Retried save left a broken lineage');
+ output.textContent=JSON.stringify({passed:true});
+""")
+        self.assertTrue(result['passed'])
+
+    def test_load_compares_only_records_with_matching_ids(self):
+        fixture,records=vectors()
+        result=self.probe({'context':fixture['context'],'record':records[0]},r"""
+ const records=Array.from({length:300},(_,i)=>({...INPUT.record,id:'r'+i,column:'col'+i,name:'Column '+i,operation:'op'+i}));
+ const engine=DASV.createSession(INPUT.context,{records,readStore:async()=>({records:structuredClone(records),errors:[],pending:[]})});
+ const equal=DASV.contracts.equal;let compares=0;DASV.contracts.equal=(...args)=>{compares++;return equal(...args);};
+ const loaded=await engine.do('store.load',{}, {operation:'load'});DASV.contracts.equal=equal;
+ check(loaded.ok&&loaded.result.loaded===300&&loaded.result.pending===0,'Unchanged store load failed');
+ check(compares<1800,'Store reload still compares every local record with every disk record: '+compares);
+ output.textContent=JSON.stringify({passed:true,compares});
+""")
+        self.assertTrue(result['passed'])
+
+    def test_python_pilot_stops_batch_on_parent_failure_and_retry_keeps_work(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);bundle,_=render_fixture(root)
+            request={'contract':'dasv.pilot','version':1,'commands':[
+                {'name':'cells.label','operation':'parent','args':{'column':'ROI','obs':['A_1'],'value':'p','value_type':'text'}},
+                {'name':'cells.label','operation':'child','args':{'column':'ROI','obs':['A_2'],'value':'c'}},
+                {'name':'store.save','operation':'save','args':{}}]}
+            with mock.patch('viewer.pilot.write_record',side_effect=OSError('parent write failed')) as writer:
+                failed=execute(request,root/'store',bundle=bundle['out'],session_path=root/'session.json',browser=browser_tests.BROWSER)
+                self.assertEqual(writer.call_count,1)
+            self.assertFalse(failed['ok']);self.assertEqual(len(failed['snapshot']['pending']),2)
+            self.assertFalse(load_store(root/'store',bundle['index']['context'])['records'])
+            retry=execute({'contract':'dasv.pilot','version':1,'commands':[{'name':'store.save','operation':'retry','args':{}}]},root/'store',bundle=bundle['out'],session_path=root/'session.json',browser=browser_tests.BROWSER)
+            self.assertTrue(retry['ok'],retry);self.assertFalse(retry['snapshot']['pending'])
+            loaded=load_store(root/'store',bundle['index']['context'])
+            self.assertEqual(len(loaded['records']),2);self.assertFalse(materialize(loaded['records'],bundle['index']['context'])['errors'])
+
     def test_page_folder_buttons_use_the_physical_writer_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             bundle,_=render_fixture(Path(tmp));root=Path(bundle['out'])
@@ -41,7 +92,10 @@ class FolderTests(unittest.TestCase):
      await wait(()=>$('DASV_REVIEW_READY'));const disk=memory();window.showDirectoryPicker=async()=>disk.handle;
      await click('choose-store');
      const edit=await DASV_SESSION.do('cells.label',{column:'Manual',obs:['A_1'],value:'saved',value_type:'text'},{operation:'manual'});if(!edit.ok)throw new Error(edit.error);
+     const canvas=document.querySelector('#panels canvas'),viewport=document.querySelector('.viewport'),rect=canvas.getBoundingClientRect(),renders=DASV_SESSION.snapshot().history.filter(e=>e.name==='view.set').length;
+     viewport.dispatchEvent(new WheelEvent('wheel',{deltaY:-1,clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2,bubbles:true,cancelable:true}));
      await click('save-store');if(DASV_SESSION.pending().length||disk.files.size!==1)throw new Error('UI save did not publish');
+     if(DASV_SESSION.read().view.previewing||DASV_SESSION.snapshot().history.filter(e=>e.name==='view.set').length!==renders)throw new Error('Persistence unnecessarily waits for image I/O / leaves a preview active');
      const filename=Array.from(disk.files.keys())[0];disk.files.delete(filename);
      await click('load-store');if(DASV_SESSION.pending().length!==1)throw new Error('Missing saved data was discarded');
      await click('save-store');if(DASV_SESSION.pending().length||!disk.files.has(filename))throw new Error('UI save could not restore missing file');

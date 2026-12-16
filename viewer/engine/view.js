@@ -2,7 +2,7 @@
   'use strict';
   const V=root.DASV,C=V.contracts;
   function create(context,scenes,built,getState,getRecords,initial,baseURL,getSelection){
-    const renderer=V.render.create(context,scenes,baseURL),captures=new Map();
+    const renderer=V.render.create(context,scenes,baseURL),captures=new Map(),previews=new Map();
     if(initial!==null){C.fields(initial,['panels','columns'],'saved view');if(!Array.isArray(initial.panels)||!Number.isInteger(initial.columns)||initial.columns<1||initial.columns>8) throw new Error('invalid saved view');}
     let view=initial||{panels:[],columns:1},rendered=null;
     function ancestor(tip,revision,state){
@@ -48,6 +48,8 @@
     async function render(value){
       const normalized=validate(value),state=getState(),outputs=new Map();
       for(const panel of normalized.panels){
+        const previous=rendered?.outputs.get(panel.id);
+        if(previous&&C.equal(previous.spec,panel)){outputs.set(panel.id,previous);continue;}
         const styles=[];
         if(panel.overlay!==null){
           const source=resolveOverlay(panel.overlay,state);await built.ensure([source],[panel.scene]);
@@ -69,22 +71,23 @@
           if(!Array.isArray(labels)||labels.length!==ids.length)throw new Error('scene label mapping differs from loaded cells');
           highlight=ids.flatMap((id,i)=>selected.has(id)?[{label:labels[i],color:panel.highlight.color}]:[]);
         }
-        outputs.set(panel.id,await renderer.renderPanel(panel,styles,highlight));
+        outputs.set(panel.id,{...await renderer.renderPanel(panel,styles,highlight),spec:panel});
       }
       const definition={panels:normalized.panels,columns:normalized.columns};
       const token=await V.files.hash(JSON.stringify({renderer:2,dataset:context.dataset,cell_index_rev:context.cell_index_rev,view:definition,
         assets:normalized.panels.map(p=>scenes[p.scene]),dependencies:normalized.dependencies}));
-      view=definition;rendered={token,dependencies:normalized.dependencies,outputs,width:normalized.width,height:normalized.height};
+      view=definition;rendered={token,dependencies:normalized.dependencies,outputs,width:normalized.width,height:normalized.height};previews.clear();
       return read();
     }
     function read(){
       let stale=false,error=null;
       if(rendered) try{const now=validate(view);stale=!C.equal(now.dependencies,rendered.dependencies);}catch(e){stale=true;error=e.message;}
-      return {token:rendered?.token||null,ready:!!rendered,stale,error,definition:structuredClone(view),
+      return {token:rendered?.token||null,ready:!!rendered&&!previews.size,previewing:previews.size>0,preview_regions:structuredClone(Object.fromEntries(previews)),stale,error,definition:structuredClone(view),
         panels:rendered?Array.from(rendered.outputs.values(),o=>({...o.meta})):[],assets:renderer.stats()};
     }
     async function capture(args,operation){
       C.text(args.panel,'capture panel');
+      if(previews.size)throw new Error('camera preview is not settled; wait for the rendered view');
       let before=read();
       if(!before.ready&&view.panels.length){await render(view);before=read();}
       if(C.own(args,'token')&&args.token!==before.token) throw new Error('capture token does not match current rendered view');
@@ -108,7 +111,13 @@
       captures.set(operation,png);
       return {capture:operation,token:rendered.token,size:[canvas.width,canvas.height],panels};
     }
-    return {validate,render,read,capture,snapshot:()=>structuredClone(view),canvas:id=>rendered?.outputs.get(id)?.canvas||null,
+    function preview(id,region){
+      C.text(id,'preview panel',true);
+      if(region===null){previews.delete(id);return;}
+      const output=rendered?.outputs.get(id);if(!output)throw new Error('unknown preview panel');
+      V.render.camera(region,output.meta.size);previews.set(id,region.slice());
+    }
+    return {validate,render,read,capture,preview,snapshot:()=>structuredClone(view),canvas:id=>rendered?.outputs.get(id)?.canvas||null,
       captures:()=>Object.fromEntries(captures),geometry:renderer.geometry};
   }
   V.view={create};

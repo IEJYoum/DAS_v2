@@ -39,7 +39,7 @@
         }
         // Do not acknowledge a rejected/failed close, missing file, or corrupt readback.
         const saved=await(await file.getFile()).text();if(!C.equal(await V.records.decode(saved,context),record)||name(record,saved)!==filename)throw new Error('record readback differs');ids.push(record.id);
-      }catch(e){errors.push({id:record.id,error:e.message});}
+      }catch(e){errors.push({id:record.id,error:e.message});break;}
       if(errors.length)throw new Error('Some records were not saved; pending edits retained. '+JSON.stringify({saved:ids,errors}));
       return {status:'written',ids};
     }

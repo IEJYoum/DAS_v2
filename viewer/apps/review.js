@@ -2,7 +2,8 @@
   'use strict';
   const bundle=window.DASV_BUNDLE,$=id=>document.getElementById(id),store=DASV.folder.create(bundle.context),engine=DASV.createSession(bundle.context,{columns:bundle.columns||[],scenes:bundle.scenes,publish:store.publish,readStore:store.read});
   window.DASV_SESSION=engine;let sequence=0,busy=false,overview=null,focus=null,drawing=false,points=[],selection=null;
-  const ns='http://www.w3.org/2000/svg',thresholds=new Map();
+  const ns='http://www.w3.org/2000/svg',thresholds=new Map(),panelNodes=new Map();
+  const gestures=new Map();let gestureTimer=null;
   function download(value,type,name){const blob=new Blob([value],{type}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   const csv=rows=>rows.map(row=>row.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n')+'\r\n';
   $('dataset').textContent=bundle.context.dataset;
@@ -69,35 +70,91 @@
     await command('cells.forget',{selection});selection=null;await command('view.set',view);columns();
     $('notice').textContent='Staged '+labeled.affected+' cells. Save Annotations or download edits before closing; not yet saved.';
   }
+  function cancelGesture(){
+    clearTimeout(gestureTimer);gestureTimer=null;
+    for(const gesture of gestures.values()){engine.preview(gesture.node.panel.panel,null);gesture.node.stage.style.transform='';}gestures.clear();
+  }
+  async function commitGesture(){
+    clearTimeout(gestureTimer);gestureTimer=null;if(!gestures.size)return;
+    const current=Array.from(gestures.values()),read=engine.read().view;
+    if(current.some(g=>read.token!==g.token)){cancelGesture();return;}
+    const regions=new Map(current.map(g=>[g.node.panel.panel,g.region])),view=read.definition;view.panels=view.panels.map(p=>regions.has(p.id)?{...p,region:regions.get(p.id)}:p);
+    try{await command('view.set',view);}finally{cancelGesture();}
+  }
+  function viewportBox(node){const rect=node.viewport.getBoundingClientRect();return {left:rect.left+10,top:rect.top+10,width:rect.width-20,height:rect.height-20};}
+  function previewCamera(node,region){
+    try{
+      const before=DASV.render.camera(node.panel.region,node.panel.size),after=DASV.render.camera(region,node.panel.size);
+      engine.preview(node.panel.panel,region);
+      if(!gestures.has(node))gestures.set(node,{node,token:node.token});gestures.get(node).region=region.slice();
+      const box=viewportBox(node),scale=after.scale/before.scale,x=(after.x-scale*before.x)*box.width/node.canvas.width,y=(after.y-scale*before.y)*box.height/node.canvas.height;
+      node.stage.style.transformOrigin='0 0';node.stage.style.transform='matrix('+scale+',0,0,'+scale+','+x+','+y+')';
+      $('message').textContent='Camera preview; detailed image will update when the gesture settles.';
+    }catch(e){cancelGesture();$('message').textContent='Error: '+e.message;}
+  }
+  function pointer(node,event,region){
+    const box=viewportBox(node),x=(event.clientX-box.left)*node.canvas.width/box.width,y=(event.clientY-box.top)*node.canvas.height/box.height;
+    return DASV.render.camera(region,node.panel.size).toScene(x,y);
+  }
+  function drawPath(node){
+    node.svg.replaceChildren();if(focus!==node.panel.scene||!points.length)return;
+    const line=document.createElementNS(ns,drawing?'polyline':'polygon');line.setAttribute('points',points.map(p=>DASV.render.camera(node.panel.region,node.panel.size).toScreen(...p).join(',')).join(' '));
+    line.setAttribute('fill','none');line.setAttribute('stroke','#ffff00');line.setAttribute('stroke-width','2');line.setAttribute('vector-effect','non-scaling-stroke');node.svg.append(line);
+    $('roi-scene').textContent='Scene: '+focus+' | '+points.length+' vertices'+(drawing?' | drawing':'');
+  }
+  function createPanel(){
+    const node={figure:document.createElement('figure'),caption:document.createElement('figcaption'),open:document.createElement('button'),viewport:document.createElement('div'),stage:document.createElement('div'),svg:document.createElementNS(ns,'svg')};
+    node.open.textContent='Focus / ROI';node.open.onclick=()=>run(async()=>{
+      if(!overview)overview=engine.snapshot().view;await clearSelection();const panel=node.panel;
+      const spec=engine.snapshot().view.panels.find(p=>p.id===panel.panel);
+      focus=panel.scene;points=[];drawing=false;await command('view.set',{panels:[{...spec,highlight:null,size:[768,768]}],columns:1});syncThreshold();
+    });
+    node.viewport.className='viewport';node.viewport.style.cssText='position:relative;padding:10px;touch-action:none;overflow:hidden';node.stage.style.position='relative';
+    node.svg.style.cssText='position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none';
+    node.stage.append(node.svg);node.viewport.append(node.stage);node.figure.append(node.caption,node.viewport);
+    const region=()=>gestures.get(node)?.region||node.panel.region;
+    node.viewport.onwheel=event=>{
+      event.preventDefault();if(busy||drawing)return;
+      const r=region(),point=pointer(node,event,r),factor=event.deltaY<0?.7:1/.7;
+      previewCamera(node,[point[0]-(point[0]-r[0])*factor,point[1]-(point[1]-r[1])*factor,r[2]*factor,r[3]*factor]);
+      clearTimeout(gestureTimer);gestureTimer=setTimeout(()=>run(async()=>{}),120);
+    };
+    let drag=null;
+    node.viewport.onpointerdown=event=>{
+      if(busy||event.button!==0)return;
+      if(drawing&&focus===node.panel.scene){if(points.length===512){$('notice').textContent='Polygon limit: 512 vertices';return;}points.push(pointer(node,event,region()));drawPath(node);return;}
+      clearTimeout(gestureTimer);const r=region().slice();drag={region:r,start:pointer(node,event,r)};
+      if(event.isTrusted)node.viewport.setPointerCapture(event.pointerId);
+    };
+    function pan(event){if(!drag)return;const end=pointer(node,event,drag.region),r=drag.region;
+      if(end[0]!==drag.start[0]||end[1]!==drag.start[1])previewCamera(node,[r[0]+drag.start[0]-end[0],r[1]+drag.start[1]-end[1],r[2],r[3]]);
+    }
+    node.viewport.onpointermove=event=>{if(!busy)pan(event);};
+    node.viewport.onpointerup=event=>{if(!drag)return;pan(event);drag=null;if(gestures.size)run(async()=>{});};
+    node.viewport.onpointercancel=()=>{drag=null;cancelGesture();};
+    return node;
+  }
   function state(){
     const read=engine.read();$('state').textContent=JSON.stringify(read,null,2);$('message').textContent='Panels '+read.view.panels.length+' | pending edits '+read.pending+' | '+(read.view.stale?'STALE: refresh or choose a branch':read.view.token||'no view');
-    const grid=$('panels');grid.replaceChildren();grid.style.gridTemplateColumns='repeat('+read.view.definition.columns+',minmax(0,1fr))';
-    for(const panel of read.view.panels){
-      const figure=document.createElement('figure'),caption=document.createElement('figcaption'),canvas=engine.canvas(panel.panel);
-      caption.textContent=panel.scene+' | wheel: zoom, drag: pan';
-      const open=document.createElement('button');open.textContent='Focus / ROI';open.onclick=()=>run(async()=>{
-        if(!overview)overview=engine.snapshot().view;await clearSelection();
-        const spec=engine.snapshot().view.panels.find(p=>p.id===panel.panel);
-        focus=panel.scene;points=[];drawing=false;await command('view.set',{panels:[{...spec,highlight:null,size:[768,768]}],columns:1});syncThreshold();
-      });caption.append(open);
-      for(const entry of panel.legend){const label=document.createElement('span');label.textContent=' | '+entry.value+' ('+entry.count+')';label.style.color=entry.color;caption.append(label);}
-      const viewport=document.createElement('div');viewport.className='viewport';viewport.style.cssText='position:relative;padding:10px;touch-action:none';
-      const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 '+canvas.width+' '+canvas.height);svg.style.cssText='position:absolute;left:10px;top:10px;width:calc(100% - 20px);height:calc(100% - 20px);overflow:visible;pointer-events:none';
-      function path(){svg.replaceChildren();if(focus!==panel.scene||!points.length)return;$('roi-scene').textContent='Scene: '+focus+' | '+points.length+' vertices'+(drawing?' | drawing':'');const line=document.createElementNS(ns,drawing?'polyline':'polygon');line.setAttribute('points',points.map(p=>DASV.render.camera(panel.region,panel.size).toScreen(...p).join(',')).join(' '));line.setAttribute('fill','none');line.setAttribute('stroke','#ffff00');line.setAttribute('stroke-width','2');line.setAttribute('vector-effect','non-scaling-stroke');svg.append(line);}
-      const native=(event)=>{const rect=canvas.getBoundingClientRect();return DASV.render.camera(panel.region,panel.size).toScene((event.clientX-rect.left)*canvas.width/rect.width,(event.clientY-rect.top)*canvas.height/rect.height);};
-      const move=region=>run(async()=>{const view=engine.snapshot().view;view.panels=view.panels.map(p=>p.id===panel.panel?{...p,region}:p);await command('view.set',view);});
-      viewport.onwheel=event=>{event.preventDefault();if(busy||drawing)return;const point=native(event),r=panel.region,factor=event.deltaY < 0 ? 0.7 : 1 / 0.7;
-        move([point[0]-(point[0]-r[0])*factor,point[1]-(point[1]-r[1])*factor,r[2]*factor,r[3]*factor]);};
-      let start=null;viewport.onpointerdown=event=>{if(busy||event.button!==0)return;if(drawing&&focus===panel.scene){if(points.length===512){$('notice').textContent='Polygon limit: 512 vertices';return;}points.push(native(event));path();return;}start=native(event);viewport.setPointerCapture(event.pointerId);};
-      viewport.onpointerup=event=>{if(!start)return;const end=native(event),r=panel.region;move([r[0]+start[0]-end[0],r[1]+start[1]-end[1],r[2],r[3]]);start=null;};
-      viewport.onpointercancel=()=>{start=null;};viewport.append(canvas,svg);path();figure.append(caption,viewport);grid.append(figure);
-    }
+    const grid=$('panels'),active=new Set(read.view.panels.map(p=>p.panel));grid.style.gridTemplateColumns='repeat('+read.view.definition.columns+',minmax(0,1fr))';
+    for(const [id,node]of panelNodes)if(!active.has(id)){node.figure.remove();panelNodes.delete(id);}
+    read.view.panels.forEach((panel,i)=>{
+      let node=panelNodes.get(panel.panel);if(!node){node=createPanel();panelNodes.set(panel.panel,node);}
+      node.panel=panel;node.token=read.view.token;const canvas=engine.canvas(panel.panel);
+      if(node.canvas!==canvas){node.canvas?.remove();node.canvas=canvas;node.stage.prepend(canvas);}
+      node.stage.style.transform='';node.svg.setAttribute('viewBox','0 0 '+canvas.width+' '+canvas.height);
+      const key=JSON.stringify([panel.scene,panel.legend]);if(node.legendKey!==key){
+        node.caption.replaceChildren(document.createTextNode(panel.scene+' | wheel: zoom, drag: pan'),node.open);
+        for(const entry of panel.legend){const label=document.createElement('span');label.textContent=' | '+entry.value+' ('+entry.count+')';label.style.color=entry.color;node.caption.append(label);}node.legendKey=key;
+      }
+      drawPath(node);if(grid.children[i]!==node.figure)grid.insertBefore(node.figure,grid.children[i]||null);
+    });
     $('roi-scene').textContent=focus?'Scene: '+focus+' | '+points.length+' vertices'+(drawing?' | drawing':''):'Focus a scene using its ROI button.';
     $('threshold-summary').textContent=JSON.stringify(thresholdExport().entries,null,2);
   }
-  async function run(action){
+  async function run(action,{settle=true}={}){
     if(busy)return;busy=true;const controls=Array.from(document.querySelectorAll('button,input,select'),node=>[node,node.disabled]);controls.forEach(([node])=>node.disabled=true);
-    try{await action();state();return true;}catch(e){state();$('message').textContent='Error: '+e.message;return false;}
+    try{if(settle)await commitGesture();else cancelGesture();await action();state();return true;}catch(e){cancelGesture();state();$('message').textContent='Error: '+e.message;return false;}
     finally{busy=false;controls.forEach(([node,disabled])=>node.disabled=disabled);}
   }
   async function apply(){
@@ -202,9 +259,9 @@
     if(!window.showDirectoryPicker)throw new Error('Folder access is unavailable in this browser/location. Use Edge/Chrome, or the explicit download/import controls.');
     const handle=await window.showDirectoryPicker({mode:'readwrite'});await store.choose(handle);storeLabel.textContent='Annotation store: '+store.name();
     const result=await command('store.load',{});columns();$('notice').textContent='Loaded '+result.loaded+' disk records; '+result.pending+' unsaved edits retained. '+JSON.stringify(result.errors);
-  });
-  loadStore.onclick=()=>run(async()=>{const result=await command('store.load',{});columns();$('notice').textContent='Loaded '+result.loaded+' disk records; '+result.pending+' unsaved edits retained. '+JSON.stringify(result.errors);});
-  saveStore.onclick=()=>run(async()=>{const result=await command('store.save',{});$('notice').textContent=result.status==='unchanged'?'No pending annotation edits.':'Saved '+result.ids.length+' annotation revisions to '+store.name()+'. Threshold definitions still use their separate export controls.';});
+  },{settle:false});
+  loadStore.onclick=()=>run(async()=>{const result=await command('store.load',{});columns();$('notice').textContent='Loaded '+result.loaded+' disk records; '+result.pending+' unsaved edits retained. '+JSON.stringify(result.errors);},{settle:false});
+  saveStore.onclick=()=>run(async()=>{const result=await command('store.save',{});$('notice').textContent=result.status==='unchanged'?'No pending annotation edits.':'Saved '+result.ids.length+' annotation revisions to '+store.name()+'. Threshold definitions still use their separate export controls.';},{settle:false});
   columns();if($('overlay').options.length>1)$('overlay').selectedIndex=1;
   const ok=await run(apply),ready=document.createElement('pre');ready.id='DASV_REVIEW_READY';ready.hidden=true;
   ready.textContent=JSON.stringify({ok,view:engine.read().view,error:ok?null:$('message').textContent,folder_access:typeof window.showDirectoryPicker==='function',secure_context:window.isSecureContext});document.body.appendChild(ready);

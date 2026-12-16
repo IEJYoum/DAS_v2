@@ -14,7 +14,8 @@
     return [1,3,5].map(i=>parseInt(value.slice(i,i+2),16));
   }
   function create(context,scenes,baseURL=document.baseURI){
-    const pyramids=new Map(),tiles=new Map(),geometries=new Map();
+    const pyramids=new Map(),tiles=new Map(),geometries=new Map(),bases=new Map();
+    let basePixels=0,baseBuilds=0,baseHits=0;
     async function data(ref){return JSON.parse(await V.files.read(ref,baseURL));}
     async function geometry(scene){
       if(!geometries.has(scene)) geometries.set(scene,(async()=>{
@@ -77,14 +78,17 @@
       }
       return {...structuredClone(panel),region:region.slice()};
     }
-    async function renderPanel(panel,styles,highlight=[]){
-      const spec=validate(panel),scene=scenes[spec.scene],transform=camera(spec.region,spec.size);
+    async function composite(spec){
+      const key=JSON.stringify([spec.scene,spec.region,spec.size,spec.slots.map(slot=>[slot.channel,slot.color,slot.gain])]),cached=bases.get(spec.id);
+      if(cached?.key===key){baseHits++;return cached;}
+      const scene=scenes[spec.scene],transform=camera(spec.region,spec.size);
       const canvas=document.createElement('canvas');[canvas.width,canvas.height]=spec.size;
-      const target=canvas.getContext('2d',{willReadFrequently:true}),buffer=new Float32Array(canvas.width*canvas.height*3);
+      const target=canvas.getContext('2d',{willReadFrequently:true});
+      const enabled=spec.slots.filter(slot=>slot.channel!==null&&slot.gain!==0),levels=[];let tileCount=0;
+      const buffer=enabled.length?new Float32Array(canvas.width*canvas.height*3):null;
       const layer=document.createElement('canvas');layer.width=canvas.width;layer.height=canvas.height;
-      const ctx=layer.getContext('2d',{willReadFrequently:true}),levels=[];let tileCount=0;
-      for(const slot of spec.slots){
-        if(slot.channel===null||slot.gain===0) continue;
+      const ctx=layer.getContext('2d',{willReadFrequently:true});
+      for(const slot of enabled){
         const image=await pyramid(scene.channels[slot.channel]);
         if(!C.equal(image.size,scene.size)) throw new Error('channel/scene grid mismatch');
         const level=image.levels.filter(l=>l.scale<=1/transform.scale).at(-1)||image.levels[0];
@@ -93,16 +97,30 @@
         ctx.setTransform(transform.scale,0,0,transform.scale,transform.x,transform.y);
         ctx.beginPath();ctx.rect(...spec.region);ctx.clip();ctx.beginPath();ctx.rect(0,0,...scene.size);ctx.clip();
         const [x,y,w,h]=spec.region,s=image.tile_size*level.scale,nx=Math.ceil(level.size[0]/image.tile_size),ny=Math.ceil(level.size[1]/image.tile_size);
-        for(let ty=Math.max(0,Math.floor(y/s));ty<Math.min(ny,Math.ceil((y+h)/s));ty++) for(let tx=Math.max(0,Math.floor(x/s));tx<Math.min(nx,Math.ceil((x+w)/s));tx++){
-          const bitmap=await tile(level.tiles[ty*nx+tx]);
-          ctx.drawImage(bitmap,tx*s,ty*s,bitmap.width*level.scale,bitmap.height*level.scale);tileCount++;
+        const needed=[];
+        for(let ty=Math.max(0,Math.floor(y/s));ty<Math.min(ny,Math.ceil((y+h)/s));ty++) for(let tx=Math.max(0,Math.floor(x/s));tx<Math.min(nx,Math.ceil((x+w)/s));tx++)needed.push({tx,ty,key:level.tiles[ty*nx+tx]});
+        // Bounded I/O concurrency; painting stays in the same deterministic tile order.
+        for(let start=0;start<needed.length;start+=6){
+          const batch=needed.slice(start,start+6),images=await Promise.all(batch.map(job=>tile(job.key)));
+          images.forEach((bitmap,i)=>{ctx.drawImage(bitmap,batch[i].tx*s,batch[i].ty*s,bitmap.width*level.scale,bitmap.height*level.scale);tileCount++;});
         }
         ctx.restore();const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data,rgb=color(slot.color);
         for(let i=0;i<buffer.length/3;i++){const value=Math.min(255,pixels[i*4]*slot.gain);for(let c=0;c<3;c++) buffer[i*3+c]+=value*rgb[c]/255;}
       }
-      const output=target.createImageData(canvas.width,canvas.height);
-      for(let i=0;i<buffer.length/3;i++){for(let c=0;c<3;c++) output.data[i*4+c]=Math.min(255,Math.round(buffer[i*3+c]));output.data[i*4+3]=255;}
-      target.putImageData(output,0,0);
+      if(buffer){
+        const output=target.createImageData(canvas.width,canvas.height);
+        for(let i=0;i<buffer.length/3;i++){for(let c=0;c<3;c++) output.data[i*4+c]=Math.min(255,Math.round(buffer[i*3+c]));output.data[i*4+3]=255;}
+        target.putImageData(output,0,0);
+      }else{target.fillStyle='#000000';target.fillRect(0,0,canvas.width,canvas.height);}
+      const entry={key,canvas,levels,tileCount,pixels:canvas.width*canvas.height};
+      const previous=bases.get(spec.id);if(previous)basePixels-=previous.pixels;bases.delete(spec.id);bases.set(spec.id,entry);basePixels+=entry.pixels;baseBuilds++;
+      while(basePixels>16777216||bases.size>64){const oldest=bases.keys().next().value;basePixels-=bases.get(oldest).pixels;bases.delete(oldest);}
+      return entry;
+    }
+    async function renderPanel(panel,styles,highlight=[]){
+      const spec=validate(panel),scene=scenes[spec.scene],transform=camera(spec.region,spec.size),base=await composite(spec);
+      const canvas=document.createElement('canvas');[canvas.width,canvas.height]=spec.size;
+      const target=canvas.getContext('2d');target.drawImage(base.canvas,0,0);
       let visibleCells=0,highlighted=0;const legend=new Map();
       async function fill(cells,opacity,onVisible){
         const mask=await geometry(spec.scene);
@@ -121,10 +139,10 @@
       }
       if(spec.overlay!==null)await fill(styles,spec.overlay.opacity,style=>{visibleCells++;const entry=legend.get(style.value)||{value:style.value,color:style.color,count:0};entry.count++;legend.set(style.value,entry);});
       if(spec.highlight)await fill(highlight,spec.highlight.opacity,()=>highlighted++);
-      return {canvas,meta:{panel:spec.id,scene:spec.scene,region:spec.region,size:spec.size,lod:levels,tiles:tileCount,cells:visibleCells,styles:styles.length,overlay:spec.overlay,
+      return {canvas,meta:{panel:spec.id,scene:spec.scene,region:spec.region,size:spec.size,lod:base.levels.map(level=>({...level})),tiles:base.tileCount,cells:visibleCells,styles:styles.length,overlay:spec.overlay,
         highlight:spec.highlight||null,highlighted,channels:spec.slots.map(slot=>({...slot,provenance:slot.channel===null?null:scene.channels[slot.channel]})),legend:Array.from(legend.values()).sort((a,b)=>C.compare(String(a.value),String(b.value)))}};
     }
-    return {validate,renderPanel,geometry,stats:()=>({tiles:tiles.size,tile_limit:96,pyramids:pyramids.size,geometries:geometries.size,geometry_limit:8})};
+    return {validate,renderPanel,geometry,stats:()=>({tiles:tiles.size,tile_limit:96,pyramids:pyramids.size,geometries:geometries.size,geometry_limit:8,bases:bases.size,base_pixels:basePixels,base_pixel_limit:16777216,base_builds:baseBuilds,base_hits:baseHits})};
   }
   function categoryColor(value){
     let hash=2166136261;for(const char of JSON.stringify(value))hash=Math.imul(hash^char.codePointAt(0),16777619)>>>0;

@@ -2,6 +2,18 @@
   'use strict';
   const V = root.DASV, C = V.contracts;
   const copy = x => structuredClone(x);
+  function parentFirst(records,known){
+    const remaining=new Map(records.map(r=>[r.id,r])),ordered=[];
+    while(remaining.size){let progressed=false;
+      for(const [id,record]of remaining)if(record.parent===null||known.has(record.parent)){
+        ordered.push(record);known.add(id);remaining.delete(id);progressed=true;
+      }
+      if(!progressed)throw new Error('record lineage could not be ordered');
+    }return ordered;
+  }
+  function byID(records){
+    const index=new Map();for(const record of records){const id=record?.id;if(!index.has(id))index.set(id,[]);index.get(id).push(record);}return index;
+  }
   function create(context, {records = [], snapshot = null, publish = null, readStore=null, errors = [], columns = [], columnRoot = document.baseURI, scenes = {}} = {}) {
     C.context(context); context = copy(context);
     const rows = V.query.index(context);
@@ -121,6 +133,7 @@
     const stageEdit = r => {pending.push(r); return {status:'staged', ...previewEdit(r), record:r.id};};
     api.canvas=id=>visual.canvas(id);
     api.captures=()=>visual.captures();
+    api.preview=(panel,region)=>visual.preview(panel,region);
     api.command('view.set',{
       args:['panels','columns'],help:'Render explicit native regions, channel slots and categorical overlays. All panels must succeed before replacing the view.',
       schema:{panels:'1-64 {id,scene,region:full|[x,y,w,h],size:[w,h],slots:[{channel:null|name,color:#RRGGBB,gain:0..100}],overlay:null|{column,opacity,revision?,colors?:[{value,color}]}}',columns:'grid columns 1-8'},
@@ -224,13 +237,7 @@
         const valid=new Map(decoded.filter(r=>C.own(combined.aliases,r.id)).map(r=>[r.id,r]));
         for(const failure of combined.errors)if(failure.records.some(id=>decoded.some(r=>r.id===id)))failures.push(failure);
         // Parent-first staging keeps ordinary last-unsaved-edit undo valid after a reversed export.
-        const ordered=[],known=new Set([...existing.keys(),...built.bases.map(b=>b.revision)]);
-        while(valid.size){let progressed=false;
-          for(const [id,record]of valid)if(record.parent===null||known.has(record.parent)){
-            ordered.push(record);known.add(id);valid.delete(id);progressed=true;
-          }
-          if(!progressed)throw new Error('import lineage could not be ordered');
-        }
+        const ordered=parentFirst(Array.from(valid.values()),new Set([...existing.keys(),...built.bases.map(b=>b.revision)]));
         return {records:ordered,duplicates,errors:failures};
       },
       preview:r=>({staged:0,eligible:r.records.length,duplicates:r.duplicates,errors:r.errors}),
@@ -288,9 +295,9 @@
         const result=await readStore();C.fields(result,['records','errors','pending'],'store read');
         if(!Array.isArray(result.records)||!Array.isArray(result.errors)||!Array.isArray(result.pending))throw new Error('invalid store read result');
         for(const record of result.records)C.record(record,context,{allowExternal:true});
-        const same=r=>result.records.some(saved=>C.equal(saved,r)),lost=committed.filter(r=>!same(r));
+        const disk=byID(result.records),same=r=>(disk.get(r?.id)||[]).some(saved=>C.equal(saved,r)),lost=committed.filter(r=>!same(r));
         const retained=pending.concat(lost).filter(r=>!same(r));
-        pending=retained.filter((r,i)=>!retained.slice(0,i).some(other=>C.equal(other,r)));committed=copy(result.records);
+        const seen=new Map();pending=retained.filter(r=>{const matches=seen.get(r?.id)||[];if(matches.some(other=>C.equal(other,r)))return false;matches.push(r);seen.set(r?.id,matches);return true;});committed=copy(result.records);
         storeErrors=copy(result.errors);if(lost.length)storeErrors.push({error:'previously saved records missing/changed; retained as pending',records:lost.map(r=>r?.id)});
         return {loaded:committed.length,pending:pending.length,incomplete:result.pending,errors:copy(storeErrors.concat(state().errors))};
       }
@@ -301,7 +308,7 @@
       validate: () => {
         if (typeof publish !== 'function') throw new Error('no publisher configured');
         const valid = state().aliases;
-        return copy(pending.filter(r => C.own(valid, r.id)));
+        return copy(parentFirst(pending.filter(r => C.own(valid, r.id)),new Set([...committed.map(r=>r?.id),...built.bases.map(b=>b.revision)])));
       },
       preview: records => ({records: records.length}),
       run: async records => {

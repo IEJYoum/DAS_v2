@@ -139,6 +139,13 @@ view.set {panels:[{id,scene,region:"full"|[x,y,w,h],size:[w,h],slots:[{channel,c
 view.refresh follows the selected annotation branch; an ambiguous fork fails rather
 than selecting another. view.capture {panel:"all"|id,token?:exact_render_token} uses
 the same canvases as the human page. Captures are native-region/LOD/revision aware.
+During mouse gestures the host transforms the existing canvas+polygon immediately,
+then coalesces wheel input into a settled render after 120 ms (pan settles on release).
+Apps mark this transient state with session.preview(panelID,nativeRegion), clearing
+with null or a successful view.set. read().view exposes previewing/preview_regions
+and ready=false; capture refuses unsettled pixels instead of returning an old image.
+Coordinate tools settle the camera before accepting points. Save/Reload cancel the
+transient preview, so annotation persistence never waits on image-tile I/O.
 Pass --capture-dir to the pilot (CLI defaults beside --out); PNGs are content-addressed,
 not stored in history/snapshots. Capture delivery failures do not discard save receipts.
 Snapshots restore view definitions, not external saves/imports. Camera padding is
@@ -203,6 +210,10 @@ Review limits / physical assumptions
   and can be retried at its exact content address. Corrupt nonempty files are
   reported, never silently overwritten. Temporary files are ignored.
   No reader for the old directory-per-record prototype; choose a fresh store.
+  Save batches are parent-first and stop at the first failed record in both browser
+  and Python pilot; a failed parent cannot leave a newly published hidden child.
+  Store reload indexes by ID before comparing content, retaining conflicting bodies
+  without quadratic comparisons across unrelated records.
   Actual SMB/browser grants and OS-crash durability are not established by local
   tests. fsync is applied to file content, not a cross-platform directory protocol.
   Pilot snapshots have one owner. A .busy directory refuses competing processes
@@ -231,6 +242,11 @@ Review limits / physical assumptions
   8, verified text sidecars: 128 completed entries. Source-column array eviction is
   still deferred. Capture mosaics are bounded to 4096/16M pixels; batch PNG payloads
   are capped at 96 MiB. Larger-study profiling is not implied by a one-scene smoke.
+  Tile reads use batches of at most six, preserving deterministic painting order.
+  Channel composites are cached separately from overlays (16M pixels / 64 entries
+  maximum); stats expose base_builds/base_hits/base_pixels. Exact unchanged panel
+  definitions/revisions reuse their final canvases, and the host retains panel DOM.
 
 See _planning/viewer_browser_save_review_v8.txt for saving evidence/physical test
 instructions, and viewer_app_parity_v0.txt for the binding separate-app contract.
+Current performance/save corrections: _planning/viewer_latency_update_v9.txt.
