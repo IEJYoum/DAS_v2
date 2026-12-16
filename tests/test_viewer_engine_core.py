@@ -84,14 +84,15 @@ class RecordTests(unittest.TestCase):
             first = write_record(tmp, record, self.context)
             self.assertEqual(write_record(tmp, record, self.context)["status"], "already_written")
             original = Path(first["path"]).read_bytes()
-            with self.assertRaisesRegex(ValueError, "collision"):
-                write_record(tmp, {**record, "by": "different"}, self.context)
+            other=write_record(tmp, {**record, "changes": {"A_2":"different"}}, self.context)
+            self.assertNotEqual(first['path'],other['path'])
             self.assertEqual(Path(first["path"]).read_bytes(), original)
-            Path(tmp, "unfinished").mkdir()
-            Path(tmp, "broken").mkdir()
-            Path(tmp, "broken", "record.json").write_text("broken", encoding="utf-8")
+            self.assertTrue(materialize(load_store(tmp,self.context)['records'],self.context)['errors'])
+            Path(other['path']).unlink()
+            Path(tmp, "unfinished.json").write_text('',encoding='utf-8')
+            Path(tmp, "broken.json").write_text("broken", encoding="utf-8")
             loaded = load_store(tmp, self.context)
-            self.assertEqual(loaded["pending"], ["unfinished"])
+            self.assertEqual(loaded["pending"], ["unfinished.json"])
             self.assertEqual(len(loaded["errors"]), 1)
             self.assertEqual(loaded["records"], [record])
 
@@ -145,24 +146,21 @@ class RecordTests(unittest.TestCase):
             self.assertEqual(len(load_store(tmp, self.context)["records"]), 3)
             record = self.records[5]
             def save(_):
-                try:
-                    return write_record(tmp, record, self.context)["status"]
-                except ValueError as exc:
-                    self.assertIn("pending", str(exc))
-                    return "pending"
+                return write_record(tmp, record, self.context)["status"]
             with ThreadPoolExecutor(max_workers=4) as pool:
                 receipts = list(pool.map(save, range(4)))
-            self.assertEqual(receipts.count("written"), 1)
+            self.assertGreaterEqual(receipts.count("written"), 1)
+            self.assertTrue(set(receipts)<={'written','already_written'})
             self.assertEqual(len(load_store(tmp, self.context)["records"]), 4)
 
-    def test_interrupted_reservation_is_pending_not_a_committed_record(self):
+    def test_interrupted_atomic_file_write_is_not_a_committed_record(self):
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch("viewer.records.os.replace", side_effect=OSError("unavailable")):
                 with self.assertRaises(OSError):
                     write_record(tmp, self.records[0], self.context)
             state = load_store(tmp, self.context)
             self.assertFalse(state["records"])
-            self.assertEqual(state["pending"], ["r0"])
+            self.assertFalse(state["pending"])
             self.assertFalse(state["errors"])
 
 

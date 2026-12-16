@@ -1,6 +1,6 @@
 (async function(){
   'use strict';
-  const bundle=window.DASV_BUNDLE,$=id=>document.getElementById(id),engine=DASV.createSession(bundle.context,{columns:bundle.columns||[],scenes:bundle.scenes});
+  const bundle=window.DASV_BUNDLE,$=id=>document.getElementById(id),store=DASV.folder.create(bundle.context),engine=DASV.createSession(bundle.context,{columns:bundle.columns||[],scenes:bundle.scenes,publish:store.publish,readStore:store.read});
   window.DASV_SESSION=engine;let sequence=0,busy=false,overview=null,focus=null,drawing=false,points=[],selection=null;
   const ns='http://www.w3.org/2000/svg',thresholds=new Map();
   function download(value,type,name){const blob=new Blob([value],{type}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -67,7 +67,7 @@
     // Remove the consumed highlight before refreshing its potentially edited source column.
     const view=engine.snapshot().view;view.panels=view.panels.map(p=>({...p,highlight:null}));
     await command('cells.forget',{selection});selection=null;await command('view.set',view);columns();
-    $('notice').textContent='Staged '+labeled.affected+' cells. Download edits before closing; not yet saved to the shared store.';
+    $('notice').textContent='Staged '+labeled.affected+' cells. Save Annotations or download edits before closing; not yet saved.';
   }
   function state(){
     const read=engine.read();$('state').textContent=JSON.stringify(read,null,2);$('message').textContent='Panels '+read.view.panels.length+' | pending edits '+read.pending+' | '+(read.view.stale?'STALE: refresh or choose a branch':read.view.token||'no view');
@@ -118,7 +118,7 @@
     const histogram=await command('columns.histogram',{column:source.name,scope:[focus],threshold:value});
     const ctx=$('histogram').getContext('2d');ctx.clearRect(0,0,256,110);ctx.fillStyle='#b14b23';const max=Math.max(1,...histogram.counts);
     histogram.counts.forEach((count,i)=>ctx.fillRect(i*256/histogram.counts.length,90-count/max*80,256/histogram.counts.length-1,count/max*80));
-    ctx.fillStyle='#18352e';ctx.font='10px monospace';ctx.fillText(histogram.min===null?'no measurements':histogram.min+' ... '+histogram.max,0,105);
+    ctx.fillStyle='#e7e9ed';ctx.font='10px monospace';ctx.fillText(histogram.min===null?'no measurements':histogram.min+' ... '+histogram.max,0,105);
     const key=$('numeric').value,saved=thresholds.get(key)||{column:source.column,revision:source.revision,name:source.base_name,values:{}};
     for(const scene of all?Object.keys(bundle.context.scenes):[focus])saved.values={...saved.values,[scene]:value};thresholds.set(key,saved);
     $('notice').textContent=histogram.above+' / '+(histogram.total-histogram.missing)+' measured cells >= '+value+' in '+focus+'. Thresholds set for '+Object.keys(saved.values).length+' scenes. Download thresholds to keep them.';
@@ -132,7 +132,7 @@
       try{if(pin.count){const r=await command('cells.label',{column:$('column').value,selection:pin.selection,value:$('label').value,value_type:'text'});count+=r.affected;}}
       finally{await command('cells.forget',{selection:pin.selection});}
     }
-    await command('view.refresh',{});columns();$('notice').textContent='Staged '+count+' above-threshold cells across '+Object.keys(saved.values).length+' scenes; missing/below-threshold cells were unchanged. Download pending edits.';
+    await command('view.refresh',{});columns();$('notice').textContent='Staged '+count+' above-threshold cells across '+Object.keys(saved.values).length+' scenes; missing/below-threshold cells were unchanged. Save Annotations or download pending edits.';
   });
   $('threshold-export').onclick=()=>run(async()=>{if(!thresholds.size)throw new Error('No thresholds set');download(JSON.stringify(thresholdExport()),'application/json','dasv-thresholds-'+Date.now()+'.json');});
   $('threshold-csv').onclick=()=>run(async()=>{
@@ -195,7 +195,17 @@
     await clearSelection();const result=await command('records.import',{records:data.records});columns();
     $('notice').textContent='Staged '+result.staged+' imported revisions; '+result.duplicates+' already present; '+result.errors.length+' rejected entries/lineages. '+JSON.stringify(result.errors)+' Not published to disk.';
   });
+  const storeLabel=document.createElement('label'),chooseStore=document.createElement('button'),saveStore=document.createElement('button'),loadStore=document.createElement('button');
+  storeLabel.textContent='Annotation store: not selected';chooseStore.textContent='Choose Annotation Store';saveStore.textContent='Save Annotations';loadStore.textContent='Reload Annotations';
+  chooseStore.id='choose-store';saveStore.id='save-store';loadStore.id='load-store';importFile.after(storeLabel,chooseStore,saveStore,loadStore);
+  chooseStore.onclick=()=>run(async()=>{
+    if(!window.showDirectoryPicker)throw new Error('Folder access is unavailable in this browser/location. Use Edge/Chrome, or the explicit download/import controls.');
+    const handle=await window.showDirectoryPicker({mode:'readwrite'});await store.choose(handle);storeLabel.textContent='Annotation store: '+store.name();
+    const result=await command('store.load',{});columns();$('notice').textContent='Loaded '+result.loaded+' disk records; '+result.pending+' unsaved edits retained. '+JSON.stringify(result.errors);
+  });
+  loadStore.onclick=()=>run(async()=>{const result=await command('store.load',{});columns();$('notice').textContent='Loaded '+result.loaded+' disk records; '+result.pending+' unsaved edits retained. '+JSON.stringify(result.errors);});
+  saveStore.onclick=()=>run(async()=>{const result=await command('store.save',{});$('notice').textContent=result.status==='unchanged'?'No pending annotation edits.':'Saved '+result.ids.length+' annotation revisions to '+store.name()+'. Threshold definitions still use their separate export controls.';});
   columns();if($('overlay').options.length>1)$('overlay').selectedIndex=1;
   const ok=await run(apply),ready=document.createElement('pre');ready.id='DASV_REVIEW_READY';ready.hidden=true;
-  ready.textContent=JSON.stringify({ok,view:engine.read().view,error:ok?null:$('message').textContent});document.body.appendChild(ready);
+  ready.textContent=JSON.stringify({ok,view:engine.read().view,error:ok?null:$('message').textContent,folder_access:typeof window.showDirectoryPicker==='function',secure_context:window.isSecureContext});document.body.appendChild(ready);
 })();

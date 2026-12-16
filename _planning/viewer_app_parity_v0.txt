@@ -1,0 +1,62 @@
+Application parity contract - preserve behavior, replace the machinery
+====================================================================
+User clarification after v7: the old viewer's workflows were deliberate. The new
+combined page is an ENGINE TEST HOST, not the proposed product. Browser saving
+comes first; then match the old apps rather than inventing their UX.
+
+Binding shape
+-------------
+Main viewer: study overview, Group -> Value, separate Subset Category -> Value,
+channels, annotation overlays, zoom, figure pane, and scene-local ROI/Thresh launch.
+ROI and threshold open independently in their own tabs/windows. Each uses the
+same engine/data/selection/renderer/store owners, not copied implementations.
+Dark flat background (#141418 main, #11151a editors), compact Segoe UI controls.
+Preserve panes and their collapse/resize behavior, explicit none channels, channel
+swapping and preferred markers. No new visual-design exercise.
+
+Observed legacy behavior to characterize before porting
+-----------------------------------------------------
+visualization/visu_html_functions7.py is a BEHAVIORAL reference, never an import:
+  write_catalog_viewer_html (1237), renderSubsetControls (2409),
+  currentThreshSnapshotForCore (2618), openRoiPopup/openThreshPopup (2736+).
+  write_roi_runtime_html (3141), editableRows (3497), saveChanges (3731).
+  write_thresh_runtime_html (4052), drawScatter (5407),
+  thresholdAssignments (5674), bindControls (5940), boot (6081).
+
+ROI: inherit the launched image/channel/subset snapshot; only cells in that subset
+are editable. Keep click-to-close polygons, undo, named labels, removable submitted
+batches, save/discard, zoom and overlay toggle. Retain the added 10-screen-pixel
+edge buffer. Empty subset must not silently enable edits on every mask cell.
+
+Threshold: launch with full-core expression rows (not the main subset), inherited
+channels and study thresholds. Automatically draw scatter, X histogram and positive
+cell preview on open. X is the threshold marker; Y is a context marker. Defaults
+come from selected channels that have expression data, then available markers;
+do not hardcode CD31/CD45 or force an extra Plot click.
+Raw display is default; optional log is ln(1000*x+1). Keep density coloring,
+threshold lines, aligned histogram and independent per-scene thresholds.
+Threshold precedence: working -> saved -> initial -> rounded 75th percentile.
+X changes update plots+preview; Y updates plots; threshold typing updates plots,
+with explicit preview refresh as in the old tool.
+Retain selected/all-ROI targeting, separate memory/CSV actions, CSV load, clearing
+browser memory, the saved-threshold matrix and per-marker overlay colors/toggles.
+
+IMPORTANT semantic mismatch in the engine test host, NOT desired parity:
+Its generic numeric preview uses >= and labels positive cells only. Legacy
+thresholdAssignments uses strict >, writes thresh_<marker> with +/- for every
+target row, and treats nonnumeric values as '-'. Preserve/characterize this before
+porting the actual threshold app; ask before changing that missing-value policy.
+The generic >= query operator can remain; the app must use its intended operator.
+
+Wire boundaries
+---------------
+Apps own their local controls and launch snapshot, not another app's live UI state.
+Engine owns exact cell IDs, queries, edits, annotations, transforms and rendering.
+The shared store provides persistence independent of DAS; reload is explicit.
+DAS mail remains an explicit export/acceptance path, not background obs mutation.
+Agent operations use the same public commands; separate apps must not add a second
+set of selection/threshold/export rules inaccessible to agents.
+Native triplet/table refresh must not trigger TIFF or mask reconstruction.
+
+Do not require the user to re-specify nice-to-haves already present in the old app.
+Use its source/generated UI as the acceptance checklist, not as the new engine.

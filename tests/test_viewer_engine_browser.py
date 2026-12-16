@@ -25,7 +25,7 @@ class BrowserCoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             sources = "".join('<script src="' + (ENGINE / name).as_uri() + '"></script>'
-                              for name in ("contracts.js", "files.js", "records.js", "columns.js", "geometry.js", "query.js", "render.js", "view.js", "commands.js"))
+                              for name in ("contracts.js", "files.js", "records.js", "folder.js", "columns.js", "geometry.js", "query.js", "render.js", "view.js", "commands.js"))
             payload = json.dumps(data, ensure_ascii=False, allow_nan=False)
             input_script = "const INPUT = JSON.parse(" + json.dumps(payload, ensure_ascii=False).replace("</", "<\\/") + ");\n"
             (root / "probe.js").write_text(input_script + """
@@ -185,8 +185,7 @@ class BrowserCoreTests(unittest.TestCase):
             store = root / "store"
             write_record(store, records[5], fixture["context"])
             write_record(store, records[1], fixture["context"])
-            (store / "r0").mkdir()
-            (store / "r0/record.json").write_text("corrupt", encoding="utf-8")
+            (store / "r0.corrupt.json").write_text("corrupt", encoding="utf-8")
             result = execute(request, store, bundle=bundle, browser=BROWSER)
             self.assertTrue(result["ok"], result)
             self.assertTrue(result["degraded"])

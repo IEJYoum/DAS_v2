@@ -2,11 +2,11 @@
   'use strict';
   const V = root.DASV, C = V.contracts;
   const copy = x => structuredClone(x);
-  function create(context, {records = [], snapshot = null, publish = null, errors = [], columns = [], columnRoot = document.baseURI, scenes = {}} = {}) {
+  function create(context, {records = [], snapshot = null, publish = null, readStore=null, errors = [], columns = [], columnRoot = document.baseURI, scenes = {}} = {}) {
     C.context(context); context = copy(context);
     const rows = V.query.index(context);
     const built=V.columns.create(context,copy(columns),{baseURL:columnRoot});
-    let committed = copy(records), pending = [], history = [], next = 0, queue = Promise.resolve();
+    let committed = copy(records), pending = [], history = [], next = 0, queue = Promise.resolve(),storeErrors=[];
     const selections = new Map();
     if (snapshot !== null) {
       C.fields(snapshot, ['contract', 'version', 'dataset', 'cell_index_rev', 'committed', 'pending', 'history', 'next', 'selections','view'], 'session');
@@ -101,10 +101,10 @@
             count: pairs.length, offset, limit, next_offset: offset + limit < pairs.length ? offset + limit : null};
         }), selections:Array.from(selections.values(), pin => copy(V.query.selectionSummary(pin, rows, materialized.columns, offset, limit))),
         built:built.stats(),view:visual.read(), history: copy(history.slice(-limit)), history_count: history.length,
-        history_truncated: history.length > limit, errors: copy(errors.concat(materialized.errors))};
+        history_truncated: history.length > limit, errors: copy(errors.concat(storeErrors,materialized.errors))};
     };
     api.inspect = () => ({api: 1, capabilities: {records: true, session: true, select: true, column_queries: true, built_columns:true, render: canRender, capture: canRender, mail: false,
-      publish: typeof publish === 'function'}, errors: copy(errors.concat(state().errors)),
+      publish: typeof publish === 'function',store_read:typeof readStore==='function'}, errors: copy(errors.concat(storeErrors,state().errors)),
       commands: Array.from(registry, ([name, def]) => ({name, args: copy(def.schema), required: copy(def.required || def.args), help: def.help, example: copy(def.example)}))});
     const firstScene = Object.keys(context.scenes)[0], firstObs = context.scenes[firstScene][0];
     const validateEdit = (a, operation) => {
@@ -281,6 +281,20 @@
       }, preview:r => ({...previewEdit(r.record),selection:r.selection}),
       run:r => ({...stageEdit(r.record),selection:r.selection})
     });
+    api.command('store.load',{
+      args:[],schema:{},example:{},help:'Explicitly read the configured physical store. Only verified disk records become committed; unsaved work is retained.',
+      validate:()=>{if(typeof readStore!=='function')throw new Error('no store reader configured');return null;},
+      preview:()=>({status:'would_read_store'}),run:async()=>{
+        const result=await readStore();C.fields(result,['records','errors','pending'],'store read');
+        if(!Array.isArray(result.records)||!Array.isArray(result.errors)||!Array.isArray(result.pending))throw new Error('invalid store read result');
+        for(const record of result.records)C.record(record,context,{allowExternal:true});
+        const same=r=>result.records.some(saved=>C.equal(saved,r)),lost=committed.filter(r=>!same(r));
+        const retained=pending.concat(lost).filter(r=>!same(r));
+        pending=retained.filter((r,i)=>!retained.slice(0,i).some(other=>C.equal(other,r)));committed=copy(result.records);
+        storeErrors=copy(result.errors);if(lost.length)storeErrors.push({error:'previously saved records missing/changed; retained as pending',records:lost.map(r=>r?.id)});
+        return {loaded:committed.length,pending:pending.length,incomplete:result.pending,errors:copy(storeErrors.concat(state().errors))};
+      }
+    });
     api.command('store.save', {
       args: [], help: 'Ask the configured writer to publish pending records; not replayed on restore.',
       schema: {}, example: {},
@@ -310,6 +324,7 @@
       schema: {}, example: {},
       validate: () => {
         if (!pending.length) throw new Error('no unsaved edit to undo');
+        if(committed.concat(pending).some(r=>r?.parent===pending.at(-1).id))throw new Error('cannot undo a parent revision while descendants remain');
         if (publicationRequested.has(pending.at(-1).id)) throw new Error('save already requested; await writer before undo');
         return pending.at(-1);
       },

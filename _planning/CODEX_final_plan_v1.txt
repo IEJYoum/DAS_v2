@@ -2,7 +2,7 @@ Fresh viewer engine - final implementation plan / internal review
 ================================================================
 Date: 2026-12-15
 Branch: codex/viewer-rework-v0
-Status: Usable shared ROI/threshold workspaces; current evidence in viewer_workspace_review_v7.txt.
+Status: Shared engine test host; browser saving under review; separate-app parity is binding.
 Supersedes the drafts in _planning/_archive/viewer_engine_20261215/.
 
 0. Binding decisions and scope
@@ -19,8 +19,10 @@ files, Python and the current scientific/image dependencies. Optional developer
 type checking must not become a runtime/build requirement.
 
 The engine supports arbitrary independent apps through a small explicit API.
-Minimal ROI/threshold workspaces now use the shared engine and controls. Independent
-windows, tiebreak and auto-threshold apps remain deferred.
+USER CLARIFICATION: the combined review page is ONLY an engine test host. The final
+main, ROI and threshold apps must preserve the old viewer's separate workflows,
+dark background, simple fonts and deliberate controls. Share machinery underneath;
+do not redesign those workflows as one page. See viewer_app_parity_v0.txt.
 Cosmetic omissions may wait. Wrong cells, geometry, labels or save semantics may not.
 
 Agent operation is a principal feature, not later automation of mouse gestures.
@@ -399,10 +401,13 @@ asset/table producer, tiled image pyramids, shared screen/capture native camera,
 view revision tokens, branch-safe annotation refresh and a disk-opened review app.
 Snapshots are version 3, including view definitions; no compatibility reader.
 Live headless readiness now uses CDP/websocket-client, not one-shot --dump-dom.
-Python currently remains the physical writer; browser export/import is explicit.
-Claude v4 confirms direct browser saving is required, not replaced by this bridge.
-Next persistence pass should unify Python/browser flat-file publication and explicit
-retry/content checks, without mistaking browser check-then-create for exclusivity.
+Python and the browser now share one flat record-file layout: <id>.<payload-sha>.json.
+The hash suffix prevents different payloads using the same ID from replacing one
+another; the existing materializer reports that conflict. Identical addressed
+payloads can be retried by either writer without an exclusive directory protocol.
+Browser Save acknowledges only after close and verified readback. Actual browser
+folder grants/physical network writes still require a human check. No old directory
+format reader. Native export/import remains available, not the primary save path.
 No cutover or source-array migration is implied by the review application.
 Keep these reviewable seams separate instead of hiding them inside renderer work.
 ROI polygons now select mask centroids through cells.select, then reuse existing
@@ -413,8 +418,9 @@ DAS reader without changing DAS. The adapter also serves agents via viewer.mail.
 Human review of these workspaces precedes cutover; physical folder grants are no
 longer a prerequisite for testing. Run selected scenes, not a routine full rebuild.
 
-Next: real-user workspace review and direct browser saves (Claude v4), selected
-multi-scene/large-scene profiling, then an explicit DAS launch/table-refresh adapter.
+Next: verify browser folder saving, then restore separate main/ROI/threshold apps
+against the old behavior checklist. Selected multi-scene/large-scene profiling and
+an explicit DAS launch/table-refresh adapter follow.
 Reuse current sources/config owners.
 Mail-in/live follow/independent windows are later integration work, not separate
 engines. Figures remain outside the spatial cell-selection owner.

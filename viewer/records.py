@@ -1,4 +1,4 @@
-"""Immutable column revisions and a no-overwrite filesystem publisher.
+"""Immutable column revisions and a content-addressed filesystem publisher.
 
 The context is an explicit loaded cell universe, not the final bundle manifest.
 The browser materializer implements the same rules with shared test vectors.
@@ -12,6 +12,7 @@ import struct
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
+from support.filesystem_utils import atomic_write_with_retry
 
 from .contracts import publication_time, validate_bases, validate_context, validate_record
 
@@ -197,33 +198,21 @@ def decode_record(text, context):
 
 
 def write_record(store, record, context):
-    """Reserve a record directory exclusively; publish a complete file inside it.
-
-    Directory reservation avoids replacing an existing immutable record, even for
-    concurrent retries with the same ID. An unfinished reservation stays visible
-    as pending; recovery does not automatically steal another writer's directory.
-    """
+    """Publish one ID+payload-hash file; identical concurrent writers are harmless."""
     encoded = encode_record(record, context)
+    digest=json.loads(encoded)['sha256']
     root = Path(store).resolve()
     root.mkdir(parents=True, exist_ok=True)
-    target = root / record["id"]
-    try:
-        target.mkdir()
-    except FileExistsError:
-        final = target / "record.json"
-        if not final.is_file():
-            raise ValueError("record publication pending; retry later: " + record["id"])
-        existing = decode_record(final.read_text(encoding="utf-8"), context)
-        if existing != record:
-            raise ValueError("immutable record ID collision: " + record["id"])
+    final=root/(record['id']+'.'+digest+'.json')
+    if final.is_file() and final.stat().st_size:
+        previous=final.read_text(encoding='utf-8');existing = decode_record(previous, context)
+        if existing != record or json.loads(previous)['sha256']!=digest:
+            raise ValueError("record content does not match addressed file")
         return {"status": "already_written", "id": record["id"], "path": str(final)}
-    temporary = target / "record.pending"
-    with temporary.open("x", encoding="utf-8", newline="\n") as stream:
-        stream.write(encoded)
-        stream.flush()
-        os.fsync(stream.fileno())
-    final = target / "record.json"
-    os.replace(temporary, final)
+    def write(temporary):
+        with open(temporary,'w',encoding='utf-8',newline='\n') as stream:
+            stream.write(encoded);stream.flush();os.fsync(stream.fileno())
+    atomic_write_with_retry(final,write,retry_seconds=1,max_minutes=.05,require_nonempty=True)
     return {"status": "written", "id": record["id"], "path": str(final)}
 
 
@@ -232,17 +221,19 @@ def load_store(store, context):
     root = Path(store)
     records, pending, errors = [], [], []
     if root.exists():
-        for directory in sorted(root.iterdir()):
-            if not directory.is_dir():
+        for final in sorted(root.iterdir()):
+            if final.is_dir():
+                errors.append({'path':str(final),'error':'directories are not the flat record store format'})
                 continue
-            final = directory / "record.json"
-            if not final.exists():
-                pending.append(directory.name)
+            if final.suffix!='.json':
                 continue
             try:
-                record = decode_record(final.read_text(encoding="utf-8"), context)
-                if record["id"] != directory.name:
-                    raise ValueError("record ID does not match directory")
+                text=final.read_text(encoding='utf-8')
+                if not text:
+                    pending.append(final.name);continue
+                record = decode_record(text, context)
+                if final.name!=record['id']+'.'+json.loads(text)['sha256']+'.json':
+                    raise ValueError("record ID/hash does not match filename")
                 records.append(record)
             except (ValueError, OSError) as exc:
                 errors.append({"path": str(final), "error": str(exc)})

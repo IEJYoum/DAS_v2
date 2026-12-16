@@ -1,13 +1,14 @@
 Fresh viewer core
 =================
-Review application, not the full overview/ROI/threshold product yet. No old viewer/classifier imports or compatibility
+Engine test host, NOT the final combined-app design. The product preserves separate
+main/ROI/threshold apps and their old workflows. No old viewer/classifier imports or compatibility
 reader. Existing DAS entry points and original viewer files are untouched.
 
 Implemented
   Exact loaded-cell context and immutable typed column records (version 1).
   Sequential edits, sibling conflict versions, semantic retry deduplication.
   Scope-independent records; visible per-lineage quarantine rather than store outage.
-  Python filesystem publication; Python/JS record materialization parity.
+  Python/browser flat-file publication; Python/JS record materialization parity.
   Lossless pixel-run geometry, deflated on disk, verified in Python and JS.
   Serialized commands, real dry-run validation, inspect/read/undo, snapshot restore.
   Headless label/save/reopen through an installed Chromium browser; no folder grant.
@@ -41,7 +42,7 @@ Core APIs
   contracts.validate_context / validate_record: strict loaded-cell edit validation;
     allow_external=True is for importing records of the same dataset.
   records.make_record / materialize: exact scoped changes and all branch tips.
-  records.write_record / load_store: complete envelopes in reserved record dirs.
+  records.write_record / load_store: complete envelopes in flat ID+payload-hash files.
   geometry.encode_mask / decode_mask: pixel-exact labeled runs; zero background.
   build.build_bundle(context, sources, selection, cache_root, out): explicit
     source paths and obs->mask-label mapping, not file-pattern discovery.
@@ -122,10 +123,15 @@ Rendering / Review App
 The exact dataset/scene/obs-row scope must match; no guessed joins. Packaging reads
 prepared assets, not original TIFFs. Open NEW_REVIEW_BUNDLE/index.html. Scene/channel
 controls include none, gain/color, categorical overlays, wheel zoom, drag pan,
-filter-based annotation and explicit pending-edit download. No direct shared-folder
-save is claimed. Publish its native export through:
+filter-based annotation, direct granted-folder saving and native edit download.
+In Edge/Chrome, choose a dedicated, empty annotation store folder (not the bundle
+root), then Save Annotations. Reload Annotations reads that folder explicitly.
+On reopening the page choose the same folder; edits remain independent of DAS.
+Folder grants require a real user click and may depend on browser/OS policy. The
+physical grant/write must be checked on the target workstation. Native export and
+Python import remain available when grants are unavailable:
   python -m viewer.import_records --file EXPORT.json --bundle BUNDLE --store STORE
-The existing immutable Python writer owns publication; imports do not alter DAS obs.
+Both writers share the same file layout; neither save/import alters DAS obs.
 
 view.set {panels:[{id,scene,region:"full"|[x,y,w,h],size:[w,h],slots:[{channel,color,gain}],
   overlay:null|{column,opacity,revision?,colors?:[{value,color}]},
@@ -182,16 +188,21 @@ Annotations / Mail Out
 
 Not implemented or claimed
   Independent ROI/threshold windows, advanced spatial tools,
-  blinding, mail-in/live DAS updates, app extension manifests, live follow, browser folder writer,
+  blinding, mail-in/live DAS updates, app extension manifests, live follow,
   complete real-data build adapter and production bundle loader.
   Command-log execution replay is deliberately not exposed. Sessions restore
   validated state without rerunning historical commands or external effects.
 
 Review limits / physical assumptions
-  Python reserves a unique record directory with mkdir and publishes record.json
-  inside it. Interrupted reservations remain pending; no automatic lock stealing,
-  deletion or compaction. A future browser writer must honor this publication
-  protocol or propose a reviewed replacement, not overwrite existing records.
+  Store format: <record-id>.<payload-sha256>.json, one native envelope per file.
+  Different payloads with the same ID cannot overwrite each other. Both survive
+  and the materializer reports/quarantines the conflict. Equivalent JSON numeric
+  serializations may produce multiple physical files but not duplicate edits.
+  Python uses the shared atomic-file writer; browser acknowledges after close
+  and verified readback. An empty browser-created placeholder is not committed
+  and can be retried at its exact content address. Corrupt nonempty files are
+  reported, never silently overwritten. Temporary files are ignored.
+  No reader for the old directory-per-record prototype; choose a fresh store.
   Actual SMB/browser grants and OS-crash durability are not established by local
   tests. fsync is applied to file content, not a cross-platform directory protocol.
   Pilot snapshots have one owner. A .busy directory refuses competing processes
@@ -221,5 +232,5 @@ Review limits / physical assumptions
   still deferred. Capture mosaics are bounded to 4096/16M pixels; batch PNG payloads
   are capped at 96 MiB. Larger-study profiling is not implied by a one-scene smoke.
 
-See _planning/viewer_workspace_review_v7.txt for the current usable-workspace review.
-Direct browser shared-store writes are deferred; Python remains the physical writer.
+See _planning/viewer_browser_save_review_v8.txt for saving evidence/physical test
+instructions, and viewer_app_parity_v0.txt for the binding separate-app contract.

@@ -1,0 +1,70 @@
+Browser saving / separate-app contract
+======================================
+2026-12-15. Follows Claude render v4 and the user's latest UI clarification.
+
+What this pass does
+-------------------
+Adds browser folder save/reload without DAS or Python running. Python and browser
+share one flat format: <record-id>.<payload-SHA256>.json, containing the existing
+native envelope. The hash suffix is the only deviation from Claude's ID-only name:
+same-ID/different-content files cannot replace one another, and existing conflict
+materialization remains responsible for reporting them. No directory locks,
+cross-writer reservation protocol, store class or backward-compatibility reader.
+Equivalent JSON serializations can produce extra physical files, not duplicate edits.
+
+folder.js owns directory handles, record read/write and verified readback. User
+chooses a dedicated store directory. Permission is not assumed from API presence.
+Empty created placeholders are not committed and may be completed on retry at
+their exact content address. Nonempty corruption is reported, never silently
+replaced. Save only acknowledges after close succeeds and readback matches.
+Partial save failure retains pending edits; retry recognizes completed records.
+One page binds one store; switching stores requires a page reload, avoiding false
+"saved" state for records that exist only in another directory.
+
+store.load is a serialized public command using the configured physical reader,
+not a way for arbitrary command JSON to inject committed records. Unsaved work is
+kept. Missing/changed previously saved records are retained as pending with a
+warning. Native annotation JSON import remains explicitly staged, not committed.
+Python uses the shared atomic-file writer and bounded retry for transient network
+or Windows sharing failures. An actual concurrent-read WinError 5 reproduced in
+testing and is handled by that existing helper, not a new lock subsystem.
+
+The combined page is now labeled Engine Test Host. Restored dark/simple styling
+does not make it the final app layout. viewer_app_parity_v0.txt records the binding
+three-app contract and exact legacy function references. Main, ROI and threshold
+will remain separate apps over shared engine controls/queries/rendering/persistence.
+Notably, legacy thresholding auto-draws scatter/histogram/preview, uses strict >
+and writes +/- labels. Generic >= positive-only prototype controls are NOT parity.
+No legacy/DAS/controller/config code is changed by this pass.
+
+Verification
+------------
+62 focused tests passed in Edge (68.072 s) and Chrome (56.130 s), no browser skips.
+Folder tests exercise close failure/retry, reopen, lost disk files, duplicate saves,
+conflicting same-ID content, real UI Save/Reload buttons, and browser envelopes
+read/materialized by Python. File handles in those tests are API-shaped doubles;
+they DO NOT establish physical browser grants, network write access or OS-crash
+durability. Existing Python writer tests exercise real local files/concurrency.
+The test host opens directly from disk; no relaxed file/canvas permissions/server.
+API requirements: https://developer.chrome.com/docs/capabilities/web-apis/file-system-access
+
+Human review bundle (separate output; v7 copy preserved)
+-----------------------------------------------------
+Z:/Multiplex_IHC_studies/Isaac_Youm/CLASSIFIER_PROJECT/runs/
+tree_inhouse_v3_bcc_test_20261207_213831_780492/viewer_v2_review_saving/index.html
+Contains one cached real BCC scene, 7,323 cells; no TIFF reads/retracing to package.
+The network-hosted file page initializes successfully; Chromium reports a secure
+context and showDirectoryPicker available. This is NOT a grant/write test.
+The folder picker is a real human action and cannot be established by headless
+mock permissions. Physical check before calling browser saving validated:
+  1. Open in Edge/Chrome. Choose Annotation Store and select/create a dedicated
+     EMPTY annotations folder, not the viewer bundle root or the old v7 store.
+  2. Stage one temporary annotation, click Save Annotations. Confirm a JSON record
+     appeared in that folder and pending count is zero.
+  3. Reopen the page, choose the SAME folder; confirm the annotation loads.
+No DAS session needs to be running. Threshold definitions still have their own
+export/load controls; Save Annotations does not claim to persist those settings.
+If the browser rejects the grant or write, report its exact displayed error.
+
+Next: separate main/ROI/threshold app shells with legacy behavior, then the existing
+project/config launch path. Do not turn the test host into a permanent unified UI.
