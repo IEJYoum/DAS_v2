@@ -3,8 +3,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 CLASS_NAMES = ["IMMUNE", "EPI", "UNCLASSIFIED", "ARTIFACT"]
-# These orders define output indices and input planes, respectively. report.COLORS
-# uses the class order too; run.main validates NUC / IMMUNE / EPI input order.
+# Legacy defaults. These orders define output indices and input planes; a recipe
+# may supply any ordered class_names / marker_groups (report colours follow the order).
 MARKER_GROUPS = {"NUC": ["DAPI"], "IMMUNE": ["CD45", "CD3"],
                  "EPI": ["PanCK", "Ecad"]}
 CONFIG = {
@@ -21,7 +21,8 @@ CONFIG = {
     "class_names": CLASS_NAMES,
     "marker_groups": MARKER_GROUPS,
     "background": {},               # marker -> background; default 0
-    "upper_percentile": 99.5,
+    "upper_percentile": 99.95,
+    "lower_percentile": 0.0,        # per-plane floor percentile (e.g. 40); 0 = background only
     "model": {"input_channels": 3, "class_count": 4, "base_width": 8,
               "depth": 2, "head": "linear"},
     "device": "cpu",
@@ -29,7 +30,11 @@ CONFIG = {
     "steps": 200,                  # optimizer updates, not epochs
     "epochs": None,                # when set, overrides steps using full training tile passes
     "bounded_memory": False,       # central real-data launcher enables disk-backed ROIs
-    "initial_checkpoint": None,    # warm start weights only; fresh optimizer
+    "initial_checkpoint": None,    # tune_test: identical architecture/classes/inputs; fresh optimizer
+    "warm_start": None,            # train_test: copy matching tensors by superstain name; head fresh (logged)
+    "warm_start_new_normalization": False,  # allow a base trained with other background/percentiles (logged)
+    "tree_model": None,
+    "cache_dir": None,             # local folder for the normalized cache (random tile reads); removed after success            # tree model spec (task, applies_to, outputs, label projection)
     "replay_fraction": 0.0,        # old TRAIN sample share added to each primary-data epoch
     "batch_size": 4,
     "lr": 1e-3,

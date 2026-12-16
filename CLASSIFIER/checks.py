@@ -261,6 +261,7 @@ def check_full_coverage():
     probabilities[1, 120:140, 22:30] = 1
     scene = {"metadata": {"scene_id": "ROI"}, "mask": full_mask, "targets": targets,
              "weights": weights, "labels": full_labels, "x": np.zeros((3, 260, 300), np.float32),
+             "channels": ["NUC", "IMMUNE", "EPI"],
              "scaled": {"NUC": np.zeros((260, 300), np.float32)}}
     with tempfile.TemporaryDirectory() as temporary:
         paths = report.write_native_roi(scene, probabilities, Path(temporary), CLASS_NAMES, "Test ROI")
@@ -289,7 +290,7 @@ def check_preview_boundaries():
     with tempfile.TemporaryDirectory() as temporary:
         path = Path(temporary) / "channels.png"
         stain = np.zeros(mask.shape, np.float32)  # black: any outline colour would show
-        report.write_channels({"Marker": stain}, np.stack([stain] * 3), path, title="Stain only", max_panel_px=256)
+        report.write_channels({"Marker": stain}, np.stack([stain] * 3), path, title="Stain only", max_panel_px=256, lineages=["NUC", "IMMUNE", "EPI"])
         with Image.open(path) as image:  # one-line title: 52px header, then 24px label above each 256px row
             pixels = np.asarray(image.convert("RGB"))
             panels = [pixels[76:332, :256], pixels[356:612, :1024]]  # 1 marker, then 3 superstains + composite
@@ -306,7 +307,8 @@ def check_error_pages():
     for cell_id in range(1, 16):
         y, x = 8 + ((cell_id-1)//5)*12, 8 + ((cell_id-1)%5)*10
         mask[y:y+3, x:x+3] = cell_id
-    scene = {"metadata": {"scene_id": "ROI"}, "mask": mask, "x": np.zeros((3, 64, 64), np.float32)}
+    scene = {"metadata": {"scene_id": "ROI"}, "mask": mask, "x": np.zeros((3, 64, 64), np.float32),
+             "channels": ["NUC", "IMMUNE", "EPI"]}
     rows = pd.DataFrame({"scene_id": ["ROI"]*15, "cell_id": range(1, 16),
         "true_class": ["IMMUNE"]*14 + [None], "predicted_class": ["EPI"]*13 + ["IMMUNE"]*2,
         "certainty": np.linspace(.99, .6, 15)})

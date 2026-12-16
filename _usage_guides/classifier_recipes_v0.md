@@ -454,3 +454,80 @@ Standalone scripts can also call the same main with sources/training/inference
 kwargs, or `python CLASSIFIER/run_project.py --project PROJECT --base-dir PROJECT
 --request request.json`. The request is the classifier's `with` object from a
 recipe. The ordinary run_recipe.py command is the preferred repeatable interface.
+
+## Classifier trees (one model per branch)
+
+Spec: `CLASSIFIER/tree_model_overhaul_plan_v0.2.txt`. Code: `CLASSIFIER/tree/`.
+A *model* is one CNN trained on one set; the *tree* is assembled at forward time
+from a catalogue of models, a project panel (superstain -> markers) and pins.
+
+Train one model: a `home.classifier` step with mode `train_test`, one
+`classified_csv` source whose `label_column` holds the store's source labels
+(e.g. `source_label`), a `split_file` (store splits), and `tree_model`:
+`{id, task, applies_to, outputs, label_map, exclude?, catalogue?}`. Labels are
+projected through `CLASSIFIER/tree/populations_v1.json`: a label outside
+`applies_to` gets zero weight; a label inside must fall in exactly one output or be
+listed in `exclude` with a reason, otherwise the run stops before staging.
+`label_projection.txt` shows what each output (including a residual such as
+`NOT_CD4_NOT_CD8`) contains. `training.warm_start` (path or `run:NAME`) copies the
+base's tensors (first-conv channels by superstain name, head fresh; logged in
+`results/warm_start_transfer.json`) and stops on split overlap with the base's
+lineage. `training.cache_dir` (a LOCAL disk) holds two things: the run's training
+cache, deleted after success, and the shared plane store `<cache_dir>/plane_store_v1`
+(resampled masks and resampled+normalized marker planes, keyed by raw file
+path/size/mtime + preprocessing settings + store version), which persists and is reused
+by every later model and tree run on the same source. Staging then writes no marker
+TIFFs to the run folder. The store is never pruned automatically; delete
+`plane_store_v1` to reclaim space (Pan-M: ~185 MB per marker per FoV). A finished run writes `model_manifest.json` and registers it as a
+candidate in `catalogue` (an existing id stops; bump the version).
+
+Forward a tree: a `home.classifier_tree` step (`--action home.classifier_tree`) with
+`sources`, `catalogue`, `panel` (`superstains`, `pin`, `exclude_models`),
+`label_map` (for scoring), `use_status`. Outputs: `dry_run.txt` + `tree.png` + `tree_panel.{csv,png}` (one row per model x superstain: markers and debug display colour; `tree_panel_scored.*` adds F1)
+(resolution, rejected models, UNVALIDATED compositions), `run_lock.json`,
+`predictions.csv` (population, path, path_score, path_length, one column per task,
+`p|model|class` per node, stop_reason), and when labelled `report.txt`,
+`metrics.json`, the tree and per-node confusion matrices, and per-task numbered
+debug images under `debug/<task>/`, and `tree_scored.png`: the tree annotated with three
+scores, labelled on the figure: MODEL ALONE (each model's own test macro-F1 on cells whose
+true label is in its population, as in training), IN TREE (that model on the cells the tree
+routed to it, parent errors excluded) and END TO END per leaf (final call vs label, simulated
+deployment). `das_triplet/<run_name>_{df,obs,dfxy}.csv` is a DAS triplet (index
+<slide_scene>_<cellid>). obs = discrete labels only: predicted_class (final population),
+predicted_<task> per model ('not routed' where unreached), predicted_path,
+predicted_stop_reason, truth_population, split. df = numbers: prob_<model>_<class> (0 where
+unreached), path_score, path_length, pixel counts and <marker>_Cell_Intensity_Average (mean
+NORMALIZED intensity, not raw). dfxy = centroids on the source mask grid (the raw images' grid).
+Viewers: `home.classifier_tree_viewer` (or `python -m CLASSIFIER.tree.viewer RUN_DIR`) builds one
+DAS HTML viewer per slide_scene (`per_scene: "n"`: one for all scenes) into `<run>/viewer/viewer_runs/`;
+`run: "run:NAME"` + `output_root` picks the newest finished tree run NAME, so it can follow the tree step in one recipe; runs written before 2026-12-02
+need `rewrite_triplet: "y"` (re-export from predictions.csv; needs the plane store, so run it where
+the tree ran). `"dry_run": true` stops after resolution.
+Example: CLASSIFIER_PROJECT/recipes/tree_panm_v1.json.
+
+### Running tree training faster (notes for agents)
+
+Measured on Pan-M (2026-11-30, Linux GPU box, 30k-parameter U-Net): before the local
+cache, training ran at ~25 s/step (every tile re-read cells.csv/counts.npy and memmapped
+planes over the CIFS share); with `cache_dir` the loop itself runs ~0.2 s/step, while
+wall time is ~0.67 s/step. The remainder is most likely run_log/debug_summary writes to
+the share every `log_every` steps (inference, unmeasured): use `"log_every": 100` in
+tree recipes. The GPU is nearly idle at this model size, so wall time scales with the
+number of models run one after another.
+
+Parallel training is a recipe-authoring choice, not a code change: tree models are
+independent (each warm-starts from a fixed checkpoint such as the Pan-M pilot, not
+from a sibling), so split the training steps across several recipe files and run one
+process per GPU (or two to three per GPU), e.g.
+
+    CUDA_VISIBLE_DEVICES=0 nohup python run_recipe.py --project P --run tree_X_gpu0 > ~/gpu0.log 2>&1 &
+    CUDA_VISIBLE_DEVICES=1 nohup python run_recipe.py --project P --run tree_X_gpu1 > ~/gpu1.log 2>&1 &
+
+then run the `home.classifier_tree` step as its own recipe once all training processes
+finished. Rules: a step that warm-starts from `run:NAME` must sit in the same recipe
+after NAME; model ids must be unique across the files (registration stops on an existing
+id); all processes may share one `cache_dir` (plane-store writes are atomic renames, safe
+on Linux; on Windows an open memory map blocks a concurrent rename, so do not share a
+store between parallel Windows processes). Balance files by training cells: the root and
+stroma models are the largest on Pan-M. Check free RAM: the tree forward step loads
+every used marker plane of one FoV (~3.5 GB for 19 Pan-M markers).

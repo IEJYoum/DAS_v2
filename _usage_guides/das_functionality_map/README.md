@@ -1,6 +1,12 @@
 # DAS Functionality Map
 
 For PowerPoint, use the ready-made `das_workflow.png` (5480 x 1940) or `das_workflow.svg` (vector).
+Cell typing (CNN tree, Nimbus, benchmark harness and published-method reproductions):
+`das_celltyping.png` (4880 x 2780) or `das_celltyping.svg`.
+How one CNN works (marker images -> superstains -> U-Net -> pixel probabilities -> one call per cell,
+plus training and the tree), drawn from real AL data: `cnn_explained.png` (4400 x 2480) or
+`cnn_explained.svg`. Regenerate with `build_cnn_diagram.py` (das-v2 env, share mounted; unlike
+`build_map.py` it imports DAS and runs the root model on one AL test crop).
 
 Open `das_functionality.html` in a browser. It is self-contained and works
 offline; there are no downloads, installs, servers or DAS imports.
@@ -9,6 +15,10 @@ offline; there are no downloads, installs, servers or DAS imports.
 - **All menu hubs:** actual controller Startup/Home entries and their branches.
 - **Focused views:** preparation, analysis, visualization or data editing.
 - **Recipes / repeat / catlist:** a separate explanation of execution context.
+- **Cell typing: CNN + benchmarks:** training one CNN model, resolving and forwarding a tree, its DAS
+  triplet and viewer; Nimbus in DAS; and the benchmark harness and reproductions in
+  `benchmark_harness/`, which run outside DAS (own CLI and conda envs). The planned CNN adapter is
+  marked as not built.
 - Click a node for source references; click branches to collapse/expand.
 - Set depth and show/hide prompt options to control granularity.
 - Export **SVG** for a sharp PowerPoint image, or a high-resolution **PNG**.

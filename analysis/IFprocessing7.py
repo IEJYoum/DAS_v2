@@ -1661,8 +1661,15 @@ def _create_resources_shortcut(source_path,keywords,canonical_stem):
 
 
 def _parse_gate_conditions(gate):
-    tokens = [t for t in str(gate).split("_") if t != ""]
-    return({tok[:-1]:tok[-1] for tok in tokens})
+    # Strip each token: hand-edited gating CSVs carry stray spaces ("..._PANCKn "),
+    # which otherwise parse as marker "PANCKn" with sign " ".
+    tokens = [t.strip() for t in str(gate).split("_") if t.strip() != ""]
+    conds = {}
+    for tok in tokens:
+        if len(tok) < 2 or tok[-1] not in ("p","n"):
+            raise ValueError("Gate token "+repr(tok)+" in "+repr(gate)+" must be <marker>p or <marker>n")
+        conds[tok[:-1]] = tok[-1]
+    return(conds)
 
 
 def _find_overlapping_gates(rows):
@@ -1728,7 +1735,6 @@ def _applyGatingConfig(obs,path):
     funcCols = {}
     for cls,parent,conds in rows:
         mask = thresholded_cells.copy()
-        valid = True
         for marker,sign in conds.items():
             if marker == "Cells" and not has_cells:
                 continue #no Cells/size data for this project; skip rather than fail the whole rule
@@ -1742,13 +1748,10 @@ def _applyGatingConfig(obs,path):
                 funcCols[marker] = func_col
             func_col = funcCols[marker]
             if func_col is None:
-                print("WARNING: gating marker not found in thresholded data:",marker,"(class:",cls,")")
-                valid = False
-                break
+                raise ValueError("Gating marker "+repr(marker)+" (class "+repr(cls)+") has no _func column "
+                                 "in the thresholded data; add its threshold or fix the gate.")
             want = "+" if sign == "p" else "-"
             mask &= (obs[func_col] == want)
-        if not valid:
-            continue
         obs.loc[mask,"Subtype: Gating"] = cls
         obs.loc[mask,"Celltype: Gating"] = parent
         print(cls,":",int(mask.sum()),"cells")

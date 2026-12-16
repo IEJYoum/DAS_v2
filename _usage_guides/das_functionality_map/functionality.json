@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "title": "DAS Functionality Map",
-  "generated_utc": "2026-10-23T22:48:26.864332+00:00",
+  "generated_utc": "2026-12-12T02:50:03.707664+00:00",
   "scope": "Current controller menus, registered actions/options, selected active legacy submenus, and reviewed data/context relationships. Not a complete call graph.",
   "nodes": [
     {
@@ -133,19 +133,27 @@
         ],
         "checkpoint": [
           "path",
-          "Existing model for predict/tune_test; empty string for fresh training/preparation."
+          "Existing model for predict/tune_test; empty string for fresh training/preparation. run:NAME loads results/best.pt of the newest complete run NAME under output_root."
         ],
         "output_root": [
           "path",
           "Parent for a new run folder. Relative paths use the active project."
         ],
+        "run_name?": [
+          "text",
+          "Run folder prefix (NAME_<timestamp>); later steps can load its model with checkpoint run:NAME. Omitted uses <dataset>_<mode>."
+        ],
+        "tree_model?": [
+          "mapping",
+          "train_test only: one model of a classifier tree. id, task, applies_to (population), outputs (ordered populations), label_map (store source_label -> population CSV), optional exclude {population: reason}, populations (default CLASSIFIER/tree/populations_v1.json), catalogue (folder to register the finished model). Labels are projected from the source label_column; see CLASSIFIER/tree_model_overhaul_plan_v0.2.txt."
+        ],
         "training": [
           "mapping",
-          "epochs (null selects steps), steps, lr, batch_size, device, threads, seed, class_weighting/cap, marker_drop, gain_jitter, replay_fraction, log_every, validate_every. {} uses launcher defaults."
+          "epochs (null selects steps), steps, lr, batch_size, device, threads, seed, class_weighting/cap, marker_drop, gain_jitter, replay_fraction, log_every, validate_every, model={base_width, depth} (train_test only; tune_test inherits the parent), class_names (train_test; ordered outputs), warm_start (train_test: checkpoint path or run:NAME; tensors copied by superstain name, head fresh, logged). {} uses launcher defaults."
         ],
         "inference": [
           "mapping",
-          "prediction_split=train/val/test/all; predict_all_after_training=true optionally predicts all configured ROIs using best.pt; export_triplet=true saves new DAS triplets for das_triplet sources; deployment_reports=true adds deployment PNGs (default false for all-ROI output). Also inference_tile_px/overlap, target_um_per_px, preview_max_px, error_gallery_limit, debug_scenes, report_classes. {} retains existing behavior."
+          "prediction_split=train/val/test/all; predict_all_after_training=true optionally predicts all configured ROIs using best.pt; export_triplet=true saves new DAS triplets for das_triplet sources; deployment_reports=true adds deployment PNGs (default false for all-ROI output). Also inference_tile_px/overlap, target_um_per_px, preview_max_px, error_gallery_limit, debug_scenes, render_per_dataset (images/error pages for only the first N ROIs per dataset in each evaluation; all ROIs still scored), report_classes. {} retains existing behavior."
         ]
       },
       "child_menu": null,
@@ -189,7 +197,7 @@
       "id": "home.classifier.option.checkpoint",
       "label": "checkpoint",
       "kind": "option",
-      "description": "Existing model for predict/tune_test; empty string for fresh training/preparation.",
+      "description": "Existing model for predict/tune_test; empty string for fresh training/preparation. run:NAME loads results/best.pt of the newest complete run NAME under output_root.",
       "value_type": "path",
       "optional": false,
       "evidence": "declared",
@@ -212,10 +220,36 @@
       }
     },
     {
+      "id": "home.classifier.option.run_name",
+      "label": "run_name",
+      "kind": "option",
+      "description": "Run folder prefix (NAME_<timestamp>); later steps can load its model with checkpoint run:NAME. Omitted uses <dataset>_<mode>.",
+      "value_type": "text",
+      "optional": true,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 62
+      }
+    },
+    {
+      "id": "home.classifier.option.tree_model",
+      "label": "tree_model",
+      "kind": "option",
+      "description": "train_test only: one model of a classifier tree. id, task, applies_to (population), outputs (ordered populations), label_map (store source_label -> population CSV), optional exclude {population: reason}, populations (default CLASSIFIER/tree/populations_v1.json), catalogue (folder to register the finished model). Labels are projected from the source label_column; see CLASSIFIER/tree_model_overhaul_plan_v0.2.txt.",
+      "value_type": "mapping",
+      "optional": true,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 62
+      }
+    },
+    {
       "id": "home.classifier.option.training",
       "label": "training",
       "kind": "option",
-      "description": "epochs (null selects steps), steps, lr, batch_size, device, threads, seed, class_weighting/cap, marker_drop, gain_jitter, replay_fraction, log_every, validate_every. {} uses launcher defaults.",
+      "description": "epochs (null selects steps), steps, lr, batch_size, device, threads, seed, class_weighting/cap, marker_drop, gain_jitter, replay_fraction, log_every, validate_every, model={base_width, depth} (train_test only; tune_test inherits the parent), class_names (train_test; ordered outputs), warm_start (train_test: checkpoint path or run:NAME; tensors copied by superstain name, head fresh, logged). {} uses launcher defaults.",
       "value_type": "mapping",
       "optional": false,
       "evidence": "declared",
@@ -228,13 +262,325 @@
       "id": "home.classifier.option.inference",
       "label": "inference",
       "kind": "option",
-      "description": "prediction_split=train/val/test/all; predict_all_after_training=true optionally predicts all configured ROIs using best.pt; export_triplet=true saves new DAS triplets for das_triplet sources; deployment_reports=true adds deployment PNGs (default false for all-ROI output). Also inference_tile_px/overlap, target_um_per_px, preview_max_px, error_gallery_limit, debug_scenes, report_classes. {} retains existing behavior.",
+      "description": "prediction_split=train/val/test/all; predict_all_after_training=true optionally predicts all configured ROIs using best.pt; export_triplet=true saves new DAS triplets for das_triplet sources; deployment_reports=true adds deployment PNGs (default false for all-ROI output). Also inference_tile_px/overlap, target_um_per_px, preview_max_px, error_gallery_limit, debug_scenes, render_per_dataset (images/error pages for only the first N ROIs per dataset in each evaluation; all ROIs still scored), report_classes. {} retains existing behavior.",
       "value_type": "mapping",
       "optional": false,
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
         "line": 62
+      }
+    },
+    {
+      "id": "home.classifier_tree",
+      "label": "CNN classifier tree",
+      "kind": "action",
+      "description": "Resolve a tree from a model catalogue and a panel, lock it, forward-pass one source and score it (CLASSIFIER/tree).",
+      "target": "CLASSIFIER.tree.forward:recipe_step",
+      "replayable": true,
+      "named_answers": {
+        "sources": [
+          "list",
+          "Exactly one source: classified_csv (scored; label_column = store source labels) or images (unscored). marker_patterns name every marker the panel may use; scenes or split_file."
+        ],
+        "catalogue": [
+          "path",
+          "Folder of model manifests (<model_id>.json), e.g. CLASSIFIER_PROJECT/models/catalogue."
+        ],
+        "panel": [
+          "mapping",
+          "superstains {NAME: [markers]} including NUC; pin {population: model_id}; exclude_models [ids]."
+        ],
+        "output_root": [
+          "path",
+          "Parent for a new tree run folder."
+        ],
+        "run_name?": [
+          "text",
+          "Run folder prefix (NAME_<timestamp>); default tree."
+        ],
+        "label_map?": [
+          "path",
+          "Store CSV source_label -> population; required for a labelled source."
+        ],
+        "populations?": [
+          "path",
+          "Population vocabulary JSON; default CLASSIFIER/tree/populations_v1.json."
+        ],
+        "use_status?": [
+          "list",
+          "Catalogue statuses to consider; default [active]."
+        ],
+        "inference?": [
+          "mapping",
+          "prediction_split (default test; all), device, threads, inference_tile_px, inference_overlap, debug_scenes."
+        ],
+        "dry_run?": [
+          "yes_no",
+          "true: resolve, lock and draw the tree only."
+        ]
+      },
+      "child_menu": null,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 73
+      },
+      "implementation": {
+        "file": "CLASSIFIER/tree/forward.py",
+        "function": "recipe_step"
+      }
+    },
+    {
+      "id": "home.classifier_tree.option.sources",
+      "label": "sources",
+      "kind": "option",
+      "description": "Exactly one source: classified_csv (scored; label_column = store source labels) or images (unscored). marker_patterns name every marker the panel may use; scenes or split_file.",
+      "value_type": "list",
+      "optional": false,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 73
+      }
+    },
+    {
+      "id": "home.classifier_tree.option.catalogue",
+      "label": "catalogue",
+      "kind": "option",
+      "description": "Folder of model manifests (<model_id>.json), e.g. CLASSIFIER_PROJECT/models/catalogue.",
+      "value_type": "path",
+      "optional": false,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 73
+      }
+    },
+    {
+      "id": "home.classifier_tree.option.panel",
+      "label": "panel",
+      "kind": "option",
+      "description": "superstains {NAME: [markers]} including NUC; pin {population: model_id}; exclude_models [ids].",
+      "value_type": "mapping",
+      "optional": false,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 73
+      }
+    },
+    {
+      "id": "home.classifier_tree.option.output_root",
+      "label": "output_root",
+      "kind": "option",
+      "description": "Parent for a new tree run folder.",
+      "value_type": "path",
+      "optional": false,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 73
+      }
+    },
+    {
+      "id": "home.classifier_tree.option.run_name",
+      "label": "run_name",
+      "kind": "option",
+      "description": "Run folder prefix (NAME_<timestamp>); default tree.",
+      "value_type": "text",
+      "optional": true,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 73
+      }
+    },
+    {
+      "id": "home.classifier_tree.option.label_map",
+      "label": "label_map",
+      "kind": "option",
+      "description": "Store CSV source_label -> population; required for a labelled source.",
+      "value_type": "path",
+      "optional": true,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 73
+      }
+    },
+    {
+      "id": "home.classifier_tree.option.populations",
+      "label": "populations",
+      "kind": "option",
+      "description": "Population vocabulary JSON; default CLASSIFIER/tree/populations_v1.json.",
+      "value_type": "path",
+      "optional": true,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 73
+      }
+    },
+    {
+      "id": "home.classifier_tree.option.use_status",
+      "label": "use_status",
+      "kind": "option",
+      "description": "Catalogue statuses to consider; default [active].",
+      "value_type": "list",
+      "optional": true,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 73
+      }
+    },
+    {
+      "id": "home.classifier_tree.option.inference",
+      "label": "inference",
+      "kind": "option",
+      "description": "prediction_split (default test; all), device, threads, inference_tile_px, inference_overlap, debug_scenes.",
+      "value_type": "mapping",
+      "optional": true,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 73
+      }
+    },
+    {
+      "id": "home.classifier_tree.option.dry_run",
+      "label": "dry_run",
+      "kind": "option",
+      "description": "true: resolve, lock and draw the tree only.",
+      "value_type": "yes_no",
+      "optional": true,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 73
+      }
+    },
+    {
+      "id": "home.classifier_tree_viewer",
+      "label": "CNN classifier tree viewer",
+      "kind": "action",
+      "description": "One DAS HTML viewer per slide_scene for a finished classifier tree run; written to <run>/viewer.",
+      "target": "CLASSIFIER.tree.viewer:recipe_step",
+      "replayable": true,
+      "named_answers": {
+        "run": [
+          "path",
+          "Finished tree run folder (holds das_triplet/, request.json, run_lock.json), or run:NAME = newest finished tree run NAME under output_root."
+        ],
+        "output_root?": [
+          "path",
+          "Required with run:NAME: the output_root of the tree step."
+        ],
+        "scenes?": [
+          "list",
+          "Exact slide_scene values to build, in order; omitted builds all."
+        ],
+        "markers?": [
+          "list",
+          "Markers to show; omitted uses every marker the run panel used."
+        ],
+        "rewrite_triplet?": [
+          "yes_no",
+          "true: re-export das_triplet first (runs written before 2026-12-02); old one kept as das_triplet_old_<n>."
+        ],
+        "per_scene?": [
+          "yes_no",
+          "y (default): one viewer per slide_scene; n: one viewer holding all scenes."
+        ]
+      },
+      "child_menu": null,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 86
+      },
+      "implementation": {
+        "file": "CLASSIFIER/tree/viewer.py",
+        "function": "recipe_step"
+      }
+    },
+    {
+      "id": "home.classifier_tree_viewer.option.run",
+      "label": "run",
+      "kind": "option",
+      "description": "Finished tree run folder (holds das_triplet/, request.json, run_lock.json), or run:NAME = newest finished tree run NAME under output_root.",
+      "value_type": "path",
+      "optional": false,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 86
+      }
+    },
+    {
+      "id": "home.classifier_tree_viewer.option.output_root",
+      "label": "output_root",
+      "kind": "option",
+      "description": "Required with run:NAME: the output_root of the tree step.",
+      "value_type": "path",
+      "optional": true,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 86
+      }
+    },
+    {
+      "id": "home.classifier_tree_viewer.option.scenes",
+      "label": "scenes",
+      "kind": "option",
+      "description": "Exact slide_scene values to build, in order; omitted builds all.",
+      "value_type": "list",
+      "optional": true,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 86
+      }
+    },
+    {
+      "id": "home.classifier_tree_viewer.option.markers",
+      "label": "markers",
+      "kind": "option",
+      "description": "Markers to show; omitted uses every marker the run panel used.",
+      "value_type": "list",
+      "optional": true,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 86
+      }
+    },
+    {
+      "id": "home.classifier_tree_viewer.option.rewrite_triplet",
+      "label": "rewrite_triplet",
+      "kind": "option",
+      "description": "true: re-export das_triplet first (runs written before 2026-12-02); old one kept as das_triplet_old_<n>.",
+      "value_type": "yes_no",
+      "optional": true,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 86
+      }
+    },
+    {
+      "id": "home.classifier_tree_viewer.option.per_scene",
+      "label": "per_scene",
+      "kind": "option",
+      "description": "y (default): one viewer per slide_scene; n: one viewer holding all scenes.",
+      "value_type": "yes_no",
+      "optional": true,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 86
       }
     },
     {
@@ -306,7 +652,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 71
+        "line": 95
       },
       "implementation": {
         "file": "controler.py",
@@ -323,7 +669,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 71
+        "line": 95
       }
     },
     {
@@ -336,7 +682,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 71
+        "line": 95
       }
     },
     {
@@ -349,7 +695,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 71
+        "line": 95
       }
     },
     {
@@ -362,7 +708,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 71
+        "line": 95
       }
     },
     {
@@ -375,7 +721,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 71
+        "line": 95
       }
     },
     {
@@ -388,7 +734,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 71
+        "line": 95
       }
     },
     {
@@ -401,7 +747,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 71
+        "line": 95
       }
     },
     {
@@ -414,7 +760,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 71
+        "line": 95
       }
     },
     {
@@ -427,7 +773,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 71
+        "line": 95
       }
     },
     {
@@ -440,7 +786,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 71
+        "line": 95
       }
     },
     {
@@ -453,7 +799,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 71
+        "line": 95
       }
     },
     {
@@ -466,7 +812,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 71
+        "line": 95
       }
     },
     {
@@ -479,7 +825,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 71
+        "line": 95
       }
     },
     {
@@ -492,7 +838,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 71
+        "line": 95
       }
     },
     {
@@ -536,7 +882,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 88
+        "line": 112
       },
       "implementation": {
         "file": "controler.py",
@@ -553,7 +899,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 88
+        "line": 112
       }
     },
     {
@@ -566,7 +912,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 88
+        "line": 112
       }
     },
     {
@@ -579,7 +925,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 88
+        "line": 112
       }
     },
     {
@@ -592,7 +938,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 88
+        "line": 112
       }
     },
     {
@@ -605,7 +951,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 88
+        "line": 112
       }
     },
     {
@@ -618,7 +964,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 88
+        "line": 112
       }
     },
     {
@@ -631,7 +977,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 88
+        "line": 112
       }
     },
     {
@@ -679,7 +1025,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 98
+        "line": 122
       },
       "implementation": {
         "file": "controler.py",
@@ -696,7 +1042,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 98
+        "line": 122
       }
     },
     {
@@ -709,7 +1055,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 98
+        "line": 122
       }
     },
     {
@@ -722,7 +1068,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 98
+        "line": 122
       }
     },
     {
@@ -735,7 +1081,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 98
+        "line": 122
       }
     },
     {
@@ -748,7 +1094,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 98
+        "line": 122
       }
     },
     {
@@ -761,7 +1107,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 98
+        "line": 122
       }
     },
     {
@@ -774,7 +1120,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 98
+        "line": 122
       }
     },
     {
@@ -787,7 +1133,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 98
+        "line": 122
       }
     },
     {
@@ -802,7 +1148,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 109
+        "line": 133
       },
       "implementation": {
         "file": "controler.py",
@@ -830,7 +1176,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 110
+        "line": 134
       },
       "implementation": {
         "file": "controler.py",
@@ -847,7 +1193,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 110
+        "line": 134
       }
     },
     {
@@ -860,7 +1206,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 110
+        "line": 134
       }
     },
     {
@@ -896,7 +1242,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 112
+        "line": 136
       },
       "implementation": {
         "file": "controler.py",
@@ -913,7 +1259,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 112
+        "line": 136
       }
     },
     {
@@ -926,7 +1272,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 112
+        "line": 136
       }
     },
     {
@@ -939,7 +1285,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 112
+        "line": 136
       }
     },
     {
@@ -952,7 +1298,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 112
+        "line": 136
       }
     },
     {
@@ -965,7 +1311,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 112
+        "line": 136
       }
     },
     {
@@ -980,7 +1326,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 114
+        "line": 138
       },
       "implementation": {
         "file": "controler.py",
@@ -999,7 +1345,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 115
+        "line": 139
       },
       "implementation": {
         "file": "controler.py",
@@ -1018,7 +1364,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 116
+        "line": 140
       },
       "implementation": {
         "file": "controler.py",
@@ -1037,7 +1383,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 117
+        "line": 141
       },
       "implementation": {
         "file": "controler.py",
@@ -1056,7 +1402,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 118
+        "line": 142
       },
       "implementation": {
         "file": "controler.py",
@@ -1075,7 +1421,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 119
+        "line": 143
       },
       "implementation": {
         "file": "controler.py",
@@ -1094,7 +1440,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 122
+        "line": 146
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1113,7 +1459,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 123
+        "line": 147
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1137,7 +1483,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 124
+        "line": 148
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1154,7 +1500,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 124
+        "line": 148
       }
     },
     {
@@ -1169,7 +1515,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 126
+        "line": 150
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1188,7 +1534,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 127
+        "line": 151
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1207,7 +1553,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 128
+        "line": 152
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1235,7 +1581,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 129
+        "line": 153
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1252,7 +1598,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 129
+        "line": 153
       }
     },
     {
@@ -1265,7 +1611,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 129
+        "line": 153
       }
     },
     {
@@ -1301,7 +1647,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 133
+        "line": 157
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1318,7 +1664,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 133
+        "line": 157
       }
     },
     {
@@ -1331,7 +1677,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 133
+        "line": 157
       }
     },
     {
@@ -1344,7 +1690,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 133
+        "line": 157
       }
     },
     {
@@ -1357,7 +1703,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 133
+        "line": 157
       }
     },
     {
@@ -1370,7 +1716,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 133
+        "line": 157
       }
     },
     {
@@ -1390,7 +1736,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 137
+        "line": 161
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1407,7 +1753,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 137
+        "line": 161
       }
     },
     {
@@ -1422,7 +1768,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 140
+        "line": 164
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -1458,7 +1804,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 142
+        "line": 166
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1475,7 +1821,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 142
+        "line": 166
       }
     },
     {
@@ -1488,7 +1834,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 142
+        "line": 166
       }
     },
     {
@@ -1501,7 +1847,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 142
+        "line": 166
       }
     },
     {
@@ -1514,7 +1860,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 142
+        "line": 166
       }
     },
     {
@@ -1542,7 +1888,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 148
+        "line": 172
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1559,7 +1905,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 148
+        "line": 172
       }
     },
     {
@@ -1572,7 +1918,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 148
+        "line": 172
       }
     },
     {
@@ -1585,7 +1931,129 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 148
+        "line": 172
+      }
+    },
+    {
+      "id": "ifp.aggregate_units",
+      "label": "aggregate to units (clag + annotation fractions)",
+      "kind": "action",
+      "description": "One row per unit: marker means, n_cells and per-unit fractions of each annotation level.",
+      "target": "IFprocessing7:aggregateUnits",
+      "replayable": true,
+      "named_answers": {
+        "unit_column": [
+          "column",
+          "Observation column defining units, e.g. slide_scene or patient_ID."
+        ],
+        "fractions": [
+          "yes_no",
+          "y = add 'frac <column>=<value>' columns for annotations with < max_levels values that vary inside at least one unit; missing labels are excluded from denominators."
+        ],
+        "max_levels": [
+          "number",
+          "Annotation level cutoff, commonly 30."
+        ],
+        "min_cells": [
+          "number",
+          "Drop units with fewer cells than this before aggregating; 0 keeps all."
+        ],
+        "min_cells_column": [
+          "column",
+          "Column whose units the minimum applies to (e.g. slide_scene before pooling to patient); empty string = unit_column."
+        ],
+        "summary_csv": [
+          "path",
+          "Also write one CSV of unit labels, n_cells and fractions; empty string skips. Non-'all data' groups get a _<group> suffix."
+        ]
+      },
+      "child_menu": null,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 177
+      },
+      "implementation": {
+        "file": "analysis/IFprocessing7.py",
+        "function": "aggregateUnits"
+      }
+    },
+    {
+      "id": "ifp.aggregate_units.option.unit_column",
+      "label": "unit_column",
+      "kind": "option",
+      "description": "Observation column defining units, e.g. slide_scene or patient_ID.",
+      "value_type": "column",
+      "optional": false,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 177
+      }
+    },
+    {
+      "id": "ifp.aggregate_units.option.fractions",
+      "label": "fractions",
+      "kind": "option",
+      "description": "y = add 'frac <column>=<value>' columns for annotations with < max_levels values that vary inside at least one unit; missing labels are excluded from denominators.",
+      "value_type": "yes_no",
+      "optional": false,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 177
+      }
+    },
+    {
+      "id": "ifp.aggregate_units.option.max_levels",
+      "label": "max_levels",
+      "kind": "option",
+      "description": "Annotation level cutoff, commonly 30.",
+      "value_type": "number",
+      "optional": false,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 177
+      }
+    },
+    {
+      "id": "ifp.aggregate_units.option.min_cells",
+      "label": "min_cells",
+      "kind": "option",
+      "description": "Drop units with fewer cells than this before aggregating; 0 keeps all.",
+      "value_type": "number",
+      "optional": false,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 177
+      }
+    },
+    {
+      "id": "ifp.aggregate_units.option.min_cells_column",
+      "label": "min_cells_column",
+      "kind": "option",
+      "description": "Column whose units the minimum applies to (e.g. slide_scene before pooling to patient); empty string = unit_column.",
+      "value_type": "column",
+      "optional": false,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 177
+      }
+    },
+    {
+      "id": "ifp.aggregate_units.option.summary_csv",
+      "label": "summary_csv",
+      "kind": "option",
+      "description": "Also write one CSV of unit labels, n_cells and fractions; empty string skips. Non-'all data' groups get a _<group> suffix.",
+      "value_type": "path",
+      "optional": false,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 177
       }
     },
     {
@@ -1605,7 +2073,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 155
+        "line": 187
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1622,7 +2090,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 155
+        "line": 187
       }
     },
     {
@@ -1642,7 +2110,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 158
+        "line": 190
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1659,7 +2127,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 158
+        "line": 190
       }
     },
     {
@@ -1683,7 +2151,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 161
+        "line": 193
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1700,7 +2168,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 161
+        "line": 193
       }
     },
     {
@@ -1713,7 +2181,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 161
+        "line": 193
       }
     },
     {
@@ -1728,7 +2196,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 165
+        "line": 197
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1756,7 +2224,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 167
+        "line": 199
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1773,7 +2241,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 167
+        "line": 199
       }
     },
     {
@@ -1786,7 +2254,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 167
+        "line": 199
       }
     },
     {
@@ -1810,7 +2278,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 171
+        "line": 203
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1827,7 +2295,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 171
+        "line": 203
       }
     },
     {
@@ -1840,7 +2308,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 171
+        "line": 203
       }
     },
     {
@@ -1864,7 +2332,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 175
+        "line": 207
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1881,7 +2349,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 175
+        "line": 207
       }
     },
     {
@@ -1894,7 +2362,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 175
+        "line": 207
       }
     },
     {
@@ -1909,7 +2377,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 179
+        "line": 211
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1945,7 +2413,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 181
+        "line": 213
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -1962,7 +2430,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 181
+        "line": 213
       }
     },
     {
@@ -1975,7 +2443,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 181
+        "line": 213
       }
     },
     {
@@ -1988,7 +2456,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 181
+        "line": 213
       }
     },
     {
@@ -2001,7 +2469,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 181
+        "line": 213
       }
     },
     {
@@ -2025,7 +2493,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 187
+        "line": 219
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -2042,7 +2510,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 187
+        "line": 219
       }
     },
     {
@@ -2055,7 +2523,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 187
+        "line": 219
       }
     },
     {
@@ -2079,7 +2547,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 193
+        "line": 225
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -2096,7 +2564,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 193
+        "line": 225
       }
     },
     {
@@ -2109,7 +2577,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 193
+        "line": 225
       }
     },
     {
@@ -2137,7 +2605,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 197
+        "line": 229
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -2154,7 +2622,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 197
+        "line": 229
       }
     },
     {
@@ -2167,7 +2635,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 197
+        "line": 229
       }
     },
     {
@@ -2180,7 +2648,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 197
+        "line": 229
       }
     },
     {
@@ -2212,7 +2680,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 202
+        "line": 234
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -2229,7 +2697,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 202
+        "line": 234
       }
     },
     {
@@ -2242,7 +2710,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 202
+        "line": 234
       }
     },
     {
@@ -2255,7 +2723,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 202
+        "line": 234
       }
     },
     {
@@ -2268,7 +2736,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 202
+        "line": 234
       }
     },
     {
@@ -2292,7 +2760,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 208
+        "line": 240
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -2309,7 +2777,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 208
+        "line": 240
       }
     },
     {
@@ -2322,7 +2790,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 208
+        "line": 240
       }
     },
     {
@@ -2358,7 +2826,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 212
+        "line": 244
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -2375,7 +2843,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 212
+        "line": 244
       }
     },
     {
@@ -2388,7 +2856,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 212
+        "line": 244
       }
     },
     {
@@ -2401,7 +2869,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 212
+        "line": 244
       }
     },
     {
@@ -2414,7 +2882,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 212
+        "line": 244
       }
     },
     {
@@ -2427,7 +2895,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 212
+        "line": 244
       }
     },
     {
@@ -2451,7 +2919,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 221
+        "line": 253
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -2468,7 +2936,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 221
+        "line": 253
       }
     },
     {
@@ -2481,7 +2949,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 221
+        "line": 253
       }
     },
     {
@@ -2501,7 +2969,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 225
+        "line": 257
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -2518,7 +2986,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 225
+        "line": 257
       }
     },
     {
@@ -2550,7 +3018,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 228
+        "line": 260
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -2567,7 +3035,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 228
+        "line": 260
       }
     },
     {
@@ -2580,7 +3048,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 228
+        "line": 260
       }
     },
     {
@@ -2593,7 +3061,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 228
+        "line": 260
       }
     },
     {
@@ -2606,7 +3074,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 228
+        "line": 260
       }
     },
     {
@@ -2638,7 +3106,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 234
+        "line": 266
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -2655,7 +3123,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 234
+        "line": 266
       }
     },
     {
@@ -2668,7 +3136,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 234
+        "line": 266
       }
     },
     {
@@ -2681,7 +3149,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 234
+        "line": 266
       }
     },
     {
@@ -2694,7 +3162,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 234
+        "line": 266
       }
     },
     {
@@ -2722,7 +3190,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 240
+        "line": 272
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -2739,7 +3207,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 240
+        "line": 272
       }
     },
     {
@@ -2752,7 +3220,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 240
+        "line": 272
       }
     },
     {
@@ -2765,7 +3233,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 240
+        "line": 272
       }
     },
     {
@@ -2793,7 +3261,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 245
+        "line": 277
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -2810,7 +3278,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 245
+        "line": 277
       }
     },
     {
@@ -2823,7 +3291,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 245
+        "line": 277
       }
     },
     {
@@ -2836,7 +3304,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 245
+        "line": 277
       }
     },
     {
@@ -2851,7 +3319,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 250
+        "line": 282
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -2883,7 +3351,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 251
+        "line": 283
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -2900,7 +3368,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 251
+        "line": 283
       }
     },
     {
@@ -2913,7 +3381,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 251
+        "line": 283
       }
     },
     {
@@ -2926,7 +3394,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 251
+        "line": 283
       }
     },
     {
@@ -2946,7 +3414,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 258
+        "line": 290
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -2963,7 +3431,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 258
+        "line": 290
       }
     },
     {
@@ -2999,7 +3467,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 261
+        "line": 293
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -3016,7 +3484,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 261
+        "line": 293
       }
     },
     {
@@ -3029,7 +3497,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 261
+        "line": 293
       }
     },
     {
@@ -3042,7 +3510,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 261
+        "line": 293
       }
     },
     {
@@ -3055,7 +3523,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 261
+        "line": 293
       }
     },
     {
@@ -3068,7 +3536,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 261
+        "line": 293
       }
     },
     {
@@ -3096,7 +3564,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 268
+        "line": 300
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -3113,7 +3581,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 268
+        "line": 300
       }
     },
     {
@@ -3126,7 +3594,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 268
+        "line": 300
       }
     },
     {
@@ -3139,7 +3607,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 268
+        "line": 300
       }
     },
     {
@@ -3159,7 +3627,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 273
+        "line": 305
       },
       "implementation": {
         "file": "analysis/IFprocessing7.py",
@@ -3176,7 +3644,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 273
+        "line": 305
       }
     },
     {
@@ -3208,7 +3676,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 278
+        "line": 310
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -3225,7 +3693,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 278
+        "line": 310
       }
     },
     {
@@ -3238,7 +3706,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 278
+        "line": 310
       }
     },
     {
@@ -3251,7 +3719,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 278
+        "line": 310
       }
     },
     {
@@ -3264,7 +3732,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 278
+        "line": 310
       }
     },
     {
@@ -3288,7 +3756,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 284
+        "line": 316
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -3305,7 +3773,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 284
+        "line": 316
       }
     },
     {
@@ -3318,7 +3786,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 284
+        "line": 316
       }
     },
     {
@@ -3342,7 +3810,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 288
+        "line": 320
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -3359,7 +3827,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 288
+        "line": 320
       }
     },
     {
@@ -3372,7 +3840,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 288
+        "line": 320
       }
     },
     {
@@ -3408,7 +3876,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 292
+        "line": 324
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -3425,7 +3893,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 292
+        "line": 324
       }
     },
     {
@@ -3438,7 +3906,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 292
+        "line": 324
       }
     },
     {
@@ -3451,7 +3919,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 292
+        "line": 324
       }
     },
     {
@@ -3464,7 +3932,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 292
+        "line": 324
       }
     },
     {
@@ -3477,7 +3945,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 292
+        "line": 324
       }
     },
     {
@@ -3497,7 +3965,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 299
+        "line": 331
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -3514,7 +3982,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 299
+        "line": 331
       }
     },
     {
@@ -3529,7 +3997,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 302
+        "line": 334
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -3553,7 +4021,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 304
+        "line": 336
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -3570,7 +4038,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 304
+        "line": 336
       }
     },
     {
@@ -3594,7 +4062,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 307
+        "line": 339
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -3611,7 +4079,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 307
+        "line": 339
       }
     },
     {
@@ -3624,7 +4092,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 307
+        "line": 339
       }
     },
     {
@@ -3635,9 +4103,13 @@
       "target": "IFvisualization2:sortedMap",
       "replayable": true,
       "named_answers": {
-        "individual": [
+        "layers?": [
+          "list",
+          "Additional sorting layers, each a list of alternative observation columns; [] sorts each category alone."
+        ],
+        "individual?": [
           "yes_no",
-          "Separate map per annotation instead of the joint multi-level map."
+          "Legacy recipe compatibility only: y = separate categories, n = one joint map."
         ],
         "normalize": [
           "yes_no",
@@ -3652,7 +4124,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 311
+        "line": 343
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -3660,16 +4132,29 @@
       }
     },
     {
-      "id": "ifv.annotation_sorted.option.individual",
-      "label": "individual",
+      "id": "ifv.annotation_sorted.option.layers",
+      "label": "layers",
       "kind": "option",
-      "description": "Separate map per annotation instead of the joint multi-level map.",
-      "value_type": "yes_no",
-      "optional": false,
+      "description": "Additional sorting layers, each a list of alternative observation columns; [] sorts each category alone.",
+      "value_type": "list",
+      "optional": true,
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 311
+        "line": 343
+      }
+    },
+    {
+      "id": "ifv.annotation_sorted.option.individual",
+      "label": "individual",
+      "kind": "option",
+      "description": "Legacy recipe compatibility only: y = separate categories, n = one joint map.",
+      "value_type": "yes_no",
+      "optional": true,
+      "evidence": "declared",
+      "source": {
+        "file": "support/recipe_actions_v0.py",
+        "line": 343
       }
     },
     {
@@ -3682,7 +4167,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 311
+        "line": 343
       }
     },
     {
@@ -3695,7 +4180,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 311
+        "line": 343
       }
     },
     {
@@ -3719,7 +4204,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 316
+        "line": 349
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -3736,7 +4221,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 316
+        "line": 349
       }
     },
     {
@@ -3749,7 +4234,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 316
+        "line": 349
       }
     },
     {
@@ -3777,7 +4262,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 320
+        "line": 353
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -3794,7 +4279,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 320
+        "line": 353
       }
     },
     {
@@ -3807,7 +4292,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 320
+        "line": 353
       }
     },
     {
@@ -3820,7 +4305,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 320
+        "line": 353
       }
     },
     {
@@ -3844,7 +4329,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 325
+        "line": 358
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -3861,7 +4346,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 325
+        "line": 358
       }
     },
     {
@@ -3874,7 +4359,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 325
+        "line": 358
       }
     },
     {
@@ -3889,7 +4374,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 329
+        "line": 362
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -3913,7 +4398,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 331
+        "line": 364
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -3930,7 +4415,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 331
+        "line": 364
       }
     },
     {
@@ -3954,7 +4439,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 334
+        "line": 367
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -3971,7 +4456,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 334
+        "line": 367
       }
     },
     {
@@ -3984,7 +4469,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 334
+        "line": 367
       }
     },
     {
@@ -3999,7 +4484,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 338
+        "line": 371
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -4023,7 +4508,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 340
+        "line": 373
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -4040,7 +4525,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 340
+        "line": 373
       }
     },
     {
@@ -4064,7 +4549,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 343
+        "line": 376
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -4081,7 +4566,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 343
+        "line": 376
       }
     },
     {
@@ -4094,7 +4579,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 343
+        "line": 376
       }
     },
     {
@@ -4122,7 +4607,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 347
+        "line": 380
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -4139,7 +4624,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 347
+        "line": 380
       }
     },
     {
@@ -4152,7 +4637,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 347
+        "line": 380
       }
     },
     {
@@ -4165,7 +4650,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 347
+        "line": 380
       }
     },
     {
@@ -4193,7 +4678,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 352
+        "line": 385
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -4210,7 +4695,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 352
+        "line": 385
       }
     },
     {
@@ -4223,7 +4708,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 352
+        "line": 385
       }
     },
     {
@@ -4236,7 +4721,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 352
+        "line": 385
       }
     },
     {
@@ -4260,7 +4745,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 357
+        "line": 390
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -4277,7 +4762,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 357
+        "line": 390
       }
     },
     {
@@ -4290,7 +4775,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 357
+        "line": 390
       }
     },
     {
@@ -4322,7 +4807,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 363
+        "line": 396
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -4339,7 +4824,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 363
+        "line": 396
       }
     },
     {
@@ -4352,7 +4837,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 363
+        "line": 396
       }
     },
     {
@@ -4365,7 +4850,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 363
+        "line": 396
       }
     },
     {
@@ -4378,7 +4863,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 363
+        "line": 396
       }
     },
     {
@@ -4402,7 +4887,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 369
+        "line": 402
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -4419,7 +4904,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 369
+        "line": 402
       }
     },
     {
@@ -4432,7 +4917,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 369
+        "line": 402
       }
     },
     {
@@ -4452,7 +4937,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 373
+        "line": 406
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -4469,7 +4954,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 373
+        "line": 406
       }
     },
     {
@@ -4493,7 +4978,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 376
+        "line": 409
       },
       "implementation": {
         "file": "visualization/IFvisualization2.py",
@@ -4510,7 +4995,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 376
+        "line": 409
       }
     },
     {
@@ -4523,7 +5008,7 @@
       "evidence": "declared",
       "source": {
         "file": "support/recipe_actions_v0.py",
-        "line": 376
+        "line": 409
       }
     },
     {
@@ -4637,7 +5122,7 @@
       "target": "controler:_run_stardist_segmentation",
       "source": {
         "file": "controler.py",
-        "line": 1720
+        "line": 1717
       },
       "implementation": {
         "file": "controler.py",
@@ -4653,7 +5138,7 @@
       "target": "controler:_run_mesmer_segmentation",
       "source": {
         "file": "controler.py",
-        "line": 1720
+        "line": 1717
       },
       "implementation": {
         "file": "controler.py",
@@ -4669,7 +5154,7 @@
       "target": null,
       "source": {
         "file": "controler.py",
-        "line": 1720
+        "line": 1717
       }
     },
     {
@@ -4681,7 +5166,7 @@
       "target": null,
       "source": {
         "file": "controler.py",
-        "line": 1720
+        "line": 1717
       }
     },
     {
@@ -4693,7 +5178,7 @@
       "target": null,
       "source": {
         "file": "controler.py",
-        "line": 1720
+        "line": 1717
       }
     },
     {
@@ -5220,6 +5705,202 @@
       "description": "Inspect marker expression, set thresholds and export study threshold updates",
       "evidence": "reviewed",
       "configures": "home.html"
+    },
+    {
+      "id": "data.classifier_store",
+      "label": "Labelled store (CLASSIFIER_DATA)",
+      "kind": "data",
+      "description": "Converted sources: images, cleaned masks, cell labels, store split files, source-label -> population maps.",
+      "evidence": "reviewed"
+    },
+    {
+      "id": "data.cnn_catalogue",
+      "label": "Model catalogue: manifests + checkpoints",
+      "kind": "data",
+      "description": "One manifest per trained model (CLASSIFIER_PROJECT/models/catalogue): population it splits, outputs, superstain inputs, label projection, provenance, model-alone test metrics.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "CLASSIFIER/tree/catalogue.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "data.tree_run",
+      "label": "Tree run: calls, report, scored tree, debug",
+      "kind": "data",
+      "description": "predictions.csv, report.txt, tree_scored.png (model-alone / in-tree / end-to-end F1), per-model debug images, run_lock.json.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "CLASSIFIER/tree/forward.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "data.cnn_triplet",
+      "label": "DAS triplet of tree calls",
+      "kind": "data",
+      "description": "das_triplet/: obs = discrete calls (predicted_class, predicted_<task>), df = probabilities, scores, mean normalized intensities, dfxy = centroids on the source mask grid.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "CLASSIFIER/tree/forward.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "data.nimbus_scores",
+      "label": "Nimbus positivity columns",
+      "kind": "data",
+      "description": "Per-cell, per-marker Nimbus scores added to the triplet; the live triplet is preserved.",
+      "evidence": "reviewed"
+    },
+    {
+      "id": "data.eval_only",
+      "label": "Evaluation-only data (CLASSIFIER_DATA/eval_only)",
+      "kind": "data",
+      "description": "Pan-M gold FoVs, PhenoBIC external validation and other held-out sets; never used for training.",
+      "evidence": "reviewed"
+    },
+    {
+      "id": "harness.exporters",
+      "label": "exporters: dataset to bundle",
+      "kind": "action",
+      "description": "benchmark_harness/exporters/*.py write a benchmark bundle (bundle.json, scenes, images, labels).",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/exporters/panm_gold.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "data.bundle",
+      "label": "Benchmark bundle (_bundles/<id>)",
+      "kind": "data",
+      "description": "Shared input contract for every method: scenes, images, masks, truth labels (truth never shown to adapters).",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/harness/bundle.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "harness.run",
+      "label": "harness run (outside DAS)",
+      "kind": "hub",
+      "description": "python -m harness run --adapter NAME --bundle ID: each method runs in its own conda env; provenance in run.json. Not a DAS menu entry.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/harness/runner.py",
+        "line": 30
+      }
+    },
+    {
+      "id": "harness.adapter.phenobic",
+      "label": "PhenoBIC adapter",
+      "kind": "action",
+      "description": "Unmodified upstream PhenoBIC, env phenobic-clean.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/adapters/phenobic/run.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "harness.adapter.nimbus",
+      "label": "Nimbus adapter",
+      "kind": "action",
+      "description": "Unmodified upstream Nimbus-Inference, env das-nimbus.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/adapters/nimbus/run.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "harness.adapter.published",
+      "label": "Published-scores adapter",
+      "kind": "action",
+      "description": "Scores the authors' published per-cell predictions as a reference.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/adapters/published_scores/run.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "harness.adapter.cnn",
+      "label": "DAS CNN tree adapter (planned)",
+      "kind": "action",
+      "description": "Not built: the tree would join as an adapter once a cell-type (hierarchy) task family exists in the harness. It would read tree models from the model catalogue.",
+      "evidence": "reviewed",
+      "status": "planned, not built"
+    },
+    {
+      "id": "data.bench_predictions",
+      "label": "predictions.csv + run.json",
+      "kind": "data",
+      "description": "Per-cell scores and calls per method run.",
+      "evidence": "reviewed"
+    },
+    {
+      "id": "harness.score",
+      "label": "harness score / bars / boxes / render",
+      "kind": "action",
+      "description": "One scorer for every method; bar and box plots, per-scene visual debug.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/harness/score.py",
+        "line": 44
+      }
+    },
+    {
+      "id": "data.bench_results",
+      "label": "Benchmark results (benchmarks/results)",
+      "kind": "data",
+      "description": "F1 tables, figures and visual debug per comparison (CLASSIFIER_PROJECT/benchmarks/results).",
+      "evidence": "reviewed"
+    },
+    {
+      "id": "data.published_data",
+      "label": "Authors' published data",
+      "kind": "data",
+      "description": "Each paper's own data and labels (CELESTA, Astir, STELLAR).",
+      "evidence": "reviewed"
+    },
+    {
+      "id": "harness.repro",
+      "label": "Reproductions: CELESTA, Astir, STELLAR",
+      "kind": "action",
+      "description": "benchmark_harness/repro/<method>/: unmodified upstream code on the authors' data; one script per method.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/repro/README.md",
+        "line": 1
+      }
+    },
+    {
+      "id": "data.repro_evidence",
+      "label": "Repro evidence: ours vs paper, figures, DAS triplets",
+      "kind": "data",
+      "description": "benchmarks/repro/<method>/<step>/: summary.txt, metrics, confusion and spatial maps, a DAS triplet. The triplets load in DAS through load prepared data.",
+      "evidence": "reviewed"
+    },
+    {
+      "id": "harness.overview",
+      "label": "repro/overview.py",
+      "kind": "action",
+      "description": "Collects every method's score next to its published value.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/repro/overview.py",
+        "line": 74
+      }
+    },
+    {
+      "id": "data.repro_overview",
+      "label": "Reproduction overview figure",
+      "kind": "data",
+      "description": "One F1 per method, ours vs published.",
+      "evidence": "reviewed"
     }
   ],
   "edges": [
@@ -5255,12 +5936,102 @@
     },
     {
       "source": "home.classifier",
+      "target": "home.classifier.option.run_name",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier",
+      "target": "home.classifier.option.tree_model",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier",
       "target": "home.classifier.option.training",
       "kind": "option"
     },
     {
       "source": "home.classifier",
       "target": "home.classifier.option.inference",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree",
+      "target": "home.classifier_tree.option.sources",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree",
+      "target": "home.classifier_tree.option.catalogue",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree",
+      "target": "home.classifier_tree.option.panel",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree",
+      "target": "home.classifier_tree.option.output_root",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree",
+      "target": "home.classifier_tree.option.run_name",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree",
+      "target": "home.classifier_tree.option.label_map",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree",
+      "target": "home.classifier_tree.option.populations",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree",
+      "target": "home.classifier_tree.option.use_status",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree",
+      "target": "home.classifier_tree.option.inference",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree",
+      "target": "home.classifier_tree.option.dry_run",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree_viewer",
+      "target": "home.classifier_tree_viewer.option.run",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree_viewer",
+      "target": "home.classifier_tree_viewer.option.output_root",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree_viewer",
+      "target": "home.classifier_tree_viewer.option.scenes",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree_viewer",
+      "target": "home.classifier_tree_viewer.option.markers",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree_viewer",
+      "target": "home.classifier_tree_viewer.option.rewrite_triplet",
+      "kind": "option"
+    },
+    {
+      "source": "home.classifier_tree_viewer",
+      "target": "home.classifier_tree_viewer.option.per_scene",
       "kind": "option"
     },
     {
@@ -5521,6 +6292,36 @@
     {
       "source": "ifp.pick",
       "target": "ifp.pick.option.values",
+      "kind": "option"
+    },
+    {
+      "source": "ifp.aggregate_units",
+      "target": "ifp.aggregate_units.option.unit_column",
+      "kind": "option"
+    },
+    {
+      "source": "ifp.aggregate_units",
+      "target": "ifp.aggregate_units.option.fractions",
+      "kind": "option"
+    },
+    {
+      "source": "ifp.aggregate_units",
+      "target": "ifp.aggregate_units.option.max_levels",
+      "kind": "option"
+    },
+    {
+      "source": "ifp.aggregate_units",
+      "target": "ifp.aggregate_units.option.min_cells",
+      "kind": "option"
+    },
+    {
+      "source": "ifp.aggregate_units",
+      "target": "ifp.aggregate_units.option.min_cells_column",
+      "kind": "option"
+    },
+    {
+      "source": "ifp.aggregate_units",
+      "target": "ifp.aggregate_units.option.summary_csv",
       "kind": "option"
     },
     {
@@ -5920,6 +6721,11 @@
     },
     {
       "source": "ifv.annotation_sorted",
+      "target": "ifv.annotation_sorted.option.layers",
+      "kind": "option"
+    },
+    {
+      "source": "ifv.annotation_sorted",
       "target": "ifv.annotation_sorted.option.individual",
       "kind": "option"
     },
@@ -6141,6 +6947,11 @@
     {
       "source": "ifp.selection",
       "target": "ifp.pick",
+      "kind": "navigation"
+    },
+    {
+      "source": "ifp.selection",
+      "target": "ifp.aggregate_units",
       "kind": "navigation"
     },
     {
@@ -6654,15 +7465,6 @@
       }
     },
     {
-      "source": "home",
-      "target": "home.classifier",
-      "kind": "navigation",
-      "declaration": {
-        "file": "controler.py",
-        "line": 1338
-      }
-    },
-    {
       "source": "home.prepare",
       "target": "controller.startup_image_registration",
       "kind": "navigation"
@@ -6690,11 +7492,6 @@
     {
       "source": "home.prepare",
       "target": "controller.startup_spectral_flow_import",
-      "kind": "navigation"
-    },
-    {
-      "source": "home.prepare",
-      "target": "home.classifier",
       "kind": "navigation"
     },
     {
@@ -7016,6 +7813,141 @@
       "target": "viewer.threshold",
       "kind": "navigation",
       "relationship": "viewer capability"
+    },
+    {
+      "source": "data.classifier_store",
+      "target": "home.classifier",
+      "kind": "data"
+    },
+    {
+      "source": "home.classifier",
+      "target": "data.cnn_catalogue",
+      "kind": "data"
+    },
+    {
+      "source": "data.cnn_catalogue",
+      "target": "home.classifier_tree",
+      "kind": "data"
+    },
+    {
+      "source": "home.classifier_tree",
+      "target": "data.tree_run",
+      "kind": "data"
+    },
+    {
+      "source": "home.classifier_tree",
+      "target": "data.cnn_triplet",
+      "kind": "data"
+    },
+    {
+      "source": "data.cnn_triplet",
+      "target": "home.classifier_tree_viewer",
+      "kind": "data"
+    },
+    {
+      "source": "home.classifier_tree_viewer",
+      "target": "data.viewer",
+      "kind": "data"
+    },
+    {
+      "source": "data.cnn_triplet",
+      "target": "home.load_prepared_data",
+      "kind": "data"
+    },
+    {
+      "source": "home.nimbus",
+      "target": "data.nimbus_scores",
+      "kind": "data"
+    },
+    {
+      "source": "data.eval_only",
+      "target": "harness.exporters",
+      "kind": "data"
+    },
+    {
+      "source": "harness.exporters",
+      "target": "data.bundle",
+      "kind": "data"
+    },
+    {
+      "source": "data.bundle",
+      "target": "harness.run",
+      "kind": "data"
+    },
+    {
+      "source": "data.bench_predictions",
+      "target": "harness.score",
+      "kind": "data"
+    },
+    {
+      "source": "harness.score",
+      "target": "data.bench_results",
+      "kind": "data"
+    },
+    {
+      "source": "data.published_data",
+      "target": "harness.repro",
+      "kind": "data"
+    },
+    {
+      "source": "harness.repro",
+      "target": "data.repro_evidence",
+      "kind": "data"
+    },
+    {
+      "source": "data.repro_evidence",
+      "target": "harness.overview",
+      "kind": "data"
+    },
+    {
+      "source": "data.bench_results",
+      "target": "harness.overview",
+      "kind": "data"
+    },
+    {
+      "source": "harness.overview",
+      "target": "data.repro_overview",
+      "kind": "data"
+    },
+    {
+      "source": "harness.run",
+      "target": "harness.adapter.phenobic",
+      "kind": "navigation"
+    },
+    {
+      "source": "harness.run",
+      "target": "harness.adapter.nimbus",
+      "kind": "navigation"
+    },
+    {
+      "source": "harness.run",
+      "target": "harness.adapter.published",
+      "kind": "navigation"
+    },
+    {
+      "source": "harness.run",
+      "target": "harness.adapter.cnn",
+      "kind": "navigation"
+    },
+    {
+      "source": "home.recipes",
+      "target": "home.classifier_tree",
+      "kind": "context"
+    },
+    {
+      "source": "harness.adapter.phenobic",
+      "target": "data.bench_predictions",
+      "kind": "data"
+    },
+    {
+      "source": "harness.adapter.nimbus",
+      "target": "data.bench_predictions",
+      "kind": "data"
+    },
+    {
+      "source": "harness.adapter.published",
+      "target": "data.bench_predictions",
+      "kind": "data"
     }
   ],
   "views": {
@@ -7135,6 +8067,132 @@
       "edge_kinds": [
         "context"
       ]
+    },
+    "celltyping": {
+      "title": "Cell typing: CNN tree, Nimbus and benchmark harnesses",
+      "positions": {
+        "data.classifier_store": [
+          30,
+          70
+        ],
+        "home.classifier": [
+          330,
+          70
+        ],
+        "data.cnn_catalogue": [
+          630,
+          70
+        ],
+        "home.classifier_tree": [
+          930,
+          70
+        ],
+        "data.tree_run": [
+          930,
+          230
+        ],
+        "data.cnn_triplet": [
+          1230,
+          70
+        ],
+        "home.classifier_tree_viewer": [
+          1530,
+          70
+        ],
+        "data.viewer": [
+          1830,
+          70
+        ],
+        "home.recipes": [
+          630,
+          230
+        ],
+        "home.load_prepared_data": [
+          1530,
+          230
+        ],
+        "home.prepare": [
+          30,
+          400
+        ],
+        "home.nimbus": [
+          330,
+          400
+        ],
+        "data.nimbus_scores": [
+          630,
+          400
+        ],
+        "data.eval_only": [
+          30,
+          700
+        ],
+        "harness.exporters": [
+          330,
+          700
+        ],
+        "data.bundle": [
+          630,
+          700
+        ],
+        "harness.run": [
+          930,
+          700
+        ],
+        "data.bench_predictions": [
+          1530,
+          700
+        ],
+        "harness.score": [
+          1830,
+          700
+        ],
+        "data.bench_results": [
+          2130,
+          700
+        ],
+        "harness.adapter.phenobic": [
+          1230,
+          550
+        ],
+        "harness.adapter.nimbus": [
+          1230,
+          650
+        ],
+        "harness.adapter.published": [
+          1230,
+          750
+        ],
+        "harness.adapter.cnn": [
+          1230,
+          850
+        ],
+        "data.published_data": [
+          30,
+          1010
+        ],
+        "harness.repro": [
+          330,
+          1010
+        ],
+        "data.repro_evidence": [
+          630,
+          1010
+        ],
+        "harness.overview": [
+          2130,
+          1010
+        ],
+        "data.repro_overview": [
+          2130,
+          1160
+        ]
+      },
+      "edge_kinds": [
+        "navigation",
+        "data",
+        "context"
+      ]
     }
   },
   "presentation": {
@@ -7153,7 +8211,8 @@
     "Repeat context selects groups using a repeat column and key strings. Visualization repeats the collected commands within each group and selected category (catlist). Some plot-specific category limits apply.",
     "Script inventory includes files not directly linked to a mapped entry point. These are not classified as unused or unreachable.",
     "Reviewed relationships are editable in annotations.json; generated declarations come from build_map.py. View layout is independent from the truth map.",
-    "Embedding, box/violin and ComBat leaves are method choices within their parent action. The Analysis visualization shortcut is shown once without duplicating its entire subtree; its actual navigation remains in the truth JSON."
+    "Embedding, box/violin and ComBat leaves are method choices within their parent action. The Analysis visualization shortcut is shown once without duplicating its entire subtree; its actual navigation remains in the truth JSON.",
+    "Cell typing view: the CNN tree (train one model, resolve and forward a tree, viewer) and Nimbus are DAS actions; \"CNN cell classification\" is on the Startup menu, the tree and viewer steps are recipe-only. The benchmark harness and the published-method reproductions live in benchmark_harness/, run from their own CLI and conda envs, and do not import DAS; their DAS triplets load like any other."
   ],
   "warnings": [],
   "script_inventory": [
@@ -7186,6 +8245,30 @@
       "directly_linked_to_map": false
     },
     {
+      "file": "CLASSIFIER/experiments/benchmark_plots.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "CLASSIFIER/experiments/check_inhouse_sources.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "CLASSIFIER/experiments/make_inhouse_recipes.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "CLASSIFIER/experiments/make_tree_inhouse_recipes.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "CLASSIFIER/experiments/make_tree_inhouse_v2_recipe.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "CLASSIFIER/experiments/make_tree_inhouse_v3_recipe.py",
+      "directly_linked_to_map": false
+    },
+    {
       "file": "CLASSIFIER/gui_sources.py",
       "directly_linked_to_map": false
     },
@@ -7199,6 +8282,10 @@
     },
     {
       "file": "CLASSIFIER/outputs.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "CLASSIFIER/plane_store.py",
       "directly_linked_to_map": false
     },
     {
@@ -7242,6 +8329,18 @@
       "directly_linked_to_map": false
     },
     {
+      "file": "CLASSIFIER/store_converters/al_pdac_mihc.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "CLASSIFIER/store_converters/bcc_mihc.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "CLASSIFIER/store_converters/panm_codex_colon.py",
+      "directly_linked_to_map": false
+    },
+    {
       "file": "CLASSIFIER/streaming.py",
       "directly_linked_to_map": false
     },
@@ -7270,8 +8369,32 @@
       "directly_linked_to_map": false
     },
     {
+      "file": "CLASSIFIER/test_tree.py",
+      "directly_linked_to_map": false
+    },
+    {
       "file": "CLASSIFIER/train.py",
       "directly_linked_to_map": false
+    },
+    {
+      "file": "CLASSIFIER/tree/catalogue.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "CLASSIFIER/tree/forward.py",
+      "directly_linked_to_map": true
+    },
+    {
+      "file": "CLASSIFIER/tree/populations.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "CLASSIFIER/tree/training.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "CLASSIFIER/tree/viewer.py",
+      "directly_linked_to_map": true
     },
     {
       "file": "IFA.py",
@@ -7342,6 +8465,70 @@
       "directly_linked_to_map": false
     },
     {
+      "file": "analysis/unit_aggregation.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "benchmark_harness/exporters/panm_gold.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "benchmark_harness/exporters/panm_gold_fetch.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "benchmark_harness/exporters/panm_gold_images.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "benchmark_harness/exporters/phenobic_extval.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "benchmark_harness/harness/__main__.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "benchmark_harness/harness/bundle.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "benchmark_harness/harness/paths.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "benchmark_harness/harness/runner.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "benchmark_harness/harness/score.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "benchmark_harness/repro/astir/astir_repro.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "benchmark_harness/repro/celesta/celesta_repro.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "benchmark_harness/repro/celesta/scoring_variants.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "benchmark_harness/repro/overview.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "benchmark_harness/repro/stellar/edges_chunked.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "benchmark_harness/repro/stellar/stellar_repro.py",
+      "directly_linked_to_map": false
+    },
+    {
       "file": "cli.py",
       "directly_linked_to_map": false
     },
@@ -7387,6 +8574,10 @@
     },
     {
       "file": "cycif_utility/run_wholesection_tb_correction.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "data_extraction/IFA_spectral_unmixing.py",
       "directly_linked_to_map": false
     },
     {
@@ -7490,6 +8681,10 @@
       "directly_linked_to_map": false
     },
     {
+      "file": "misc mIHC utility/SS_measure_cell_features.py",
+      "directly_linked_to_map": false
+    },
+    {
       "file": "misc mIHC utility/apply_manual_roi_shifts.py",
       "directly_linked_to_map": false
     },
@@ -7518,6 +8713,10 @@
       "directly_linked_to_map": false
     },
     {
+      "file": "misc mIHC utility/classified_csv_to_triplet.py",
+      "directly_linked_to_map": false
+    },
+    {
       "file": "misc mIHC utility/compare_ah08_nimbus_das.py",
       "directly_linked_to_map": false
     },
@@ -7527,6 +8726,10 @@
     },
     {
       "file": "misc mIHC utility/copy_selected_figures_with_companions.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "misc mIHC utility/expand_panel_convention.py",
       "directly_linked_to_map": false
     },
     {
@@ -7543,6 +8746,10 @@
     },
     {
       "file": "misc mIHC utility/make_registration_overlay_pngs.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "misc mIHC utility/port_columns.py",
       "directly_linked_to_map": false
     },
     {
@@ -7586,7 +8793,15 @@
       "directly_linked_to_map": false
     },
     {
+      "file": "misc mIHC utility/sort_slides_into_folders.py",
+      "directly_linked_to_map": false
+    },
+    {
       "file": "misc mIHC utility/stardist_seg_v0.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "misc mIHC utility/study_checkpoints.py",
       "directly_linked_to_map": false
     },
     {
@@ -7607,6 +8822,10 @@
     },
     {
       "file": "misc mIHC utility/triage_d10_registration.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "misc mIHC utility/triage_segmentation.py",
       "directly_linked_to_map": false
     },
     {
@@ -7746,6 +8965,10 @@
       "directly_linked_to_map": false
     },
     {
+      "file": "tests/test_annotation_heatmap_layers.py",
+      "directly_linked_to_map": false
+    },
+    {
       "file": "tests/test_classifier_cache_cleanup.py",
       "directly_linked_to_map": false
     },
@@ -7850,6 +9073,10 @@
       "directly_linked_to_map": false
     },
     {
+      "file": "tests/test_spectral_flow_ifa.py",
+      "directly_linked_to_map": false
+    },
+    {
       "file": "tests/test_spine.py",
       "directly_linked_to_map": false
     },
@@ -7875,6 +9102,10 @@
     },
     {
       "file": "tests/test_viewer_segmentation_roots.py",
+      "directly_linked_to_map": false
+    },
+    {
+      "file": "tests/test_viewer_threshold_export.py",
       "directly_linked_to_map": false
     },
     {

@@ -28,6 +28,7 @@ class Scenes(Sequence):
         self.records = [r for r in records if split is None or r['meta']['split'] == split]
         self.cfg = cfg
         self.items = []
+        self._small = {}  # record index -> (labels, counts): read once, not per training tile
         for i, record in enumerate(self.records):
             windows = record['meta'].get('windows') if record['meta']['split'] == 'train' and not whole_sources else None
             self.items.extend((i, window) for window in windows) if windows is not None else self.items.append((i, None))
@@ -51,14 +52,15 @@ class Scenes(Sequence):
         record = self.records[record_index]
         folder, meta = record['folder'], record['meta']
         mask = np.load(folder / 'mask.npy', mmap_mode='r')
-        scaled = {name: np.load(folder / f'{name}.npy', mmap_mode='r') for name in record['markers']}
-        labels = pd.read_csv(folder / 'cells.csv')
+        scaled = {name: np.load(record['planes'][name], mmap_mode='r') for name in record['markers']}
+        if record_index not in self._small:
+            self._small[record_index] = (pd.read_csv(folder / 'cells.csv'), np.load(folder / 'counts.npy'))
+        labels, full_counts = self._small[record_index]
         if window is not None:
             y, x, h, w = window
             region = np.s_[y:y+h, x:x+w]
             mask = np.array(mask[region])
             scaled = {name: np.array(plane[region]) for name, plane in scaled.items()}
-            full_counts = np.load(folder / 'counts.npy')
             counts = np.bincount(mask.ravel(), minlength=len(full_counts))
             complete = np.flatnonzero((counts == full_counts) & (counts > 0))
             labels = labels.loc[labels.cell_id.isin(complete)].copy()
@@ -72,6 +74,7 @@ class Scenes(Sequence):
         # Raw markers are read only when rendering preparation previews.
         return dict(scaled=scaled, markers={}, mask=mask, labels=labels, metadata=meta,
                     x=x, channels=channels, targets=targets, weights=weights,
+                    channel_markers=data.channel_markers(scaled, self.cfg['marker_groups']),
                     stats=record['stats'], class_names=self.cfg['class_names'])
 
 
@@ -119,12 +122,17 @@ def cache_manifest(manifest, cfg, directory, log=print, split=None, *, training=
                 raise ValueError(f'{row.scene_id}: some labelled cells never fit wholly in a training tile')
         folder = directory / row.scene_id
         folder.mkdir()
+        planes = {}
         for name, values in scene['scaled'].items():
-            np.save(folder / f'{name}.npy', values)
+            if 'planes_normalized' in meta:  # shared PlaneStore file: referenced, not copied
+                planes[name] = str((path.parent / meta['markers'][name]).resolve())
+            else:
+                np.save(folder / f'{name}.npy', values)
+                planes[name] = str(folder / f'{name}.npy')
         np.save(folder / 'mask.npy', scene['mask'])
         np.save(folder / 'counts.npy', np.bincount(scene['mask'].ravel()))
         scene['labels'].to_csv(folder / 'cells.csv', index=False)
-        record = dict(folder=folder, meta=meta, markers=list(scene['scaled']), stats=scene['stats'], source_json=str(path))
+        record = dict(folder=folder, meta=meta, markers=list(scene['scaled']), planes=planes, stats=scene['stats'], source_json=str(path))
         records.append(record)
         statistics.extend({**s, 'split': row.split} for s in scene['stats'])
         if debug_dir is not None and row.split not in previewed and len(previewed) < cfg.get('debug_scenes', 3):
@@ -152,7 +160,7 @@ def verify_run(directory):
     directory = Path(directory)
     cfg = json.loads((directory / 'config.json').read_text(encoding='utf-8'))
     data.read_manifest(directory / 'manifest.csv')
-    scenes = open_cache(directory / 'normalized_cache', cfg, 'test')
+    scenes = open_cache(cfg.get('normalized_cache') or directory / 'normalized_cache', cfg, 'test')
     model, cfg = infer.load_checkpoint(directory / 'best.pt', cfg['device'])
     confusion = np.zeros((len(cfg['class_names']), len(cfg['class_names'])), np.int64)
     for index in range(len(scenes)):

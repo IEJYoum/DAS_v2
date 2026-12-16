@@ -130,7 +130,8 @@ def discover_bcc(settings, output_dir, seed=7, log=print, *, include_reserved=Fa
     return selected
 
 
-def stage(settings, output_dir, target_um_per_px, training=False, tile_px=256, overlap=64, print_fn=None, namespace=None):
+def stage(settings, output_dir, target_um_per_px, training=False, tile_px=256, overlap=64, print_fn=None, namespace=None,
+          store=None, normalization=None):
     print_fn = print_fn or io.iprint
     if settings['adapter'] == 'manifest':
         manifest = resolve_native_path(settings['manifest'], must_exist=True, kind='file')
@@ -178,7 +179,8 @@ def stage(settings, output_dir, target_um_per_px, training=False, tile_px=256, o
             spec.get('source_um_per_px', settings['source_um_per_px']), target_um_per_px,
             spec.get('resolution_note', settings['resolution_note']),
             split=spec['split'], table=table,
-            label_resolution=active_reader.label_resolution, label_audit=active_reader.label_audit)
+            label_resolution=active_reader.label_resolution, label_audit=active_reader.label_audit,
+            store=store, normalization=normalization)
         meta = json.loads(scene_path.read_text(encoding='utf-8'))
         meta['dataset_role'] = spec.get('dataset_role', 'primary')
         meta.update(dataset_id=namespace or settings.get('id'), original_scene_id=spec['scene_id'],

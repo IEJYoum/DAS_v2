@@ -6,7 +6,8 @@
     "Repeat context selects groups using a repeat column and key strings. Visualization repeats the collected commands within each group and selected category (catlist). Some plot-specific category limits apply.",
     "Script inventory includes files not directly linked to a mapped entry point. These are not classified as unused or unreachable.",
     "Reviewed relationships are editable in annotations.json; generated declarations come from build_map.py. View layout is independent from the truth map.",
-    "Embedding, box/violin and ComBat leaves are method choices within their parent action. The Analysis visualization shortcut is shown once without duplicating its entire subtree; its actual navigation remains in the truth JSON."
+    "Embedding, box/violin and ComBat leaves are method choices within their parent action. The Analysis visualization shortcut is shown once without duplicating its entire subtree; its actual navigation remains in the truth JSON.",
+    "Cell typing view: the CNN tree (train one model, resolve and forward a tree, viewer) and Nimbus are DAS actions; \"CNN cell classification\" is on the Startup menu, the tree and viewer steps are recipe-only. The benchmark harness and the published-method reproductions live in benchmark_harness/, run from their own CLI and conda envs, and do not import DAS; their DAS triplets load like any other."
   ],
   "nodes": [
     {
@@ -198,6 +199,202 @@
       "description": "Inspect marker expression, set thresholds and export study threshold updates",
       "evidence": "reviewed",
       "configures": "home.html"
+    },
+    {
+      "id": "data.classifier_store",
+      "label": "Labelled store (CLASSIFIER_DATA)",
+      "kind": "data",
+      "description": "Converted sources: images, cleaned masks, cell labels, store split files, source-label -> population maps.",
+      "evidence": "reviewed"
+    },
+    {
+      "id": "data.cnn_catalogue",
+      "label": "Model catalogue: manifests + checkpoints",
+      "kind": "data",
+      "description": "One manifest per trained model (CLASSIFIER_PROJECT/models/catalogue): population it splits, outputs, superstain inputs, label projection, provenance, model-alone test metrics.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "CLASSIFIER/tree/catalogue.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "data.tree_run",
+      "label": "Tree run: calls, report, scored tree, debug",
+      "kind": "data",
+      "description": "predictions.csv, report.txt, tree_scored.png (model-alone / in-tree / end-to-end F1), per-model debug images, run_lock.json.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "CLASSIFIER/tree/forward.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "data.cnn_triplet",
+      "label": "DAS triplet of tree calls",
+      "kind": "data",
+      "description": "das_triplet/: obs = discrete calls (predicted_class, predicted_<task>), df = probabilities, scores, mean normalized intensities, dfxy = centroids on the source mask grid.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "CLASSIFIER/tree/forward.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "data.nimbus_scores",
+      "label": "Nimbus positivity columns",
+      "kind": "data",
+      "description": "Per-cell, per-marker Nimbus scores added to the triplet; the live triplet is preserved.",
+      "evidence": "reviewed"
+    },
+    {
+      "id": "data.eval_only",
+      "label": "Evaluation-only data (CLASSIFIER_DATA/eval_only)",
+      "kind": "data",
+      "description": "Pan-M gold FoVs, PhenoBIC external validation and other held-out sets; never used for training.",
+      "evidence": "reviewed"
+    },
+    {
+      "id": "harness.exporters",
+      "label": "exporters: dataset to bundle",
+      "kind": "action",
+      "description": "benchmark_harness/exporters/*.py write a benchmark bundle (bundle.json, scenes, images, labels).",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/exporters/panm_gold.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "data.bundle",
+      "label": "Benchmark bundle (_bundles/<id>)",
+      "kind": "data",
+      "description": "Shared input contract for every method: scenes, images, masks, truth labels (truth never shown to adapters).",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/harness/bundle.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "harness.run",
+      "label": "harness run (outside DAS)",
+      "kind": "hub",
+      "description": "python -m harness run --adapter NAME --bundle ID: each method runs in its own conda env; provenance in run.json. Not a DAS menu entry.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/harness/runner.py",
+        "line": 30
+      }
+    },
+    {
+      "id": "harness.adapter.phenobic",
+      "label": "PhenoBIC adapter",
+      "kind": "action",
+      "description": "Unmodified upstream PhenoBIC, env phenobic-clean.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/adapters/phenobic/run.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "harness.adapter.nimbus",
+      "label": "Nimbus adapter",
+      "kind": "action",
+      "description": "Unmodified upstream Nimbus-Inference, env das-nimbus.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/adapters/nimbus/run.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "harness.adapter.published",
+      "label": "Published-scores adapter",
+      "kind": "action",
+      "description": "Scores the authors' published per-cell predictions as a reference.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/adapters/published_scores/run.py",
+        "line": 1
+      }
+    },
+    {
+      "id": "harness.adapter.cnn",
+      "label": "DAS CNN tree adapter (planned)",
+      "kind": "action",
+      "description": "Not built: the tree would join as an adapter once a cell-type (hierarchy) task family exists in the harness. It would read tree models from the model catalogue.",
+      "evidence": "reviewed",
+      "status": "planned, not built"
+    },
+    {
+      "id": "data.bench_predictions",
+      "label": "predictions.csv + run.json",
+      "kind": "data",
+      "description": "Per-cell scores and calls per method run.",
+      "evidence": "reviewed"
+    },
+    {
+      "id": "harness.score",
+      "label": "harness score / bars / boxes / render",
+      "kind": "action",
+      "description": "One scorer for every method; bar and box plots, per-scene visual debug.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/harness/score.py",
+        "line": 44
+      }
+    },
+    {
+      "id": "data.bench_results",
+      "label": "Benchmark results (benchmarks/results)",
+      "kind": "data",
+      "description": "F1 tables, figures and visual debug per comparison (CLASSIFIER_PROJECT/benchmarks/results).",
+      "evidence": "reviewed"
+    },
+    {
+      "id": "data.published_data",
+      "label": "Authors' published data",
+      "kind": "data",
+      "description": "Each paper's own data and labels (CELESTA, Astir, STELLAR).",
+      "evidence": "reviewed"
+    },
+    {
+      "id": "harness.repro",
+      "label": "Reproductions: CELESTA, Astir, STELLAR",
+      "kind": "action",
+      "description": "benchmark_harness/repro/<method>/: unmodified upstream code on the authors' data; one script per method.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/repro/README.md",
+        "line": 1
+      }
+    },
+    {
+      "id": "data.repro_evidence",
+      "label": "Repro evidence: ours vs paper, figures, DAS triplets",
+      "kind": "data",
+      "description": "benchmarks/repro/<method>/<step>/: summary.txt, metrics, confusion and spatial maps, a DAS triplet. The triplets load in DAS through load prepared data.",
+      "evidence": "reviewed"
+    },
+    {
+      "id": "harness.overview",
+      "label": "repro/overview.py",
+      "kind": "action",
+      "description": "Collects every method's score next to its published value.",
+      "evidence": "reviewed",
+      "source": {
+        "file": "benchmark_harness/repro/overview.py",
+        "line": 74
+      }
+    },
+    {
+      "id": "data.repro_overview",
+      "label": "Reproduction overview figure",
+      "kind": "data",
+      "description": "One F1 per method, ours vs published.",
+      "evidence": "reviewed"
     }
   ],
   "edges": [
@@ -375,6 +572,141 @@
       "target": "viewer.threshold",
       "kind": "navigation",
       "relationship": "viewer capability"
+    },
+    {
+      "source": "data.classifier_store",
+      "target": "home.classifier",
+      "kind": "data"
+    },
+    {
+      "source": "home.classifier",
+      "target": "data.cnn_catalogue",
+      "kind": "data"
+    },
+    {
+      "source": "data.cnn_catalogue",
+      "target": "home.classifier_tree",
+      "kind": "data"
+    },
+    {
+      "source": "home.classifier_tree",
+      "target": "data.tree_run",
+      "kind": "data"
+    },
+    {
+      "source": "home.classifier_tree",
+      "target": "data.cnn_triplet",
+      "kind": "data"
+    },
+    {
+      "source": "data.cnn_triplet",
+      "target": "home.classifier_tree_viewer",
+      "kind": "data"
+    },
+    {
+      "source": "home.classifier_tree_viewer",
+      "target": "data.viewer",
+      "kind": "data"
+    },
+    {
+      "source": "data.cnn_triplet",
+      "target": "home.load_prepared_data",
+      "kind": "data"
+    },
+    {
+      "source": "home.nimbus",
+      "target": "data.nimbus_scores",
+      "kind": "data"
+    },
+    {
+      "source": "data.eval_only",
+      "target": "harness.exporters",
+      "kind": "data"
+    },
+    {
+      "source": "harness.exporters",
+      "target": "data.bundle",
+      "kind": "data"
+    },
+    {
+      "source": "data.bundle",
+      "target": "harness.run",
+      "kind": "data"
+    },
+    {
+      "source": "data.bench_predictions",
+      "target": "harness.score",
+      "kind": "data"
+    },
+    {
+      "source": "harness.score",
+      "target": "data.bench_results",
+      "kind": "data"
+    },
+    {
+      "source": "data.published_data",
+      "target": "harness.repro",
+      "kind": "data"
+    },
+    {
+      "source": "harness.repro",
+      "target": "data.repro_evidence",
+      "kind": "data"
+    },
+    {
+      "source": "data.repro_evidence",
+      "target": "harness.overview",
+      "kind": "data"
+    },
+    {
+      "source": "data.bench_results",
+      "target": "harness.overview",
+      "kind": "data"
+    },
+    {
+      "source": "harness.overview",
+      "target": "data.repro_overview",
+      "kind": "data"
+    },
+    {
+      "source": "harness.run",
+      "target": "harness.adapter.phenobic",
+      "kind": "navigation"
+    },
+    {
+      "source": "harness.run",
+      "target": "harness.adapter.nimbus",
+      "kind": "navigation"
+    },
+    {
+      "source": "harness.run",
+      "target": "harness.adapter.published",
+      "kind": "navigation"
+    },
+    {
+      "source": "harness.run",
+      "target": "harness.adapter.cnn",
+      "kind": "navigation"
+    },
+    {
+      "source": "home.recipes",
+      "target": "home.classifier_tree",
+      "kind": "context"
+    },
+    {
+      "source": "harness.adapter.phenobic",
+      "target": "data.bench_predictions",
+      "kind": "data"
+    },
+    {
+      "source": "harness.adapter.nimbus",
+      "target": "data.bench_predictions",
+      "kind": "data"
+    },
+    {
+      "source": "harness.adapter.published",
+      "target": "data.bench_predictions",
+      "kind": "data"
     }
   ],
   "views": {
@@ -492,6 +824,132 @@
         ]
       },
       "edge_kinds": [
+        "context"
+      ]
+    },
+    "celltyping": {
+      "title": "Cell typing: CNN tree, Nimbus and benchmark harnesses",
+      "positions": {
+        "data.classifier_store": [
+          30,
+          70
+        ],
+        "home.classifier": [
+          330,
+          70
+        ],
+        "data.cnn_catalogue": [
+          630,
+          70
+        ],
+        "home.classifier_tree": [
+          930,
+          70
+        ],
+        "data.tree_run": [
+          930,
+          230
+        ],
+        "data.cnn_triplet": [
+          1230,
+          70
+        ],
+        "home.classifier_tree_viewer": [
+          1530,
+          70
+        ],
+        "data.viewer": [
+          1830,
+          70
+        ],
+        "home.recipes": [
+          630,
+          230
+        ],
+        "home.load_prepared_data": [
+          1530,
+          230
+        ],
+        "home.prepare": [
+          30,
+          400
+        ],
+        "home.nimbus": [
+          330,
+          400
+        ],
+        "data.nimbus_scores": [
+          630,
+          400
+        ],
+        "data.eval_only": [
+          30,
+          700
+        ],
+        "harness.exporters": [
+          330,
+          700
+        ],
+        "data.bundle": [
+          630,
+          700
+        ],
+        "harness.run": [
+          930,
+          700
+        ],
+        "data.bench_predictions": [
+          1530,
+          700
+        ],
+        "harness.score": [
+          1830,
+          700
+        ],
+        "data.bench_results": [
+          2130,
+          700
+        ],
+        "harness.adapter.phenobic": [
+          1230,
+          550
+        ],
+        "harness.adapter.nimbus": [
+          1230,
+          650
+        ],
+        "harness.adapter.published": [
+          1230,
+          750
+        ],
+        "harness.adapter.cnn": [
+          1230,
+          850
+        ],
+        "data.published_data": [
+          30,
+          1010
+        ],
+        "harness.repro": [
+          330,
+          1010
+        ],
+        "data.repro_evidence": [
+          630,
+          1010
+        ],
+        "harness.overview": [
+          2130,
+          1010
+        ],
+        "data.repro_overview": [
+          2130,
+          1160
+        ]
+      },
+      "edge_kinds": [
+        "navigation",
+        "data",
         "context"
       ]
     }

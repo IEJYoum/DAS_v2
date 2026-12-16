@@ -1,0 +1,2481 @@
+{
+  "name": "bcc_gating_review_v0",
+  "description": "BCC liver/lung test ROIs (31 ROIs, 4 slides; split=test of tree run tree_inhouse_v3_bcc_test_20261207_213831_780492). Triplet = her Classified_CSV raw CellProfiler values and gating labels ('class'), built by misc mIHC utility/classified_csv_to_triplet.py, with the CNN tree obs imported through data editing -> import observations -> from prepared data (index <slide_scene>_<ObjectNumber>). Cells absent from Classified_CSV (50,044 small/ungated objects) are not included. Agreement mapping her class -> CNN leaf: CD4 T helper / Treg / CD8 T -> T; B cells -> B; Granulocytes -> NEUTROPHIL; Monocyte -> MONOCYTE; Macrophage -> MACROPHAGE; Immature/Mature DC -> DC; Immune Other -> NOT_MYELOID_NOT_LYMPHOID; PanCK+ -> EPI; aSMA+ and Other Cells -> NOT_IMMUNE_NOT_EPI. Blocks: all cells; then each 'her X, CNN not X' subset; then each 'CNN Y, her not Y' subset; each gets a barplot (colored by her label, sorted by CNN call), boxplot and sorted heatmap. Last: default Maxey matrix typing, saved, ignored for now.",
+  "steps": [
+    {
+      "note": "controler.load_prepared_data: her Classified_CSV values/labels + CNN tree obs (all test cells she classified)",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "All 406,686 cells: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\00_all_cells",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "All cells: boxplot sorted by CNN call, colored by her label (heatmap of all cells runs near the end)",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\00_all_cells",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- Her CD4 T helper cells, CNN not T: reload the full triplet (the picks below shrink it) ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "Her CD4 T helper cells, CNN not T: keep class in ['CD4 T helper cells'], then drop predicted_class in ['T']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "class",
+                "values": [
+                  "CD4 T helper cells"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "predicted_class",
+                "values": [
+                  "T"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Her CD4 T helper cells, CNN not T: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her01_CD4_T_helper_cells_cnn_not_T",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Her CD4 T helper cells, CNN not T: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her01_CD4_T_helper_cells_cnn_not_T",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- Her T-regulatory CD4 cells, CNN not T: reload the full triplet (the picks below shrink it) ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "Her T-regulatory CD4 cells, CNN not T: keep class in ['T-regulatory CD4 cells'], then drop predicted_class in ['T']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "class",
+                "values": [
+                  "T-regulatory CD4 cells"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "predicted_class",
+                "values": [
+                  "T"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Her T-regulatory CD4 cells, CNN not T: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her02_T_regulatory_CD4_cells_cnn_not_T",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Her T-regulatory CD4 cells, CNN not T: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her02_T_regulatory_CD4_cells_cnn_not_T",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- Her CD8 T cells, CNN not T: reload the full triplet (the picks below shrink it) ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "Her CD8 T cells, CNN not T: keep class in ['CD8 T cells'], then drop predicted_class in ['T']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "class",
+                "values": [
+                  "CD8 T cells"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "predicted_class",
+                "values": [
+                  "T"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Her CD8 T cells, CNN not T: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her03_CD8_T_cells_cnn_not_T",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Her CD8 T cells, CNN not T: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her03_CD8_T_cells_cnn_not_T",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- Her B cells, CNN not B: reload the full triplet (the picks below shrink it) ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "Her B cells, CNN not B: keep class in ['B cells'], then drop predicted_class in ['B']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "class",
+                "values": [
+                  "B cells"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "predicted_class",
+                "values": [
+                  "B"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Her B cells, CNN not B: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her04_B_cells_cnn_not_B",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Her B cells, CNN not B: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her04_B_cells_cnn_not_B",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- Her Granulocytes, CNN not NEUTROPHIL: reload the full triplet (the picks below shrink it) ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "Her Granulocytes, CNN not NEUTROPHIL: keep class in ['Granulocytes'], then drop predicted_class in ['NEUTROPHIL']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "class",
+                "values": [
+                  "Granulocytes"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "predicted_class",
+                "values": [
+                  "NEUTROPHIL"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Her Granulocytes, CNN not NEUTROPHIL: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her05_Granulocytes_cnn_not_NEUTROPHIL",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Her Granulocytes, CNN not NEUTROPHIL: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her05_Granulocytes_cnn_not_NEUTROPHIL",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- Her Monocyte, CNN not MONOCYTE: reload the full triplet (the picks below shrink it) ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "Her Monocyte, CNN not MONOCYTE: keep class in ['Monocyte'], then drop predicted_class in ['MONOCYTE']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "class",
+                "values": [
+                  "Monocyte"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "predicted_class",
+                "values": [
+                  "MONOCYTE"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Her Monocyte, CNN not MONOCYTE: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her06_Monocyte_cnn_not_MONOCYTE",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Her Monocyte, CNN not MONOCYTE: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her06_Monocyte_cnn_not_MONOCYTE",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- Her Macrophage, CNN not MACROPHAGE: reload the full triplet (the picks below shrink it) ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "Her Macrophage, CNN not MACROPHAGE: keep class in ['Macrophage'], then drop predicted_class in ['MACROPHAGE']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "class",
+                "values": [
+                  "Macrophage"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "predicted_class",
+                "values": [
+                  "MACROPHAGE"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Her Macrophage, CNN not MACROPHAGE: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her07_Macrophage_cnn_not_MACROPHAGE",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Her Macrophage, CNN not MACROPHAGE: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her07_Macrophage_cnn_not_MACROPHAGE",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- Her Immature DC + Mature DC, CNN not DC: reload the full triplet (the picks below shrink it) ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "Her Immature DC + Mature DC, CNN not DC: keep class in ['Immature DC', 'Mature DC'], then drop predicted_class in ['DC']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "class",
+                "values": [
+                  "Immature DC",
+                  "Mature DC"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "predicted_class",
+                "values": [
+                  "DC"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Her Immature DC + Mature DC, CNN not DC: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her08_Immature_DC_cnn_not_DC",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Her Immature DC + Mature DC, CNN not DC: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her08_Immature_DC_cnn_not_DC",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- Her Immune Other, CNN not NOT_MYELOID_NOT_LYMPHOID: reload the full triplet (the picks below shrink it) ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "Her Immune Other, CNN not NOT_MYELOID_NOT_LYMPHOID: keep class in ['Immune Other'], then drop predicted_class in ['NOT_MYELOID_NOT_LYMPHOID']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "class",
+                "values": [
+                  "Immune Other"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "predicted_class",
+                "values": [
+                  "NOT_MYELOID_NOT_LYMPHOID"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Her Immune Other, CNN not NOT_MYELOID_NOT_LYMPHOID: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her09_Immune_Other_cnn_not_NOT_MYELOID_NOT_LYMPHOID",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Her Immune Other, CNN not NOT_MYELOID_NOT_LYMPHOID: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her09_Immune_Other_cnn_not_NOT_MYELOID_NOT_LYMPHOID",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- Her PanCK+, CNN not EPI: reload the full triplet (the picks below shrink it) ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "Her PanCK+, CNN not EPI: keep class in ['PanCK+'], then drop predicted_class in ['EPI']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "class",
+                "values": [
+                  "PanCK+"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "predicted_class",
+                "values": [
+                  "EPI"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Her PanCK+, CNN not EPI: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her10_PanCK_cnn_not_EPI",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Her PanCK+, CNN not EPI: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her10_PanCK_cnn_not_EPI",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- Her aSMA+, CNN not NOT_IMMUNE_NOT_EPI: reload the full triplet (the picks below shrink it) ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "Her aSMA+, CNN not NOT_IMMUNE_NOT_EPI: keep class in ['aSMA+'], then drop predicted_class in ['NOT_IMMUNE_NOT_EPI']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "class",
+                "values": [
+                  "aSMA+"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "predicted_class",
+                "values": [
+                  "NOT_IMMUNE_NOT_EPI"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Her aSMA+, CNN not NOT_IMMUNE_NOT_EPI: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her11_aSMA_cnn_not_NOT_IMMUNE_NOT_EPI",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Her aSMA+, CNN not NOT_IMMUNE_NOT_EPI: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her11_aSMA_cnn_not_NOT_IMMUNE_NOT_EPI",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- Her Other Cells, CNN not NOT_IMMUNE_NOT_EPI: reload the full triplet (the picks below shrink it) ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "Her Other Cells, CNN not NOT_IMMUNE_NOT_EPI: keep class in ['Other Cells'], then drop predicted_class in ['NOT_IMMUNE_NOT_EPI']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "class",
+                "values": [
+                  "Other Cells"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "predicted_class",
+                "values": [
+                  "NOT_IMMUNE_NOT_EPI"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Her Other Cells, CNN not NOT_IMMUNE_NOT_EPI: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her12_Other_Cells_cnn_not_NOT_IMMUNE_NOT_EPI",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Her Other Cells, CNN not NOT_IMMUNE_NOT_EPI: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\her12_Other_Cells_cnn_not_NOT_IMMUNE_NOT_EPI",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- CNN T, her not CD4 T helper cells / T-regulatory CD4 cells / CD8 T cells: reload the full triplet ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "CNN T, her not CD4 T helper cells / T-regulatory CD4 cells / CD8 T cells: keep predicted_class in ['T'], then drop class in ['CD4 T helper cells', 'T-regulatory CD4 cells', 'CD8 T cells']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "predicted_class",
+                "values": [
+                  "T"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "class",
+                "values": [
+                  "CD4 T helper cells",
+                  "T-regulatory CD4 cells",
+                  "CD8 T cells"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "CNN T, her not CD4 T helper cells / T-regulatory CD4 cells / CD8 T cells: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn01_T_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "CNN T, her not CD4 T helper cells / T-regulatory CD4 cells / CD8 T cells: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn01_T_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- CNN B, her not B cells: reload the full triplet ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "CNN B, her not B cells: keep predicted_class in ['B'], then drop class in ['B cells']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "predicted_class",
+                "values": [
+                  "B"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "class",
+                "values": [
+                  "B cells"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "CNN B, her not B cells: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn02_B_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "CNN B, her not B cells: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn02_B_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- CNN NEUTROPHIL, her not Granulocytes: reload the full triplet ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "CNN NEUTROPHIL, her not Granulocytes: keep predicted_class in ['NEUTROPHIL'], then drop class in ['Granulocytes']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "predicted_class",
+                "values": [
+                  "NEUTROPHIL"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "class",
+                "values": [
+                  "Granulocytes"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "CNN NEUTROPHIL, her not Granulocytes: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn03_NEUTROPHIL_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "CNN NEUTROPHIL, her not Granulocytes: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn03_NEUTROPHIL_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- CNN MONOCYTE, her not Monocyte: reload the full triplet ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "CNN MONOCYTE, her not Monocyte: keep predicted_class in ['MONOCYTE'], then drop class in ['Monocyte']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "predicted_class",
+                "values": [
+                  "MONOCYTE"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "class",
+                "values": [
+                  "Monocyte"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "CNN MONOCYTE, her not Monocyte: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn04_MONOCYTE_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "CNN MONOCYTE, her not Monocyte: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn04_MONOCYTE_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- CNN MACROPHAGE, her not Macrophage: reload the full triplet ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "CNN MACROPHAGE, her not Macrophage: keep predicted_class in ['MACROPHAGE'], then drop class in ['Macrophage']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "predicted_class",
+                "values": [
+                  "MACROPHAGE"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "class",
+                "values": [
+                  "Macrophage"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "CNN MACROPHAGE, her not Macrophage: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn05_MACROPHAGE_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "CNN MACROPHAGE, her not Macrophage: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn05_MACROPHAGE_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- CNN DC, her not Immature DC / Mature DC: reload the full triplet ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "CNN DC, her not Immature DC / Mature DC: keep predicted_class in ['DC'], then drop class in ['Immature DC', 'Mature DC']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "predicted_class",
+                "values": [
+                  "DC"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "class",
+                "values": [
+                  "Immature DC",
+                  "Mature DC"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "CNN DC, her not Immature DC / Mature DC: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn06_DC_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "CNN DC, her not Immature DC / Mature DC: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn06_DC_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- CNN NOT_MYELOID_NOT_LYMPHOID, her not Immune Other: reload the full triplet ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "CNN NOT_MYELOID_NOT_LYMPHOID, her not Immune Other: keep predicted_class in ['NOT_MYELOID_NOT_LYMPHOID'], then drop class in ['Immune Other']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "predicted_class",
+                "values": [
+                  "NOT_MYELOID_NOT_LYMPHOID"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "class",
+                "values": [
+                  "Immune Other"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "CNN NOT_MYELOID_NOT_LYMPHOID, her not Immune Other: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn07_NOT_MYELOID_NOT_LYMPHOID_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "CNN NOT_MYELOID_NOT_LYMPHOID, her not Immune Other: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn07_NOT_MYELOID_NOT_LYMPHOID_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- CNN EPI, her not PanCK+: reload the full triplet ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "CNN EPI, her not PanCK+: keep predicted_class in ['EPI'], then drop class in ['PanCK+']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "predicted_class",
+                "values": [
+                  "EPI"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "class",
+                "values": [
+                  "PanCK+"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "CNN EPI, her not PanCK+: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn08_EPI_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "CNN EPI, her not PanCK+: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn08_EPI_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- CNN NOT_IMMUNE_NOT_EPI, her not aSMA+ / Other Cells: reload the full triplet ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "CNN NOT_IMMUNE_NOT_EPI, her not aSMA+ / Other Cells: keep predicted_class in ['NOT_IMMUNE_NOT_EPI'], then drop class in ['aSMA+', 'Other Cells']",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.pick (exact category values)",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "include",
+                "column": "predicted_class",
+                "values": [
+                  "NOT_IMMUNE_NOT_EPI"
+                ]
+              }
+            },
+            {
+              "note": "IFprocessing7.pick",
+              "do": "ifp.pick",
+              "with": {
+                "mode": "exclude",
+                "column": "class",
+                "values": [
+                  "aSMA+",
+                  "Other Cells"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "CNN NOT_IMMUNE_NOT_EPI, her not aSMA+ / Other Cells: barplot colored by her label, sorted by CNN call",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn09_NOT_IMMUNE_NOT_EPI_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.barplot: x = CNN call (predicted_class), stacks = her label; count and fraction PNGs + .summary.txt",
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "CNN NOT_IMMUNE_NOT_EPI, her not aSMA+ / Other Cells: boxplot + sorted heatmap, sorted by CNN call, colored by her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\cnn09_NOT_IMMUNE_NOT_EPI_her_not",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.boxplot: one panel per marker (24 raw CellProfiler features); x = CNN call, hue = her label",
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "n",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "class"
+            ],
+            "per_row": 6
+          }
+        },
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- All cells: sorted heatmap (406,686 rows; slowest plot, so after the subsets) ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "All cells: sorted heatmap, sorted by CNN call then her label",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\figures\\00_all_cells",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "note": "IFvisualization2.sortedMap: cells sorted by CNN call, then by her label; markers z-scored",
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "--- Matrix type (Maxey) with the default matrices; last so a failure cannot block the plots above ---",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet",
+        "stem": "bcc_test_classified_cnn"
+      }
+    },
+    {
+      "note": "IFprocessing7.maxeyType with default 'maxey matrices' (no channel thresholds, no log); output ignored for now",
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.celltyping",
+          "steps": [
+            {
+              "do": "ifp.maxey",
+              "with": {
+                "compare_thresholds": "n",
+                "log_transform": "n"
+              }
+            }
+          ]
+        },
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "note": "IFprocessing7.save",
+              "do": "ifp.save",
+              "with": {
+                "filename": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\analysis\\bcc_gating_review_v0\\triplet\\bcc_test_classified_cnn_maxey"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

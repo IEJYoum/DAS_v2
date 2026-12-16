@@ -1,0 +1,205 @@
+Claude December pilot notes
+===========================
+Observations about DAS itself (not the BCC gating project) from using DAS as an
+agent. Running log, newest at the bottom of each section. [bug] = wrong behaviour,
+[gap] = missing capability, [doc] = discoverability/description, [idea] = suggestion.
+
+2026-12-11  Pass 1: orientation, BCC gating review recipe draft
+---------------------------------------------------------------
+
+Discoverability
+- [doc] The functionality map (_usage_guides/das_functionality_map) is built for
+  humans in a browser. For an agent, `run_recipe.py --actions` was the faster way
+  in, but it prints one large JSON object per action. I wrote a one-liner to reduce it
+  to "R/- id label". Suggest `--actions --brief`
+  (id, parent, label, replayable), one line each.
+- [doc] Most ifp/ifv action descriptions just repeat the label ("SAM type",
+  "histogram", "threshold sweep"). I had to read the code to learn that:
+    ifp.sam = port of the SS_Autothresh R classification: per-ROI manual thresholds
+      -> <marker>_func +/- obs columns -> GatingConfig rows -> "Subtype: Gating" /
+      "Celltype: Gating" (NL = matched nothing), plus an optional artifact gate.
+    ifv.hist = one figure per df column per category, rolling-mean log2 counts,
+      quantile summary per group.
+    ifv.threshold_sweep = one global threshold axis per df column (not per ROI).
+  One sentence each saying what it consumes and what it writes would have saved
+  most of my code reading.
+- [doc] "Matrix type" (Primary Celltype: Matrix) is ifp.maxey, but the registry
+  label says "Maxey type" and never says "matrix". The name used in conversation
+  and the name in the registry differ.
+- [idea] The provenance chain was good and I could follow it without asking:
+  run folder -> request.json -> labels_csv -> CLASSIFIER_DATA convert_report.txt
+  -> gating config. MODEL_HISTORY.md and MANIFEST.csv notes were the best
+  orientation documents.
+
+Gating / SAM type (analysis/IFprocessing7.py, analysis/cmifAnalysis50.py)
+- [bug] _parse_gate_conditions does not strip whitespace. The real BCC
+  LiverLung_allROI_GatingConfig.csv has a trailing space on the "Immune Other" gate
+  ("..._PANCKn "), which parses to marker "PANCKn" with sign " ". _applyGatingConfig
+  then prints "WARNING: gating marker not found" and skips the whole rule, so every
+  Immune Other cell would silently become NL (34.7k test cells here). Two fixes:
+  strip tokens, and raise (do not warn and skip) when a gate names a marker with no
+  _func column or a sign other than p/n.
+- [bug/doc] The _find_overlapping_gates comment says "only warns - never stops ...
+  later rows win", but _applyGatingConfig raises ValueError on any overlap. The
+  comment is stale; the raising behaviour matches the fail-loud policy.
+- [bug] The artifact gate leaves out only "Cells_func" as the size marker. The BCC
+  thresholds call size "Area", so Area_func counts as a marker toward the artifact
+  fraction. The size-marker name should come from the gating file or be one named
+  constant used by both _applyGatingConfig and _applyArtifactGate.
+- [gap] ifp.sam has side effects outside the project. It writes .lnk shortcuts into
+  <cwd>/resources through PowerShell, which fails with only a warning on Linux. Maxey
+  matrices are also found through <cwd>/resources, so results depend on the
+  directory DAS was launched from, not the active project.
+- [gap] No action expresses a value relative to a per-ROI threshold.
+  applyManualThresholdsCSV(subtract=True) clips negatives to 0, which wipes out the
+  below-threshold distribution you need to judge a gate. ifp.outliers subtracts a
+  single global threshold per marker. The usual first step in judging a gating
+  strategy is pooling ROIs on a scale where 0 = that ROI's gate. I had to plan it as
+  a pre-DAS prep step: log2(value / threshold), then SAM on a zero-threshold CSV.
+- [idea] The threshold sweep summary reports only the range and "highest mid
+  fraction". For gate review, the useful facts are the fraction of each group above
+  the current threshold, and how fast that fraction changes nearby (how many cells sit
+  near the gate).
+
+Data handling
+- [gap] No replayable tabular import. home.prepare -> "format tabular data" is
+  legacy and interactive (replayable:false), so a recipe cannot start from
+  CellProfiler per-ROI CSVs. Every gating analysis on lab output needs an
+  out-of-DAS prep script.
+- [gap] No replayable action to keep or drop df columns. Every ifv plot runs over
+  every df column, so adding helper features (probabilities, CNN-input intensities)
+  multiplies the output. I left them out of the df for that reason.
+- [gap] No generic label-vs-label confusion plot. ifv.cluster_confusion only
+  accepts the Kmeans/GMM/Leiden families. Barplots (categories = one label,
+  bin_columns = the other) work as a stand-in.
+- [gap] No replayable category relabel or merge (data_editing is not replayable),
+  so lab classes cannot be mapped onto tree populations inside a recipe.
+
+Classifier store / tree export (CLASSIFIER)
+- [doc] The store's convert_report names the gating config but not the thresholds
+  file or version that produced the labels. I searched for it and found
+  Liver_Lung_Project/scripts/LiverLungBCC_V4_studythresholds.csv. V4 thresholds +
+  config reproduce the stored class for 99.98% of the 406,686 classified test cells.
+  Worth recording in the converter output.
+- [doc] Tree triplet "unlabelled" merges two different things: "Other Cells"
+  (gated CD45-PANCK-ASMA-, 117,502 test cells) and cells missing from the lab's
+  Classified_CSV entirely (50,044; mostly small objects failing the Area gate, plus
+  any NL cells). A separate value for "not in the label source" would keep them
+  apart.
+- [ok] export.json beside the das_triplet explains each column, including that df
+  intensities are per-ROI percentile-normalized image means, not CellProfiler
+  features. This prevented a wrong comparison.
+
+2026-12-11  Pass 2: Classified_CSV triplet + CNN label import via data editing (DS session)
+-------------------------------------------------------------------------------------------
+
+Data formatting / import (data_extraction/tabular_ingest.py, IFA.py)
+- [bug, serious] "format tabular data" on per-ROI CellProfiler/Sam CSVs gives a
+  triplet that silently mislabels on a later import. The CSVs have no slide_scene
+  column, so the ingest never creates one. INDEX_KEY_PRIORITY picks the R row-number
+  column ("" -> "unnamed: 0") over ObjectNumber, and duplicates are fixed with a
+  filename prefix, giving "LiverLungBCCNuclei_001749ROI01_<row number>". Then data
+  editing -> import observations -> from prepared data (combineObs) finds no direct
+  match and _prefix_strip_align strips the prefix to "001749ROI01_<row number>",
+  which matches CNN indexes "001749ROI01_<mask label>" by count. The row number is
+  not the mask label (row 1 = ObjectNumber 2 here), so every imported label lands on
+  the wrong cell. Fixes: the ingest should add slide_scene from the filename
+  (importSamClasses already has _sam_scene_from_filename) and prefer ObjectNumber
+  over row numbers. _prefix_strip_align should report what it stripped and how many
+  rows matched, and refuse a match it cannot vouch for. I bypassed this with
+  misc mIHC utility/classified_csv_to_triplet.py (index <slide_scene>_<ObjectNumber>).
+- [doc] combineObs prints no matched-row count; it goes only to the _new_das_meta
+  sink. The import succeeded here (406,686/406,686), but I had to verify it outside DAS.
+- [doc] The legacy navigator accepts a typed absolute path ("access which number?").
+  Nothing says so; I found it in the code.
+- [bug] A bad path typed into that navigator raises out of the whole data-editing
+  menu back to Main Menu ("Legacy loadingMenu failed: [WinError 3]"), instead of
+  re-prompting.
+- [ok] importSamClasses ("from Sam classes") is careful: it keys on slide_scene +
+  index integer, lists every mismatch, and asks before continuing. It is the model
+  the generic import should follow.
+
+DS sessions (ds.py)
+- [bug/doc] The first session printed "Using recent GUI project:
+  C:/Users/youm/Desktop/OHSU_CHOP_BRAF_vs_fusion/das_triplet" despite --data-folder.
+  The DS session also wrote project_config.txt and session_logs/ into the data
+  folder and changed the GUI's recent project. Launch arguments should win, and
+  side-effect writes should be listed in the session start events.
+- [doc] ds_usage_guide_v2 says startup offers "2 : use: <stem>"; the live menu
+  offers "3 : load most recent save [<stem>]".
+- [idea] The guide lists a reply helper as future work. I wrote one (scratchpad
+  ds_step.py: append reply with the latest prompt_id, wait for the next prompt or a
+  status change, print new output). About 30 lines; worth shipping so agents don't
+  hand-roll JSONL. Watch Git Bash: it rewrites "\server" arguments to "\server"
+  unless MSYS_NO_PATHCONV=1. The guide's Windows notes could say so.
+
+Recipes
+- [added] Steps may carry an optional "note" string (support/recipe_v0.py check
+  only; runtime never reads it). JSON has no comments, and the user wants recipes
+  annotated in place. Documented in recipe_agent_quickstart_v0.txt.
+- [gap] Per-subset analyses ("her X and CNN not X", 21 subsets) need one
+  load -> pick -> plot block each, because picks shrink the live data and there is no
+  restore. Each block re-reads a 280 MB triplet from the share (~30 s). An action to
+  restore the last loaded triplet, or picks that hold only for the enclosing block,
+  would remove 20 reloads. I generated the 91-step recipe with a throwaway script.
+  Not having variables is a reasonable framework choice, but the repetition is real.
+
+Visualization
+- [bug] Category colors come from position in the sorted unique values of the
+  current data (barplot: colorDict[c] = allc.colors[i]). The same label therefore
+  gets different colors in different subsets, so figures from one recipe can't be
+  compared by color. The yes/no/nan special colors just above that line are always
+  overwritten (dead code).
+
+Gating (status)
+- [fixed] _parse_gate_conditions strips tokens and raises on a token that is not
+  <marker>p/<marker>n. _applyGatingConfig raises when a gate names a marker with no
+  _func column, instead of warning and skipping the rule.
+
+Classifier tree export (CLASSIFIER/tree/forward.py)
+- [idea] write_das_triplet stores per-cell means of the normalized planes only. The
+  raw (resampled working-grid) planes are already in memory at both call sites
+  (forward and rewrite_triplet), and only CLASSIFIER/test_tree.py reads those
+  columns. Writing raw means as <marker>_Cell_Intensity_Average and the CNN input as
+  a separate, clearly named column is a small change. Exception: stores that keep
+  only normalized planes (normalize_scene returns {} for raw) cannot supply raw
+  values, and export.json must say so.
+
+2026-12-11  Pass 3: reading the bcc_gating_review_v0 outputs (88 PNGs, 66 summaries)
+------------------------------------------------------------------------------------
+- [ok] Barplot summaries give the full count and fraction cross-tab (bin_lines).
+  The whole confusion matrix can be read from text; no image reading needed.
+- [gap] Boxplot summaries have no per-group statistics. "largest_median_spreads"
+  lists 8 pairs, ranked with no minimum group size, so they are dominated by
+  groups of n=1-2 (e.g. "NEUTROPHIL | T-regulatory CD4 cells (0.743, n=1)").
+  Per-group median/IQR per marker, with a minimum n, would make them usable. Until
+  then the PNG has to be read by eye; it is legible at 24 panels.
+- [gap] annotation_sorted (sortedMap) writes no summary at all, only a manifest line
+  "Figure saved". A per-block (layer group) mean z-score per marker would be the
+  natural companion.
+- [gap] Boxplots and heatmaps cannot show a reference threshold. With per-ROI
+  thresholds, raw values pooled across ROIs cannot be compared to a gate in any
+  existing plot.
+
+2026-12-12  Pass 4: v1 inputs (DS imports) and recipe
+-----------------------------------------------------
+- [gap] Data-editing imports (import biomarkers, import observations, drop/include
+  columns) are not replayable, so the workflow is split into a manual DS session
+  that builds the triplets and a recipe that plots them. The user expected one
+  recipe. The DS part ran: load -> import 22 columns -> keep "_log2gate" ->
+  save -> import 13 of 28 CNN df columns -> save. Porting impB/combineObs/inclCols
+  as named actions (source path + explicit column list) would let one recipe do it.
+- [doc] impB asks "import <col>? (y)" once per source column (28 prompts here);
+  there is no way to supply a list. inclCols asks once each for df, obs and dfxy.
+- [bug] impB sets df[col] = "" before filling matched rows, so any unmatched row
+  leaves a string blank in a numeric column (object dtype). All rows matched here.
+- [bug] ds.py --stem is not what "load most recent save" uses: startup offered the
+  newest triplet in the folder (one I had just written), not the --stem passed.
+- [bug] Side-effect files in the data folder from the v0 recipe: every ifp.pick
+  wrote a subset_0NN folder (21 of them, each holding project_config.txt +
+  temp/), and Maxey wrote "below threshold key1.csv" and "dm mask.csv". ifp.save
+  inside home.analysis with repeat "all data" appended the group name to the
+  filename ("bcc_test_classified_cnn_maxey_all data_df.csv", with a space).
+- [ok] showUmap clears DONE per repeat group, so repeat_column = predicted_class
+  gives one UMAP per group, colored by every category. No subsampling: the largest
+  group here is ~124k cells.
