@@ -1,6 +1,7 @@
 (function(root){
   'use strict';
   const V=root.DASV,C=V.contracts;
+  const layers=highlight=>highlight?(Array.isArray(highlight)?highlight:[highlight]):[];
   function create(context,scenes,built,getState,getRecords,initial,baseURL,getSelection){
     const renderer=V.render.create(context,scenes,baseURL),captures=new Map(),previews=new Map();
     if(initial!==null){C.fields(initial,['panels','columns'],'saved view');if(!Array.isArray(initial.panels)||!Number.isInteger(initial.columns)||initial.columns<1||initial.columns>8) throw new Error('invalid saved view');}
@@ -34,8 +35,8 @@
           if(panel.overlay.colors?.some(entry=>typeof entry.value!==(source.value_type==='text'?'string':'boolean')))throw new Error('palette value type differs from overlay column');
           dependencies.push({column:source.column,revision:source.revision});
         }
-        if(panel.highlight){
-          const pin=getSelection(panel.highlight.selection);
+        for(const layer of layers(panel.highlight)){
+          const pin=getSelection(layer.selection);
           if(!pin.scope.includes(panel.scene))throw new Error('highlight selection does not include this scene');
           dependencies.push({selection:pin.id,obs:pin.obs});
         }
@@ -67,13 +68,12 @@
           }
         }
         const ids=context.scenes[panel.scene],labels=scenes[panel.scene].labels;
-        let highlight=[];
-        if(panel.highlight){
-          const selected=new Set(getSelection(panel.highlight.selection).obs);
+        const highlights=layers(panel.highlight).map(layer=>{
+          const selected=new Set(getSelection(layer.selection).obs);
           if(!Array.isArray(labels)||labels.length!==ids.length)throw new Error('scene label mapping differs from loaded cells');
-          highlight=ids.flatMap((id,i)=>selected.has(id)?[{label:labels[i],color:panel.highlight.color}]:[]);
-        }
-        outputs.set(panel.id,{...await renderer.renderPanel(panel,styles,highlight),spec:panel});
+          return ids.flatMap((id,i)=>selected.has(id)?[{label:labels[i],color:layer.color}]:[]);
+        });
+        outputs.set(panel.id,{...await renderer.renderPanel(panel,styles,highlights),spec:panel});
       }
       const definition={panels:normalized.panels,columns:normalized.columns};
       const token=await V.files.hash(JSON.stringify({renderer:2,dataset:context.dataset,cell_index_rev:context.cell_index_rev,view:definition,

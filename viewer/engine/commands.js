@@ -35,6 +35,7 @@
       case 'undo': return pick('record', 'status');
       case 'view.set': case 'view.refresh': case 'view.clear':
         return {token: r.token || null, panels: (r.panels || []).map(p => ({panel: p.panel, scene: p.scene, region: p.region, cells: p.cells, highlighted: p.highlighted,
+          ...(Array.isArray(p.highlight) ? {highlights: p.highlights.map(h => h.highlighted)} : {}),
           legend: (p.legend || []).map(e => ({value: e.value, count: e.count}))}))};
       case 'view.capture': return {...pick('capture', 'token', 'size'), ...(typeof r.path === 'string' ? {sha256: r.path.split(/[\\/]/).pop().replace(/\.png$/, '')} : {})};
       default: return null;
@@ -296,7 +297,7 @@
     });
     api.command('columns.histogram',{
       args:['column','scope','bins','threshold'],required:['column','scope'],
-      schema:{column:'numeric column ID or exact alias',scope:'distinct scenes or all',bins:'1-128, default 32',threshold:'optional finite threshold; count values >= threshold'},
+      schema:{column:'numeric column ID or exact alias',scope:'distinct scenes or all',bins:'1-512, default 32',threshold:'optional finite threshold; count values >= threshold'},
       example:{column:'Signal',scope:[firstScene],bins:32},help:'Read bounded numeric histogram/counts in measurement units, not normalized display-image units.',
       validate:async a=>{const source=V.query.resolve(state().columns,a.column),scope=V.query.scope(rows,a.scope);await built.ensure([source],scope.scenes);return V.query.histogram(rows,source,a,built.value);},
       preview:r=>r,run:r=>r
@@ -376,13 +377,13 @@
       run:r => ({...stageEdit(r.record),selection:r.selection})
     });
     api.command('columns.scatter',{
-      args:['scene','x','y','log','limit','bins'],required:['scene','x','y'],
-      schema:{scene:'one exact slide_scene',x:'numeric X column',y:'numeric context column',log:'optional ln(1000*x+1), default false',limit:'1-10000 sampled points, default 6000',bins:'8-128, default 48'},
+      args:['scene','x','y','log','limit','bins','density_bins'],required:['scene','x','y'],
+      schema:{scene:'one exact slide_scene',x:'numeric X column',y:'numeric context column',log:'optional ln(1000*x+1), default false',limit:'1-10000 sampled points, default 6000',bins:'X histogram, 8-512, default 48',density_bins:'scatter density grid per axis, 8-128, default 48'},
       example:{scene:firstScene,x:'Signal',y:'Signal'},help:'Joined numeric scatter sample, full X histogram and 75th-percentile default threshold in measurement units.',
       validate:async a=>{
         if(!C.own(context.scenes,a.scene))throw new Error('unknown scatter scene');
-        const log=C.own(a,'log')?a.log:false,limit=C.own(a,'limit')?a.limit:6000,bins=C.own(a,'bins')?a.bins:48;
-        if(typeof log!=='boolean'||!Number.isInteger(limit)||limit<1||limit>10000||!Number.isInteger(bins)||bins<8||bins>128)throw new Error('invalid scatter options');
+        const log=C.own(a,'log')?a.log:false,limit=C.own(a,'limit')?a.limit:6000,bins=C.own(a,'bins')?a.bins:48,grid=C.own(a,'density_bins')?a.density_bins:48;
+        if(typeof log!=='boolean'||!Number.isInteger(limit)||limit<1||limit>10000||!Number.isInteger(bins)||bins<8||bins>512||!Number.isInteger(grid)||grid<8||grid>128)throw new Error('invalid scatter options');
         const sources=state().columns,x=V.query.resolve(sources,a.x),y=V.query.resolve(sources,a.y);
         if(x.value_type!=='number'||y.value_type!=='number')throw new Error('scatter needs numeric measurements');await built.ensure([x,y],[a.scene]);
         const pairs=[],xs=[];for(const obs of context.scenes[a.scene]){
@@ -394,13 +395,13 @@
         const shownX=xs.filter(v=>!log||v>=0).map(v=>log?Math.log1p(1000*v):v);
         for(const x of shownX){xmin=Math.min(xmin,x);xmax=Math.max(xmax,x);}
         for(const p of pairs){ymin=Math.min(ymin,p.y);ymax=Math.max(ymax,p.y);}
-        const counts=new Array(bins).fill(0),density=new Array(bins*bins).fill(0);
-        const bin=(value,min,max)=>max===min?0:Math.max(0,Math.min(bins-1,Math.floor((value-min)/(max-min)*bins)));
-        for(const x of shownX)counts[bin(x,xmin,xmax)]++;
-        for(const p of pairs)density[bin(p.y,ymin,ymax)*bins+bin(p.x,xmin,xmax)]++;
+        const counts=new Array(bins).fill(0),density=new Array(grid*grid).fill(0);
+        const bin=(value,min,max,n)=>max===min?0:Math.max(0,Math.min(n-1,Math.floor((value-min)/(max-min)*n)));
+        for(const x of shownX)counts[bin(x,xmin,xmax,bins)]++;
+        for(const p of pairs)density[bin(p.y,ymin,ymax,grid)*grid+bin(p.x,xmin,xmax,grid)]++;
         const points=pairs.length>limit?Array.from({length:limit},(_,i)=>pairs[Math.floor(i*pairs.length/limit)]):pairs;
         return {scene:a.scene,x:{column:x.column,name:x.name,revision:x.revision},y:{column:y.column,name:y.name,revision:y.revision},log,
-          total:context.scenes[a.scene].length,paired:pairs.length,histogram_total:shownX.length,points,bins,counts,density,
+          total:context.scenes[a.scene].length,paired:pairs.length,histogram_total:shownX.length,points,bins,counts,density_bins:grid,density,
           bounds:shownX.length?[xmin,xmax,pairs.length?ymin:0,pairs.length?ymax:1]:null,default_threshold:xs.length?Math.round(xs[Math.min(xs.length-1,Math.floor(xs.length*.75))]*1000)/1000:null};
       },preview:r=>r,run:r=>r
     });

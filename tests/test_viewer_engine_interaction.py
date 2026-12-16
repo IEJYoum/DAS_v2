@@ -68,21 +68,21 @@ class InteractionTests(unittest.TestCase):
    const figure=$('panels').children[0],other=$('panels').children[1],untouched=other.querySelector('canvas');
    let canvas=figure.querySelector('canvas'),viewport=figure.querySelector('.viewport'),rect=canvas.getBoundingClientRect();
    const original=DASV_SESSION.read().view.panels[0].region.slice(),count=DASV_SESSION.snapshot().history.filter(e=>e.name==='view.set').length;
-   const wheel=()=>viewport.dispatchEvent(new WheelEvent('wheel',{deltaY:-1,clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2,bubbles:true,cancelable:true}));
+   const step=Math.exp(-100*.002),wheel=()=>viewport.dispatchEvent(new WheelEvent('wheel',{deltaY:-100,clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2,bubbles:true,cancelable:true}));
    wheel();wheel();wheel();
    check(DASV_SESSION.read().view.previewing&&canvas.parentElement.style.transform!=='','Wheel did not preview immediately');
    check(DASV_SESSION.snapshot().history.filter(e=>e.name==='view.set').length===count,'Wheel events caused immediate full renders');
    check(!(await DASV_SESSION.do('view.capture',{panel:'all'},{operation:'during-preview'})).ok,'Agent captured unsettled UI');
    await wait(()=>!DASV_SESSION.read().view.previewing&&!$('apply').disabled);
    let state=DASV_SESSION.read().view;
-   check(Math.abs(state.panels[0].region[2]-original[2]*.7**3)<1e-9,'Wheel burst lost camera updates');
+   check(Math.abs(state.panels[0].region[2]-original[2]*step**3)<1e-9,'Wheel burst lost camera updates');
    check(DASV_SESSION.snapshot().history.filter(e=>e.name==='view.set').length===count+1,'Wheel burst was not coalesced');
    check($('panels').children[0]===figure&&$('panels').children[1]===other&&other.querySelector('canvas')===untouched,'Gesture rebuilt unaffected DOM/canvas');
    const otherRect=untouched.getBoundingClientRect(),otherWidth=state.panels[1].region[2];wheel();
-   other.querySelector('.viewport').dispatchEvent(new WheelEvent('wheel',{deltaY:-1,clientX:otherRect.left+otherRect.width/2,clientY:otherRect.top+otherRect.height/2,bubbles:true,cancelable:true}));
+   other.querySelector('.viewport').dispatchEvent(new WheelEvent('wheel',{deltaY:-100,clientX:otherRect.left+otherRect.width/2,clientY:otherRect.top+otherRect.height/2,bubbles:true,cancelable:true}));
    check(Object.keys(DASV_SESSION.read().view.preview_regions).length===2,'Moving across panels dropped one pending gesture');
    await wait(()=>!DASV_SESSION.read().view.previewing&&!$('apply').disabled);state=DASV_SESSION.read().view;
-   check(Math.abs(state.panels[1].region[2]-otherWidth*.7)<1e-9,'Second panel gesture was not committed');
+   check(Math.abs(state.panels[1].region[2]-otherWidth*step)<1e-9,'Second panel gesture was not committed');
    canvas=figure.querySelector('canvas');rect=canvas.getBoundingClientRect();const before=state.panels[0],camera=DASV.render.camera(before.region,before.size),x=rect.left+rect.width/2,y=rect.top+rect.height/2;
    viewport.dispatchEvent(new PointerEvent('pointerdown',{clientX:x,clientY:y,button:0,pointerId:7,bubbles:true}));
    viewport.dispatchEvent(new PointerEvent('pointermove',{clientX:x+20,clientY:y+10,button:0,pointerId:7,bubbles:true}));
@@ -90,7 +90,9 @@ class InteractionTests(unittest.TestCase):
    viewport.dispatchEvent(new PointerEvent('pointerup',{clientX:x+20,clientY:y+10,button:0,pointerId:7,bubbles:true}));
    await wait(()=>!DASV_SESSION.read().view.previewing&&!$('apply').disabled);
    state=DASV_SESSION.read().view;
-   check(Math.abs(state.panels[0].region[0]-(before.region[0]-20*canvas.width/rect.width/camera.scale))<1e-8,'Drag changed native coordinate mapping');
+   // UI pans are clamped so the image stays on screen.
+   const W=DASV_BUNDLE.scenes[before.scene].size[0],dragged=Math.min(Math.max(before.region[0]-20*canvas.width/rect.width/camera.scale,0),W-before.region[2]);
+   check(Math.abs(state.panels[0].region[0]-dragged)<1e-8,'Drag changed native coordinate mapping');
    figure.querySelector('figcaption button').click();await wait(()=>!$('apply').disabled);
    canvas=figure.querySelector('canvas');viewport=figure.querySelector('.viewport');rect=canvas.getBoundingClientRect();wheel();
    await click('draw');check(!DASV_SESSION.read().view.previewing,'ROI drawing started before camera settled');

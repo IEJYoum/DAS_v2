@@ -78,6 +78,28 @@ class RoiTests(unittest.TestCase):
 """)
             self.assertTrue(result['passed'])
 
+    def test_highlight_layers_combine_fill_and_separate_outlines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle,_=fixture(Path(tmp))
+            result=self.probe({'bundle':bundle['index'],'root':(Path(bundle['out'])/'index.json').as_uri(),'panel':panel()}, """
+ const engine=DASV.createSession(INPUT.bundle.context,{columns:INPUT.bundle.columns,scenes:INPUT.bundle.scenes,columnRoot:INPUT.root});
+ check((await engine.do('cells.select',{scope:['A'],predicate:[{column:'predicted_class',op:'eq',value:'EPI'}]},{operation:'pick'})).ok,'pick');
+ check((await engine.do('cells.select',{scope:['A'],predicate:'all'},{operation:'every'})).ok,'every');
+ const layers=[{selection:'pick',color:'#ffff00',opacity:1},{selection:'every',color:'#ffffff',opacity:1,style:'outline'}];
+ const view=await engine.do('view.set',{panels:[{...INPUT.panel,highlight:layers}],columns:1},{operation:'view'});check(view.ok,view.error);
+ const meta=view.result.panels[0];check(meta.highlighted===3&&DASV.contracts.equal(meta.highlights.map(h=>h.highlighted),[1,3]),'Layer counts wrong: '+JSON.stringify(meta.highlights));
+ const ctx=engine.canvas('main').getContext('2d'),at=(x,y)=>Array.from(ctx.getImageData(x,y,1,1).data);
+ // 4x4 mask at 10 px per native pixel, offset 10: A_1 fills [10,30)^2; A_3 (x 10-30, y 40-50) touches A_2 (x 30-50, y 30-50).
+ check(DASV.contracts.equal(at(15,15),[255,255,0,255]),'Fill layer missing inside the outline');
+ check(DASV.contracts.equal(at(10,15),[255,255,255,255])&&DASV.contracts.equal(at(29,20),[255,255,255,255]),'Outline missing at mask edges');
+ check(DASV.contracts.equal(at(29,45),[255,255,255,255])&&DASV.contracts.equal(at(30,45),[255,255,255,255]),'Touching cells merged into one outline');
+ check(DASV.contracts.equal(at(40,40),[0,255,0,255]),'Outline painted a cell interior');
+ const legacy=await engine.do('view.set',{panels:[{...INPUT.panel,highlight:layers[0]}],columns:1},{operation:'legacy'});check(legacy.ok&&legacy.result.panels[0].highlighted===1&&legacy.result.panels[0].highlights.length===1,'Single highlight object changed meaning');
+ for(const bad of [[],[{...layers[0],style:'glow'}],Array(17).fill(layers[0])])check(!(await engine.do('view.set',{panels:[{...INPUT.panel,highlight:bad}],columns:1},{operation:crypto.randomUUID()})).ok,'Invalid highlight layers accepted');
+ output.textContent=JSON.stringify({passed:true});
+""")
+            self.assertTrue(result['passed'],result)
+
     def test_human_roi_clicks_include_css_border_preview_and_label(self):
         with tempfile.TemporaryDirectory() as tmp:
             bundle,_=fixture(Path(tmp));root=Path(bundle['out'])

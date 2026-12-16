@@ -143,7 +143,9 @@ Both writers share the same file layout; neither save/import alters DAS obs.
 
 view.set {panels:[{id,scene,region:"full"|[x,y,w,h],size:[w,h],slots:[{channel,color,gain}],
   overlay:null|{column,opacity,revision?,colors?:[{value,color}]},
-  highlight?:null|{selection,color,opacity}}],columns:1}
+  highlight?:null|LAYER|[LAYER,...up to 16]}],columns:1}
+  LAYER={selection,color,opacity,style?:"fill"|"outline"}; outlines are a 2 output px band inside
+  each cell's mask edge. meta.highlighted counts distinct cells; meta.highlights counts per layer.
 view.refresh follows the selected annotation branch; an ambiguous fork fails rather
 than selecting another. view.capture {panel:"all"|id,token?:exact_render_token} uses
 the same canvases as the human page. Captures are native-region/LOD/revision aware.

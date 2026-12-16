@@ -1,0 +1,62 @@
+Viewer parity / QOL pass (Claude, 2026-12-16)
+=============================================
+Branch claude/viewer-parity, from Codex's 6fdf0e9. Status: implemented as below. Old-viewer behaviour the parity
+contract (_planning/viewer_app_parity_v0.txt) already asked for, plus one engine change
+that agents need as much as humans.
+
+Rule for every item: anything that changes the picture goes through view.set (or another
+public command), so transcripts, replays and captures show exactly what the human saw.
+UI-only clamps never constrain agent requests.
+
+1. Highlight layers (engine)
+   - panel.highlight accepts one layer or an array of up to 16:
+       {selection, color, opacity, style?: "fill" | "outline"}; style defaults to fill,
+       so existing requests, transcripts and tests keep their meaning.
+   - outline = a 2 output px band inside each cell's mask edge, computed in screen
+     space, so touching cells keep separate outlines at any zoom.
+   - meta.highlighted stays the total count; meta.highlights lists the count per layer.
+   - Main subset overlay = one white outline layer, while the existing multi-colour
+     fill overlay stays independent: a filled category and a white-outlined label from
+     another category show together.
+
+2. Main viewer
+   - Repair Subset Value. h.run restores every control's pre-action disabled state,
+     so the value select stayed disabled once a category was picked. The select is no
+     longer disabled; with no category it simply offers All.
+   - Group/Value picks scenes and limits the fill overlay; Subset Category/Value draws
+     white outlines of group ∩ subset cells (old default). Fill overlay defaults to None.
+   - The ROI launch keeps editable = group ∩ subset (a whole TLS, or only B cells in
+     it). The ROI editor outlines the editable cells in white when the launch was
+     restricted.
+   - A "Hide figures" toggle. "Save Annotations" is removed from the main page (it
+     edits nothing; ROI/Thresh have their own save).
+
+3. Zoom (every app)
+   - Mouse wheel zooms in proportion to deltaY, not a fixed 0.7x per event; zoom-out is
+     capped at the whole image; panning keeps the image on screen.
+   - Zoom bar: -, Fit, +, and a zoom label (100% = whole scene). In the main viewer
+     the buttons act on every panel, plus "Match zoom" (copy the last-touched panel's
+     zoom to all, each kept centred on its own view).
+   - All of these issue one view.set.
+
+4. Threshold editor
+   - Plots get their own column beside the image (below it on narrow windows).
+   - Histogram: 256 fine bins drawn as a line (old look). Scatter: the old blue->red
+     log-density colouring with a legend. The engine histogram/scatter bin cap rises to
+     512; scatter density gets its own density_bins (default 48), so the result size
+     stays small.
+   - Preview draws positive cells as green outlines (old), so the stain stays visible.
+   - Saved-threshold table: per marker, a show checkbox and a colour picker. Checked
+     markers draw as outline layers of cells above that marker's saved cutoff in this
+     scene.
+
+Deferred: slide-position (TMA) grid; full figure filters; thresholds remembered across
+browser sessions.
+
+Tests: tests/test_viewer_engine_roi.py (layers: fill + outline pixels, touching cells,
+legacy single object, invalid layers); tests/test_viewer_engine_apps.py (main subset
+outlines + fill together, zoom in/match/out-to-whole-image, subset-restricted ROI launch,
+threshold saved-outline toggle). The interaction test now expects the proportional wheel
+step and clamped panning. Viewer suite: 124/125; the one failure is the pre-existing
+3.9 write_text(newline=) in test_viewer_engine_columns.py:45.
+Checked visually on the BCC three-scene viewer (scratch page with <base>; viewer untouched).

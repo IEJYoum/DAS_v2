@@ -13,6 +13,8 @@
     if(typeof value!=='string'||!/^#[0-9a-fA-F]{6}$/.test(value)) throw new Error('color must be #RRGGBB');
     return [1,3,5].map(i=>parseInt(value.slice(i,i+2),16));
   }
+  // A panel highlight is one layer or a list of layers; a bare object keeps older requests valid.
+  const layersOf=highlight=>highlight===null||highlight===undefined?[]:Array.isArray(highlight)?highlight:[highlight];
   function create(context,scenes,baseURL=document.baseURI){
     const pyramids=new Map(),tiles=new Map(),geometries=new Map(),bases=new Map();
     let basePixels=0,baseBuilds=0,baseHits=0;
@@ -77,8 +79,12 @@
         if(!Number.isFinite(panel.overlay.opacity)||panel.overlay.opacity<0||panel.overlay.opacity>1) throw new Error('invalid overlay opacity');
       }
       if(C.own(panel,'highlight')&&panel.highlight!==null){
-        C.fields(panel.highlight,['selection','color','opacity'],'highlight');C.text(panel.highlight.selection,'selection',true);color(panel.highlight.color);
-        if(!Number.isFinite(panel.highlight.opacity)||panel.highlight.opacity<0||panel.highlight.opacity>1)throw new Error('invalid highlight opacity');
+        const layers=layersOf(panel.highlight);if(!layers.length||layers.length>16)throw new Error('highlight needs 1-16 layers');
+        for(const layer of layers){
+          C.fields(layer,['selection','color','opacity',...(C.own(layer,'style')?['style']:[])],'highlight');C.text(layer.selection,'selection',true);color(layer.color);
+          if(!Number.isFinite(layer.opacity)||layer.opacity<0||layer.opacity>1)throw new Error('invalid highlight opacity');
+          if(C.own(layer,'style')&&!['fill','outline'].includes(layer.style))throw new Error('highlight style must be fill or outline');
+        }
       }
       return {...structuredClone(panel),region:region.slice()};
     }
@@ -121,7 +127,7 @@
       while(basePixels>16777216||bases.size>64){const oldest=bases.keys().next().value;basePixels-=bases.get(oldest).pixels;bases.delete(oldest);}
       return entry;
     }
-    async function renderPanel(panel,styles,highlight=[]){
+    async function renderPanel(panel,styles,highlights=[]){
       const spec=validate(panel),scene=scenes[spec.scene],transform=camera(spec.region,spec.size),base=await composite(spec);
       const canvas=document.createElement('canvas');[canvas.width,canvas.height]=spec.size;
       const target=canvas.getContext('2d');target.drawImage(base.canvas,0,0);
@@ -141,8 +147,41 @@
         }
         target.restore();
       }
+      // Outlines are found in output pixels: each visible cell is rasterized with its own ID and edge
+      // pixels are those within 2 px of a differently labelled pixel, so touching cells stay separate.
+      async function outline(cells,hex,opacity,onVisible){
+        const mask=await geometry(spec.scene),[W,H]=spec.size,ids=new Int32Array(W*H),[x,y,w,h]=spec.region,s=transform.scale;
+        const [ax,ay]=transform.toScreen(x,y),[bx,by]=transform.toScreen(x+w,y+h);
+        const X0=Math.max(0,Math.floor(ax)),Y0=Math.max(0,Math.floor(ay)),X1=Math.min(W,Math.ceil(bx)),Y1=Math.min(H,Math.ceil(by));
+        const span=(a,b,offset,lo,hi)=>{const start=Math.floor(a*s+offset);return [Math.max(lo,start),Math.min(hi,Math.max(start+1,Math.floor(b*s+offset)))];};
+        cells.forEach((style,k)=>{
+          const cell=V.geometry.cell(mask,style.label),runs=cell.runs,b=cell.bounds;
+          if(b[2]<=x||b[0]>=x+w||b[3]<=y||b[1]>=y+h)return;
+          let counted=false;
+          for(let i=0;i<runs.length;i+=3){
+            if(!(runs[i]+1>y&&runs[i]<y+h&&runs[i+2]>x&&runs[i+1]<x+w))continue;
+            if(!counted){counted=true;onVisible(style);}
+            const [y0,y1]=span(runs[i],runs[i]+1,transform.y,Y0,Y1),[x0,x1]=span(runs[i+1],runs[i+2],transform.x,X0,X1);
+            if(x1>x0)for(let py=y0;py<y1;py++)ids.fill(k+1,py*W+x0,py*W+x1);
+          }
+        });
+        const layer=document.createElement('canvas');layer.width=W;layer.height=H;
+        const ctx=layer.getContext('2d'),image=ctx.createImageData(W,H),rgb=color(hex);
+        for(let py=Y0;py<Y1;py++)for(let px=X0;px<X1;px++){
+          const i=py*W+px,id=ids[i];if(!id)continue;
+          if(px<X0+2||px>=X1-2||py<Y0+2||py>=Y1-2||ids[i-1]!==id||ids[i+1]!==id||ids[i-W]!==id||ids[i+W]!==id||ids[i-2]!==id||ids[i+2]!==id||ids[i-2*W]!==id||ids[i+2*W]!==id){image.data.set(rgb,i*4);image.data[i*4+3]=255;}
+        }
+        ctx.putImageData(image,0,0);target.save();target.globalAlpha=opacity;target.drawImage(layer,0,0);target.restore();
+      }
       if(spec.overlay!==null)await fill(styles,spec.overlay.opacity,style=>{visibleCells++;const entry=legend.get(style.value)||{value:style.value,color:style.color,count:0};entry.count++;legend.set(style.value,entry);});
-      if(spec.highlight)await fill(highlight,spec.highlight.opacity,()=>highlighted++);
+      const layers=layersOf(spec.highlight),counts=[],touched=new Set();
+      for(let i=0;i<layers.length;i++){
+        const layer=layers[i],cells=highlights[i]||[];let count=0;
+        const visible=style=>{count++;if(!touched.has(style.label)){touched.add(style.label);highlighted++;}};
+        if(layer.style==='outline')await outline(cells,layer.color,layer.opacity,visible);
+        else await fill(cells,layer.opacity,visible);
+        counts.push({selection:layer.selection,style:layer.style||'fill',highlighted:count});
+      }
       if(spec.polygon){
         // Outline in output pixels so it stays a constant 2 px at any zoom.
         target.save();target.strokeStyle=spec.polygon.color;target.lineWidth=2;target.beginPath();
@@ -150,7 +189,7 @@
         target.closePath();target.stroke();target.restore();
       }
       return {canvas,meta:{panel:spec.id,scene:spec.scene,region:spec.region,size:spec.size,lod:base.levels.map(level=>({...level})),tiles:base.tileCount,cells:visibleCells,styles:styles.length,overlay:spec.overlay,
-        highlight:spec.highlight||null,highlighted,polygon:spec.polygon?spec.polygon.points.length:0,channels:spec.slots.map(slot=>({...slot,provenance:slot.channel===null?null:scene.channels[slot.channel]})),legend:Array.from(legend.values()).sort((a,b)=>C.compare(String(a.value),String(b.value)))}};
+        highlight:spec.highlight||null,highlighted,highlights:counts,polygon:spec.polygon?spec.polygon.points.length:0,channels:spec.slots.map(slot=>({...slot,provenance:slot.channel===null?null:scene.channels[slot.channel]})),legend:Array.from(legend.values()).sort((a,b)=>C.compare(String(a.value),String(b.value)))}};
     }
     return {validate,renderPanel,geometry,stats:()=>({tiles:tiles.size,tile_limit:96,pyramids:pyramids.size,geometries:geometries.size,geometry_limit:8,bases:bases.size,base_pixels:basePixels,base_pixel_limit:16777216,base_builds:baseBuilds,base_hits:baseHits})};
   }

@@ -182,6 +182,43 @@ class AppTests(unittest.TestCase):
  const ready=JSON.parse(document.getElementById('DASV_APP_READY').textContent);opener.postMessage({kind:'test.child',ok:ready.ok,error:ready.error,granted:!!window.DASV_APP?.projectHandle,editable:window.DASV_APP?.input.editable?.length},'*');})();
  """)
 
+    def test_main_subset_outlines_zoom_bar_and_subset_roi_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.app(Path(tmp),'main',r"""
+ check($('overlay').value===''&&$('save').hidden,'Study view opened with a fill overlay or a Save button');
+ stage='subset';$('subset').value='predicted_class';$('subset').dispatchEvent(new Event('change'));await wait(()=>!h.busy);
+ check(!$('subset-value').disabled&&$('subset-value').options.length>1,'Subset value stayed locked');
+ $('subset-value').value=Array.from($('subset-value').options).find(o=>o.value==='"Immune"').value;$('subset-value').dispatchEvent(new Event('change'));await wait(()=>!h.busy);
+ let view=h.engine.read().view;check(view.definition.panels.every(p=>p.highlight?.style==='outline'&&p.highlight.color==='#ffffff'),'Subset not drawn as white outlines');
+ check(view.panels.find(p=>p.scene==='A').highlighted===1,'Outline layer counted cells outside the subset');
+ stage='fill plus outline';$('overlay').value='predicted_class';await click('apply');view=h.engine.read().view;
+ check(view.panels[0].legend.length>0&&view.definition.panels[0].highlight?.style==='outline','Fill overlay replaced the subset outlines');
+ stage='zoom';const full=view.panels[0].region.slice();await click('zoom-in');let region=h.engine.read().view.panels[0].region;
+ check(region[2]<full[2]&&$('zoom-level').textContent.includes('150%'),'Zoom in/label failed: '+$('zoom-level').textContent);
+ await click('zoom-match');check(h.engine.read().view.panels.every(p=>Math.abs(p.region[2]-region[2])<1e-9),'Match zoom left panels at different magnifications');
+ await click('zoom-out');await click('zoom-out');check(DASV.contracts.equal(h.engine.read().view.panels[0].region,full),'Zoom out went past the whole image');
+ stage='roi launch';const received=new Promise(resolve=>{addEventListener('message',function receive(e){if(e.data?.kind==='test.child'){removeEventListener('message',receive);resolve(e.data);}});});
+ window.TEST_GESTURE=()=>h.actions.find(a=>a.label==='ROI').run({scene:'A'});
+ const child=await received;check(child.ok,child.error);check(child.editable===1&&child.outline==='#ffffff'&&child.style==='outline','ROI launch ignored the subset: '+JSON.stringify(child));
+ """,child_script=r"""
+ (async()=>{for(let i=0;i<500;i++){if(document.getElementById('DASV_APP_READY')?.textContent)break;await new Promise(r=>setTimeout(r,20));}
+ const ready=JSON.parse(document.getElementById('DASV_APP_READY').textContent),panel=window.DASV_APP?.engine.read().view.definition.panels[0];
+ opener.postMessage({kind:'test.child',ok:ready.ok,error:ready.error,editable:window.DASV_APP?.input.editable?.length,outline:window.DASV_APP?.input.outline,style:panel?.highlight?.[0]?.style},'*');})();
+ """)
+
+    def test_threshold_saved_outline_toggles_layer_under_preview(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.app(Path(tmp),'threshold',r"""
+ check(document.querySelectorAll('#plots canvas').length===2,'Scatter and histogram canvases missing');
+ $('threshold').value=0;await click('memory');
+ const box=document.querySelector('#threshold-table input[type=checkbox]');check(box,'Saved marker has no outline toggle');
+ box.checked=true;box.dispatchEvent(new Event('change'));await wait(()=>!h.busy);
+ let layers=h.engine.read().view.definition.panels[0].highlight;
+ check(Array.isArray(layers)&&layers.length===2&&layers.every(l=>l.style==='outline')&&layers[1].color==='#79e2b3','Saved outline not layered under the preview: '+JSON.stringify(layers));
+ box.checked=false;box.dispatchEvent(new Event('change'));await wait(()=>!h.busy);
+ layers=h.engine.read().view.definition.panels[0].highlight;check(layers.length===1&&h.engine.snapshot().selections.length===1,'Hidden saved outline kept its layer or pin');
+ """)
+
     def test_roi_batches_are_included_in_download_fallback_before_save(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.app(Path(tmp),'roi',r"""

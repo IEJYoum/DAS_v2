@@ -30,7 +30,7 @@ function create(bundle,input){
  h.state=()=>{const read=engine.read();h.panels.update(read.view);$('state').textContent=JSON.stringify(read,null,2);$('status').textContent=read.pending+' pending edits | '+read.view.panels.length+' scene(s)'+(read.view.stale?' | stale: refresh':'');};
  h.run=async(action,{settle=true}={})=>{if(h.busy)return false;h.busy=true;const controls=Array.from(document.querySelectorAll('button,input,select'),n=>[n,n.disabled]);controls.forEach(([n])=>n.disabled=true);
  try{if(settle)await h.panels.settle();else h.panels.cancel();await action();h.state();return true;}catch(e){h.panels.cancel();h.state();h.notice('Error: '+e.message);return false;}finally{h.busy=false;controls.forEach(([n,d])=>n.disabled=d);}};
- h.panels=V.panels.create({engine,container:$('panels'),run:h.run,command:h.command,busy:()=>h.busy,actions:h.actions,sketch:()=>h.sketch(),vertex:(...a)=>h.vertex(...a),sketchMessage:h.notice,message:h.notice});
+ h.panels=V.panels.create({engine,container:$('panels'),run:h.run,command:h.command,busy:()=>h.busy,sceneSize:scene=>bundle.scenes[scene].size,onZoom:text=>$('zoom-level').textContent=text,actions:h.actions,sketch:()=>h.sketch(),vertex:(...a)=>h.vertex(...a),sketchMessage:h.notice,message:h.notice});
  $('dataset').textContent=bundle.context.dataset;$('project').textContent=bundle.project?.root||'';$('store-path').textContent=bundle.project?.annotation_store||'No project annotation store configured';
  const available=Object.keys(bundle.scenes[Object.keys(bundle.context.scenes)[0]].channels),preferred=['CD31','CD45','Ecad','Vim'];
  const defaults=[...preferred.map(p=>available.find(n=>n.toLowerCase()===p.toLowerCase())).filter(Boolean),...available];const names=Array.from(new Set(defaults));h.slots=[];
@@ -39,7 +39,8 @@ function create(bundle,input){
  const color=document.createElement('input');color.type='color';color.value=chosen?.color||['#ff0000','#00ff00','#0000ff','#ff9800'][i];const gain=document.createElement('input');gain.type='number';gain.min=0;gain.max=100;gain.step=.1;gain.value=chosen?.gain??1;
  const slot={select,color,gain,previous:select.value};select.onchange=()=>{const other=h.slots.find(s=>s!==slot&&s.select.value&&s.select.value===select.value);if(other){other.select.value=slot.previous;other.previous=slot.previous;}slot.previous=select.value;};row.append(select,color,gain);$('slots').append(row);h.slots.push(slot);}
  h.imageSlots=()=>h.slots.map(s=>({channel:s.select.value||null,color:s.color.value,gain:Number(s.gain.value)}));
- h.fillColumns=()=>{const before=$('overlay').value;$('overlay').replaceChildren(option('','None'));engine.read().columns.filter(c=>c.value_type==='text').forEach(c=>$('overlay').append(option(c.name,c.name)));$('overlay').value=before||input.overlay||'predicted_class';};h.fillColumns();
+ h.fillColumns=()=>{const before=$('overlay').value;$('overlay').replaceChildren(option('','None'));engine.read().columns.filter(c=>c.value_type==='text').forEach(c=>$('overlay').append(option(c.name,c.name)));$('overlay').value=before||(input.overlay??(document.body.dataset.app==='main'?'':'predicted_class'));};h.fillColumns();
+ // The study view opens with no fill overlay (subset outlines are its default layer); editors inherit the launcher's choice.
  h.overlay=()=>$('overlay').value?{column:$('overlay').value,opacity:Number($('opacity').value)}:null;
  h.panel=(scene,id='scene',extra={})=>({id,scene,region:'full',size:[512,512],slots:h.imageSlots(),overlay:h.overlay(),...extra});
  h.reload=async()=>{const r=await h.command('store.load',{});h.fillColumns();await h.afterStore();h.notice('Loaded '+r.loaded+' records. '+JSON.stringify(r.errors));};
@@ -52,6 +53,7 @@ function create(bundle,input){
  $('grant').onclick=()=>h.run(async()=>{await h.attachProject(await showDirectoryPicker({mode:'readwrite'}),true);await h.reload();},{settle:false});
  $('save').onclick=()=>h.run(async()=>{await h.prepareEdits();const r=await h.command('store.save',{});h.notice(r.status==='unchanged'?'No unsaved annotations.':'Annotations saved in '+bundle.project.annotation_store);},{settle:false});
  $('refresh').onclick=()=>h.run(()=>h.reload(),{settle:false});
+ for(const action of ['in','out','fit','match'])$('zoom-'+action).onclick=()=>h.run(()=>h.panels.zoom(action));
  $('export').onclick=()=>h.run(async()=>{await h.prepareEdits();const records=await Promise.all(engine.pending().map(r=>V.records.encode(r,bundle.context)));download(JSON.stringify({contract:'dasv.export',version:1,dataset:bundle.context.dataset,records}),'dasv-edits-'+Date.now()+'.json');},{settle:false});
  $('mail').onclick=()=>h.run(async()=>{await h.prepareEdits();const c=V.query.resolve(engine.read().columns,$('mail-column').value);if(c.value_type!=='text'||!c.count)throw new Error('Choose a text annotation column with changes');const rows=[['column','index','label']];
  for(let offset=0;offset<c.count;offset+=1000)for(const [id,value]of Object.entries(engine.read({offset,limit:1000}).columns.find(s=>s.revision===c.revision).values)){if(id!==id.trim()||c.name!==c.name.trim()||value===null)throw new Error('Mailbox cannot preserve padded names/indexes or nulls');rows.push([c.name,id,value]);}

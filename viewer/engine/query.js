@@ -180,7 +180,7 @@
   function histogram(rows,column,args,readValue){
     if(column.value_type!=='number')throw new Error('histogram requires a numeric column');
     const selected=scope(rows,args.scope),bins=C.own(args,'bins')?args.bins:32;
-    if(!Number.isInteger(bins)||bins<1||bins>128)throw new Error('histogram bins must be in 1-128');
+    if(!Number.isInteger(bins)||bins<1||bins>512)throw new Error('histogram bins must be in 1-512');
     if(C.own(args,'threshold')&&(!Number.isFinite(args.threshold)||Math.abs(args.threshold)>Number.MAX_SAFE_INTEGER))throw new Error('threshold must be a finite safe number');
     let min=Infinity,max=-Infinity,missing=0,above=0;
     for(const id of selected.obs){const {present,value}=readValue(column,id);if(!present||value===null){missing++;continue;}min=Math.min(min,value);max=Math.max(max,value);if(C.own(args,'threshold')&&value>=args.threshold)above++;}

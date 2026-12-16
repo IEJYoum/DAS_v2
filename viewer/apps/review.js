@@ -69,7 +69,7 @@
     await command('cells.forget',{selection});selection=null;await command('view.set',view);columns();
     $('notice').textContent='Staged '+labeled.affected+' cells. Save Annotations or download edits before closing; not yet saved.';
   }
-  const panels=DASV.panels.create({engine,container:$('panels'),run,command,busy:()=>busy,
+  const panels=DASV.panels.create({engine,container:$('panels'),run,command,busy:()=>busy,sceneSize:scene=>bundle.scenes[scene].size,
     sketch:()=>({focus,drawing,points}),sketchMessage:text=>$('roi-scene').textContent=text,message:text=>$('message').textContent=text,
     vertex:(panel,point)=>{if(points.length===512){$('notice').textContent='Polygon limit: 512 vertices';return;}points.push(point);},
     actions:[{label:'Focus / ROI',run:async panel=>{

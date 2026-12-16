@@ -1,8 +1,18 @@
 (function(root){
 'use strict';
 const V=root.DASV;
-function create({engine,container,run,command,busy,actions=[],sketch=()=>null,vertex=()=>{},sketchMessage=()=>{},message=()=>{}}){
- const ns='http://www.w3.org/2000/svg',panelNodes=new Map(),gestures=new Map();let gestureTimer=null;
+// Gestures and zoom buttons are clamped to the scene (zoom-out stops at the whole image, panning
+// keeps it on screen). Agent view.set regions are never clamped.
+function clamp(region,[W,H]){
+  let [x,y,w,h]=region;const cx=x+w/2,cy=y+h/2,out=Math.max(w/W,h/H),tiny=Math.min(16,W/64,H/64)/Math.min(w,h);
+  const k=out>1?1/out:tiny>1?tiny:1;w*=k;h*=k;
+  if(Math.abs(w-W)<1e-9*W)w=W;if(Math.abs(h-H)<1e-9*H)h=H;
+  x=w>=W?(W-w)/2:Math.min(Math.max(cx-w/2,0),W-w);y=h>=H?(H-h)/2:Math.min(Math.max(cy-h/2,0),H-h);
+  return [x,y,w,h];
+}
+function zoomLevel(region,[W,H]){return 1/Math.max(region[2]/W,region[3]/H);}
+function create({engine,container,run,command,busy,sceneSize,actions=[],sketch=()=>null,vertex=()=>{},sketchMessage=()=>{},message=()=>{},onZoom=()=>{}}){
+ const ns='http://www.w3.org/2000/svg',panelNodes=new Map(),gestures=new Map();let gestureTimer=null,focus=null;
   function cancelGesture(){
     clearTimeout(gestureTimer);gestureTimer=null;
     for(const gesture of gestures.values()){engine.preview(gesture.node.panel.panel,null);gesture.node.stage.style.transform='';}gestures.clear();
@@ -45,19 +55,20 @@ function create({engine,container,run,command,busy,actions=[],sketch=()=>null,ve
     const region=()=>gestures.get(node)?.region||node.panel.region;
     node.viewport.onwheel=event=>{
       event.preventDefault();if(busy()||sketch()?.drawing)return;
-      const r=region(),point=pointer(node,event,r),factor=event.deltaY<0?.7:1/.7;
-      previewCamera(node,[point[0]-(point[0]-r[0])*factor,point[1]-(point[1]-r[1])*factor,r[2]*factor,r[3]*factor]);
+      // Proportional to wheel distance (line-mode deltas are ~33 px), so trackpads zoom smoothly.
+      focus=node.panel.panel;const r=region(),point=pointer(node,event,r),delta=event.deltaY*(event.deltaMode===1?33:1),factor=Math.exp(Math.max(-300,Math.min(300,delta))*.002);
+      previewCamera(node,clamp([point[0]-(point[0]-r[0])*factor,point[1]-(point[1]-r[1])*factor,r[2]*factor,r[3]*factor],sceneSize(node.panel.scene)));
       clearTimeout(gestureTimer);gestureTimer=setTimeout(()=>run(async()=>{}),120);
     };
     let drag=null;
     node.viewport.onpointerdown=event=>{
       if(busy()||event.button!==0)return;
       const model=sketch();if(model?.drawing&&model.focus===node.panel.scene){vertex(node.panel,pointer(node,event,region()),DASV.render.camera(region(),node.panel.size).scale*viewportBox(node).width/node.canvas.width);drawPath(node);return;}
-      clearTimeout(gestureTimer);const r=region().slice();drag={region:r,start:pointer(node,event,r)};
+      focus=node.panel.panel;clearTimeout(gestureTimer);const r=region().slice();drag={region:r,start:pointer(node,event,r)};
       if(event.isTrusted)node.viewport.setPointerCapture(event.pointerId);
     };
     function pan(event){if(!drag)return;const end=pointer(node,event,drag.region),r=drag.region;
-      if(end[0]!==drag.start[0]||end[1]!==drag.start[1])previewCamera(node,[r[0]+drag.start[0]-end[0],r[1]+drag.start[1]-end[1],r[2],r[3]]);
+      if(end[0]!==drag.start[0]||end[1]!==drag.start[1])previewCamera(node,clamp([r[0]+drag.start[0]-end[0],r[1]+drag.start[1]-end[1],r[2],r[3]],sceneSize(node.panel.scene)));
     }
     node.viewport.onpointermove=event=>{if(!busy())pan(event);};
     node.viewport.onpointerup=event=>{if(!drag)return;pan(event);drag=null;if(gestures.size)run(async()=>{});};
@@ -79,8 +90,22 @@ function create({engine,container,run,command,busy,actions=[],sketch=()=>null,ve
      }
      drawPath(node);if(container.children[i]!==node.figure)container.insertBefore(node.figure,container.children[i]||null);
    });
+   const shown=read.panels.find(p=>p.panel===focus)||read.panels[0];
+   onZoom(shown?(read.panels.length>1?shown.scene+': ':'')+Math.round(100*zoomLevel(shown.region,sceneSize(shown.scene)))+'%':'');
  }
- return {update,settle:commitGesture,cancel:cancelGesture};
+ // Zoom bar: in/out about each panel's centre, fit = whole scene, match = every panel takes the
+ // focused panel's native region size (same magnification), each staying centred where it was.
+ async function zoom(action){
+   const read=engine.read().view,view=read.definition;if(!view.panels.length)return;
+   const regions=new Map(read.panels.map(p=>[p.panel,p.region])),ref=regions.get(focus)||read.panels[0].region;
+   view.panels=view.panels.map(p=>{
+     const r=regions.get(p.id),size=sceneSize(p.scene);if(action==='fit')return {...p,region:'full'};
+     const [w,h]=action==='match'?[ref[2],ref[3]]:[r[2],r[3]].map(v=>v*(action==='in'?1/1.5:1.5));
+     return {...p,region:clamp([r[0]+r[2]/2-w/2,r[1]+r[3]/2-h/2,w,h],size)};
+   });
+   await command('view.set',view);
+ }
+ return {update,zoom,settle:commitGesture,cancel:cancelGesture};
 }
 V.panels={create};
 })(window);

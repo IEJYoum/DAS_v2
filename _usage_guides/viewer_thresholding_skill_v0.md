@@ -51,8 +51,12 @@ while exploring). Give every command a `note`.
    (operation `pos_<t>`). Then render two panels side by side over the same region:
    - **A:** the marker channel alone (no overlay, no highlight), so you see the stain
      itself;
-   - **B:** the same channel with `highlight:{selection:"pos_<t>", color:"#ffff00", opacity:0.35}`.
-     Keep opacity low; a strong highlight hides the signal under it.
+   - **B:** the same channel with
+     `highlight:{selection:"pos_<t>", color:"#ffff00", opacity:1, style:"outline"}`.
+     Outlines leave the stain inside each cell visible. A fill (`style` omitted) hides
+     it unless its opacity is low (about 0.35).
+   - `highlight` also takes a list of layers, e.g. two candidate cutoffs in different
+     colours, or a context marker's positives, all in one panel.
 
    `view.capture {panel:"all"}`, then look at the image:
    - **False positives:** highlighted cells with no visible stain of their own
@@ -94,7 +98,7 @@ while exploring). Give every command a `note`.
     "slots":[{"channel":"CD45","color":"#ffffff","gain":1.5},{"channel":"DSDNA","color":"#0000ff","gain":0.5}],"overlay":null},
    {"id":"calls","scene":"018268ROI12","region":[3300,200,500,500],"size":[512,512],
     "slots":[{"channel":"CD45","color":"#ffffff","gain":1.5},{"channel":"DSDNA","color":"#0000ff","gain":0.5}],"overlay":null,
-    "highlight":{"selection":"pos_0p10","color":"#ffff00","opacity":0.35}}]}},
+    "highlight":{"selection":"pos_0p10","color":"#ffff00","opacity":1,"style":"outline"}}]}},
  {"name":"view.capture","operation":"cap_crypt_0p10","args":{"panel":"all"}}
 ]}
 ```
@@ -104,6 +108,5 @@ while exploring). Give every command a `note`.
 - There are no X/Y columns in the bundle. To find borderline cells, highlight a
   near-cutoff band (`gt t AND lte t+0.02`) on a full-scene capture, then zoom where it
   clusters.
-- A polygon can't be previewed before it is committed. Highlights are fills, not
-  outlines.
+- A polygon can't be previewed before it is committed.
 - Capture images carry no legend; read the legend from the capture metadata.

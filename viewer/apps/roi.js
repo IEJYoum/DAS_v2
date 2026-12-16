@@ -5,8 +5,10 @@ V.apps.roi=async(h,input)=>{
  const editable=await h.command('cells.select',{scope:[scene],predicate:'all',...(input.editable?{obs:input.editable}:{})});
  let points=[],drawing=false,selected=null,ids=[],compiled=false;const batches=[];
  h.sketch=()=>({focus:scene,points,drawing});
- const extra=()=>({size:[768,768],selection:editable.selection,...(selected?{highlight:{selection:selected,color:'#ffff00',opacity:.65}}:{})});
- async function paint(){const current=h.engine.read().view.definition.panels[0];await h.command('view.set',{panels:[current?{...current,selection:editable.selection,highlight:selected?{selection:selected,color:'#ffff00',opacity:.65}:null,polygon:selected&&points.length>=3?{points:points.map(p=>p.slice()),color:'#ffff00'}:null}:h.panel(scene,'roi',extra())],columns:1});}
+ // A subset launch outlines the editable cells (e.g. B cells) under the polygon's yellow selection.
+ const layers=()=>{const list=[...(input.outline?[{selection:editable.selection,color:input.outline,opacity:1,style:'outline'}]:[]),...(selected?[{selection:selected,color:'#ffff00',opacity:.65}]:[])];return list.length?list:null;};
+ async function paint(){const current=h.engine.read().view.definition.panels[0],polygon=selected&&points.length>=3?{points:points.map(p=>p.slice()),color:'#ffff00'}:null;
+  await h.command('view.set',{panels:[{...(current||h.panel(scene,'roi',{size:[768,768]})),selection:editable.selection,highlight:layers(),polygon}],columns:1});}
  async function clear(){const old=selected;selected=null;ids=[];points=[];drawing=false;await paint();if(old)await h.command('cells.forget',{selection:old});}
  async function finish(){V.geometry.polygon(points);const old=selected,pin=await h.command('cells.select',{scope:[scene],predicate:'all',obs:input.editable||h.bundle.context.scenes[scene],polygon:points});selected=pin.selection;ids=h.engine.snapshot().selections.find(p=>p.id===selected).obs;drawing=false;await paint();if(old)await h.command('cells.forget',{selection:old});h.notice(ids.length+' editable cells selected. Submit a batch, then save.');}
  h.vertex=(panel,point,scale)=>{if(points.length>=3&&Math.hypot(point[0]-points[0][0],point[1]-points[0][1])*scale<10){h.run(finish);return;}if(points.length>=512)throw new Error('Polygon limit: 512 vertices');points.push(point);};
