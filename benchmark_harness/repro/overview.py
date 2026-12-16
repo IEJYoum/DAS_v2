@@ -86,7 +86,7 @@ TREE_ROWS = [
     ("BCC liver/lung (mIHC)\ngating labels", "in-house v2 (+monocyte)", "tree_inhouse_v2_bcc_"),
     ("BCC liver/lung (mIHC)\ngating labels", "in-house v3 (+immune other)", "tree_inhouse_v3_bcc_test_"),
 ]
-ACC, WF1, MF1 = "#2a78d6", "#eb6834", "#52514e"
+ACC, WF1, MF1, LCA = "#2a78d6", "#eb6834", "#52514e", "#1a9a6c"
 
 
 def tree_rows():
@@ -101,9 +101,14 @@ def tree_rows():
         if wf1 is None:  # older runs: support-weighted F1 from the per-class table
             pc = [v for v in t["per_class"].values() if v.get("support")]
             wf1 = sum(v["f1"] * v["support"] for v in pc) / sum(v["support"] for v in pc)
+        compat = t.get("label_compatible")
+        backfilled = runs[-1] / "label_compatible.json"   # CLASSIFIER/experiments/add_label_compatible.py
+        if compat is None and backfilled.is_file():
+            compat = json.loads(backfilled.read_text(encoding="utf-8"))
         out.append(dict(dataset=dataset, version=version, run=runs[-1].name, accuracy=t["accuracy"],
-                        cell_weighted_f1=wf1, macro_f1=t["macro_f1"], classes=len(t["class_order"]),
-                        test_cells=t["labelled_cells"]))
+                        cell_weighted_f1=wf1, macro_f1=t["macro_f1"],
+                        label_compatible=compat["fraction"] if compat else np.nan,
+                        classes=len(t["class_order"]), test_cells=t["labelled_cells"]))
     return pd.DataFrame(out)
 
 
@@ -135,13 +140,16 @@ def panel_tree(ax, t):
         y.append(yi); prev = r.dataset; yi += 1
     y = -np.array(y)
     for yv, r in zip(y, t.itertuples()):
-        ax.plot([min(r.accuracy, r.cell_weighted_f1, r.macro_f1), max(r.accuracy, r.cell_weighted_f1, r.macro_f1)],
-                [yv, yv], color=GRID, lw=2, zorder=1)
+        scores = [s for s in (r.accuracy, r.cell_weighted_f1, r.macro_f1, r.label_compatible) if not np.isnan(s)]
+        ax.plot([min(scores), max(scores)], [yv, yv], color=GRID, lw=2, zorder=1)
+        if not np.isnan(r.label_compatible):
+            ax.scatter(r.label_compatible, yv, s=55, marker="s", color=LCA, edgecolors="white", linewidths=.6, zorder=6)
         ax.scatter(r.macro_f1, yv, s=45, facecolors="white", edgecolors=MF1, linewidths=1.3, zorder=3)
         ax.scatter(r.cell_weighted_f1, yv, s=50, marker="D", color=WF1, edgecolors="white", linewidths=.6, zorder=4)
         ax.scatter(r.accuracy, yv, s=55, color=ACC, edgecolors="white", linewidths=.6, zorder=5)
-        ax.text(1.02, yv, f"acc {r.accuracy:.3f} | cell-wtd F1 {r.cell_weighted_f1:.3f} | macro-F1 {r.macro_f1:.3f}\n"
-                f"{r.classes} classes, {r.test_cells:,} test cells", va="center", fontsize=7, color=INK)
+        compat = "" if np.isnan(r.label_compatible) else f" | label-compat {r.label_compatible:.3f}"
+        ax.text(1.02, yv, f"acc {r.accuracy:.3f} | cell-wtd F1 {r.cell_weighted_f1:.3f} | macro-F1 {r.macro_f1:.3f}"
+                f"{compat}\n{r.classes} classes, {r.test_cells:,} test cells", va="center", fontsize=7, color=INK)
     ax.set_yticks(y, list(t.version), fontsize=8)
     for ds in dict.fromkeys(t.dataset):
         ys = y[(t.dataset == ds).values]
@@ -149,8 +157,8 @@ def panel_tree(ax, t):
                 color=INK, fontweight="bold")
         ax.axhline(ys.min() - .85, color=GRID, lw=.8)
     ax.set_ylim(y.min() - .9, y.max() + 1.0)
-    ax.legend(handles=[plt_handles["acc"], plt_handles["wf1"], plt_handles["mf1"]], frameon=False, fontsize=7.5,
-              loc="lower left", bbox_to_anchor=(0, 1.0), ncol=3)
+    ax.legend(handles=[plt_handles["acc"], plt_handles["wf1"], plt_handles["mf1"], plt_handles["lca"]], frameon=False,
+              fontsize=7.5, loc="lower left", bbox_to_anchor=(0, 1.0), ncol=4)
     ax.set_title("B. Our CNN classifier tree, end to end on held-out test ROIs\n"
                  "    headline: per-cell accuracy and cell-weighted F1; macro-F1 weights each class equally",
                  loc="left", fontsize=10, color=INK, pad=22)
@@ -169,7 +177,8 @@ def main():
         band=plt.Rectangle((0, 0), 1, 1, color=BAND, label="published range"),
         acc=plt.Line2D([], [], color=ACC, marker="o", ls="", label="accuracy (per cell)"),
         wf1=plt.Line2D([], [], color=WF1, marker="D", ls="", label="cell-weighted F1"),
-        mf1=plt.Line2D([], [], color=MF1, marker="o", mfc="white", ls="", label="macro-F1 (per class)"))
+        mf1=plt.Line2D([], [], color=MF1, marker="o", mfc="white", ls="", label="macro-F1 (per class)"),
+        lca=plt.Line2D([], [], color=LCA, marker="s", ls="", label="label-compatible accuracy"))
     d, t = rows(), tree_rows()
     OUT.mkdir(parents=True, exist_ok=True)
     d.to_csv(OUT / "overview.csv", index=False)
@@ -187,7 +196,10 @@ def main():
     foot = ("Apples and oranges: panel A rows differ in dataset, labels and metric (PhenoBIC / Nimbus: per-marker "
             "positivity, F1 pooled over cells; CELESTA: per-class F1 averaged over major types; STELLAR: macro-F1 / "
             "accuracy). Panel B classes differ by panel: AL and BCC trees have different leaves, and v3 adds a "
-            "harder 'immune other' class, so v3 is not directly comparable with v1-v2. " + FOOT)
+            "harder 'immune other' class, so v3 is not directly comparable with v1-v2. Label-compatible accuracy "
+            "scores every labelled cell (coarse labels too) and counts a call wrong only where it contradicts what "
+            "the label affirms: a gating 'other' label means 'not resolved', so calling such a cell T or B is not "
+            "counted against us (populations_v6). " + FOOT)
     import textwrap
     fig.text(.02, .008, textwrap.fill(foot, 175), fontsize=6.8, color=MUTED, ha="left", va="bottom")
     fig.subplots_adjust(left=.25, right=.62, top=.94, bottom=.09, hspace=.32)

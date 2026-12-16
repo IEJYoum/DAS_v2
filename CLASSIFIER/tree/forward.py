@@ -359,6 +359,34 @@ def supported_metrics(confusion, names, predicted):
     return metrics
 
 
+def label_compatible(labelled, populations):
+    """Label-compatible accuracy over every labelled cell, coarse labels included.
+
+    A call is wrong only where it contradicts what the label affirms (populations.compatible).
+    Gating 'other' labels mean "not resolved", so resolving such a cell further is not counted
+    against the call here (F1 still counts it). labelled: truth_population and population columns.
+    """
+    ok = np.asarray([populations.compatible(t, c) for t, c in zip(labelled.truth_population, labelled.population)],
+                    dtype=bool)
+    resolved = (labelled.truth_population.isin(list(populations.not_affirmative))
+                & labelled.population.ne(labelled.truth_population) & ok)
+    return {'populations': populations.version, 'labelled_cells': int(len(labelled)), 'compatible': int(ok.sum()),
+            'fraction': float(ok.mean()) if len(labelled) else None,
+            'incompatible_by_label': {k: int(v) for k, v in labelled.loc[~ok].groupby('truth_population').size().items()},
+            'resolved_further_than_label': [
+                {'truth_population': t, 'population': c, 'cells': int(n)}
+                for (t, c), n in labelled.loc[resolved].groupby(['truth_population', 'population']).size().items()]}
+
+
+def compatible_lines(compat):
+    lines = [f"LABEL-COMPATIBLE ACCURACY: {compat['fraction']:.4f} of {compat['labelled_cells']:,} labelled cells "
+             f"({compat['populations']}; coarse labels included; a call is wrong only where it contradicts what the "
+             "label affirms; 'other' labels affirm only their parent)"]
+    lines += [f"  label {r['truth_population']} -> called {r['population']}: {r['cells']:,} (resolved further than "
+              'the label: F1 counts these wrong, this score does not)' for r in compat['resolved_further_than_label']]
+    return lines
+
+
 def score(cells, graph, populations, models, out):
     """Tree benchmark on final populations, per-node diagnostics, first-error attribution."""
     leaves = [l['population'] for l in graph['leaves']]
@@ -378,17 +406,7 @@ def score(cells, graph, populations, models, out):
     np.add.at(confusion, (scored.truth_leaf.map(leaves.index).to_numpy(), scored.population.map(leaves.index).to_numpy()), 1)
     tree = supported_metrics(confusion, leaves, len(cells))
     tree['not_scored'] = labelled.scoring.value_counts().drop('scored', errors='ignore').to_dict()
-    # Label-compatible: every labelled cell, coarse labels included; a call is wrong only where it
-    # contradicts what the label affirms (populations.compatible). Gating 'other' labels mean "not
-    # resolved", so resolving such a cell further is not counted against the call here.
-    ok = np.asarray([populations.compatible(t, c) for t, c in zip(labelled.truth_population, labelled.population)])
-    resolved = labelled.truth_population.isin(populations.not_affirmative) & labelled.population.ne(labelled.truth_population) & ok
-    tree['label_compatible'] = {
-        'labelled_cells': int(len(labelled)), 'compatible': int(ok.sum()),
-        'fraction': float(ok.mean()) if len(labelled) else None,
-        'incompatible_by_label': labelled.loc[~ok].groupby('truth_population').size().astype(int).to_dict(),
-        'resolved_further_than_label': labelled.loc[resolved].groupby(['truth_population', 'population']).size()
-                                       .rename('cells').reset_index().to_dict('records')}
+    tree['label_compatible'] = label_compatible(labelled, populations)
     tree['not_scored_by_truth'] = labelled.loc[~labelled.scoring.eq('scored')].groupby(
         ['scoring', 'truth_population']).size().rename('cells').reset_index().to_dict('records')
     write_confusion_matrix(tree, out / 'tree_confusion_matrix.png', truth_name='label projected to tree leaves',
@@ -438,13 +456,8 @@ def report_text(metrics, graph):
              f"per class (each leaf equal): macro-F1={tree['macro_f1']:.4f} over {len(tree['macro_over'])} leaves with labels",
              f"calls into leaves without labels: {tree['calls_into_classes_without_truth'] or 'none'}",
              f"labelled cells not scored: {tree['not_scored'] or 'none'}"]
-    compat = tree.get('label_compatible')
-    if compat:
-        lines += [f"LABEL-COMPATIBLE: {compat['fraction']:.4f} of {compat['labelled_cells']:,} labelled cells "
-                  f"(coarse labels included; wrong only where the call contradicts what the label affirms; "
-                  f"'other' labels affirm only their parent)"]
-        lines += [f"  label {r['truth_population']} -> called {r['population']}: {r['cells']:,} (resolved further than "
-                  'the label; counted wrong by F1, compatible here)' for r in compat['resolved_further_than_label']]
+    if tree.get('label_compatible'):
+        lines += compatible_lines(tree['label_compatible'])
     for leaf, values in tree['per_class'].items():
         lines.append(f"  {leaf}: support={values['support']:,}; precision={values['precision']:.3f}; "
                      f"recall={values['recall']:.3f}; F1={values['f1']:.3f}")
