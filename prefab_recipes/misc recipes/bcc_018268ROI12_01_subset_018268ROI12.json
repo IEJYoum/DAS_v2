@@ -1,0 +1,24 @@
+{
+  "name": "01_subset_018268ROI12",
+  "description": "Save the one-ROI triplet (slide_scene 018268ROI12, 28,437 cells) from the BCC CNN-tree test triplet into this project's root. Exact cell indexes and df/obs/dfxy alignment come from the existing selection/save machinery; the source triplet is only read.",
+  "steps": [
+    {
+      "note": "Source: tree_inhouse_v3_bcc_test das_triplet (read only; headless loads do not adopt it as the current project)",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\tree_inhouse_v3_bcc_test_20261207_213831_780492\\das_triplet",
+        "stem": "tree_inhouse_v3_bcc_test"
+      }
+    },
+    {
+      "note": "Exact scene key (trailing !), then save; the scene name is appended, giving stem bcc_018268ROI12",
+      "do": "home.analysis",
+      "with": {"repeat_column": "slide_scene", "key_strings": ["018268ROI12!"]},
+      "steps": [
+        {"do": "ifp.selection", "with": {}, "steps": [
+          {"do": "ifp.save", "with": {"filename": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\bcc"}}
+        ]}
+      ]
+    }
+  ]
+}

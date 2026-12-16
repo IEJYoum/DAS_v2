@@ -1,0 +1,46 @@
+{
+  "name": "03_publish_thresholds",
+  "description": "Publish the image-guided cutoffs for 018268ROI12 (viewer session viewer_sessions/20261216T231240_143591Z_thresholding) to resources/studythresholds.csv. Units: per-ROI percentile-normalized <MARKER>_Cell_Intensity_Average. The viewer uses strict >, DAS SAM uses >= (identical except for cells exactly at a cutoff). DSDNA is deliberately not gated (nuclear counterstain; no meaningful +/- cut), which also keeps it out of the SAM artifact-gate denominator. SMA, HLAII and CCR2 are flagged uncertain in the project README.",
+  "steps": [
+    {
+      "do": "home.viewer_thresholds",
+      "with": {
+        "values": {
+          "CD45": {
+            "018268ROI12": 0.2
+          },
+          "CD3": {
+            "018268ROI12": 0.15
+          },
+          "CD20": {
+            "018268ROI12": 0.12
+          },
+          "PANCK": {
+            "018268ROI12": 0.15
+          },
+          "SMA": {
+            "018268ROI12": 0.12
+          },
+          "CD68": {
+            "018268ROI12": 0.12
+          },
+          "CD163": {
+            "018268ROI12": 0.1
+          },
+          "CD66B": {
+            "018268ROI12": 0.12
+          },
+          "CD11C": {
+            "018268ROI12": 0.12
+          },
+          "HLAII": {
+            "018268ROI12": 0.07
+          },
+          "CCR2": {
+            "018268ROI12": 0.4
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "name": "02_viewer_full_panel",
+  "description": "One-ROI viewer (018268ROI12) with all 12 measured panel channels, built before any gating from this project's saved triplet. Images/mask come from the verified ROI12 Processed folder (DSDNA = C13R2, paired with the mask); immutable pyramids are reused from the source project's viewer cache. This is the thresholding viewer; keep it unchanged so its replay stays reproducible.",
+  "steps": [
+    {
+      "do": "home.viewer",
+      "with": {
+        "scenes": [
+          "018268ROI12"
+        ],
+        "markers": [
+          "CCR2",
+          "CD11C",
+          "CD163",
+          "CD20",
+          "CD3",
+          "CD45",
+          "CD66B",
+          "CD68",
+          "DSDNA",
+          "HLAII",
+          "PANCK",
+          "SMA"
+        ],
+        "dataset": "bcc_018268ROI12_20261216",
+        "output_folder": "viewer_v2_thresholding",
+        "preview_only": "n"
+      }
+    }
+  ]
+}
