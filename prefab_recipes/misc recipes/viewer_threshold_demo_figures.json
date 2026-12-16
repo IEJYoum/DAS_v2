@@ -1,0 +1,15 @@
+{
+  "name": "viewer_threshold_demo_figures",
+  "description": "Demo CD45/PANCK gates: filled segmentation pseudoimages and independently annotation-sorted, z-scored heatmaps for 018268ROI12.",
+  "steps": [
+    {"do": "home.load_prepared_data", "with": {"folder": "viewer_agent_checks/roundtrip_20261216/DAS", "stem": "agent_thresholds_018268ROI12"}},
+    {"do": "home.visualization", "with": {
+      "save_folder": "../figs", "repeat_column": "slide_scene", "key_strings": [],
+      "categories": ["agent_demo_20261216_CD45", "agent_demo_20261216_PANCK"], "autoclean": "n"
+    }, "steps": [
+      {"do": "ifv.spatial", "with": {"colors": [], "size_multiplier": 1, "outlines": "y",
+        "segmentation_roots": ["Z:/Multiplex_IHC_studies/BCC/BCC_matched_TMAs_and_resections/Slides/Analyzing/Lung_Liver/018268/Processed/ROI12"]}},
+      {"do": "ifv.annotation_sorted", "with": {"layers": [], "normalize": "y", "manual_order": "n"}}
+    ]}
+  ]
+}
