@@ -63,7 +63,11 @@ function create(bundle,input){
  // Recording lives in memory; it only persists when the user exports it.
  $('transcript').onclick=()=>h.run(async()=>{const t=await engine.transcript();download(JSON.stringify(t),'dasv-transcript-'+t.header.app+'-'+t.header.session+'.json');h.notice('Transcript exported ('+t.entries.length+' steps). Open it in the replay player.');},{settle:false});
  $('collapse').onclick=()=>{const hidden=!$('control-body').hidden;$('control-body').hidden=hidden;$('controls').style.width=hidden?'90px':'300px';$('collapse').textContent=hidden?'Expand':'Collapse Controls';};
- h.applyImage=async()=>{const view=engine.snapshot().view;view.panels=view.panels.map(p=>({...p,slots:h.imageSlots(),overlay:h.overlay()}));await h.command('view.set',view);};$('apply').onclick=()=>h.run(h.applyImage);
+ h.applyImage=async()=>{const view=engine.snapshot().view;view.panels=view.panels.map(p=>({...p,slots:h.imageSlots(),overlay:h.overlay()}));await h.command('view.set',view);};$('apply').onclick=()=>{clearTimeout(applyTimer);h.run(h.applyImage);};
+ // Image controls also apply themselves once they have been left alone for 2 s.
+ let applyTimer=null;
+ const scheduleApply=()=>{clearTimeout(applyTimer);applyTimer=setTimeout(function fire(){if(!engine.read().view.panels.length)return;if(h.busy){applyTimer=setTimeout(fire,500);return;}h.run(h.applyImage);},2000);};
+ for(const node of [...h.slots.flatMap(s=>[s.select,s.color,s.gain]),$('overlay'),$('opacity')])node.addEventListener(node.tagName==='SELECT'?'change':'input',scheduleApply);
  return h;
 }
 async function start(){

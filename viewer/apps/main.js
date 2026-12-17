@@ -14,7 +14,10 @@ V.apps.main=async h=>{
  async function values(column,target,all){const before=$(target).value;$(target).replaceChildren();if(all)$(target).append(option('*','All'));
   if(!$(column).value){if(!all)$(target).append(option('','None'));return;}
   const counts=await h.command('columns.count',{column:$(column).value,scope:'all',limit:1000});for(const row of counts.rows)$(target).append(option(JSON.stringify(row.value),String(row.value)+' ('+row.count+')'));
-  if(Array.from($(target).options).some(o=>o.value===before))$(target).value=before;
+  // Keep the same value across categories when possible: exact, else case-insensitive (e.g. PanCK vs PANCK).
+  const options=Array.from($(target).options),text=v=>{try{return String(JSON.parse(v)).toLowerCase();}catch(e){return null;}};
+  const match=options.find(o=>o.value===before)||options.find(o=>o.value!=='*'&&text(o.value)!==null&&text(o.value)===text(before));
+  if(match)$(target).value=match.value;
  }
  const groupTerms=()=>$('group').value&&$('group-value').value!=='*'?[{column:$('group').value,op:'eq',value:JSON.parse($('group-value').value)}]:[];
  const outline=()=>subsetPin?{selection:subsetPin,color:$('subset-color').value,opacity:1,style:'outline'}:null;
@@ -26,7 +29,9 @@ V.apps.main=async h=>{
   }
   if(!selected.count){await h.command('view.clear',{});h.notice('No cells in this group. No previous scenes retained.');}
   else{const scenes=Object.keys(selected.per_scene).filter(s=>selected.per_scene[s]>0),size=Number($('pixels').value);
-   await h.command('view.set',{panels:scenes.map((scene,i)=>h.panel(scene,'scene'+i,{size:[size,size],selection:groupPin,highlight:outline()})),columns:Math.min(4,scenes.length)});
+   // Settings changes keep each scene's current zoom; only new scenes start at the whole image.
+   const regions=new Map(h.engine.read().view.panels.map(p=>[p.scene,p.region]));
+   await h.command('view.set',{panels:scenes.map((scene,i)=>h.panel(scene,'scene'+i,{size:[size,size],region:regions.get(scene)||'full',selection:groupPin,highlight:outline()})),columns:Math.min(4,scenes.length)});
    h.notice(selected.count+' cells across '+scenes.length+' slide_scenes'+(subsetPin?'; '+subsetCount+' outlined subset cells.':'.'));}
   for(const pin of previous)await h.command('cells.forget',{selection:pin});
  }

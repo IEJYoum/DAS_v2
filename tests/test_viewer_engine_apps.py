@@ -206,6 +206,23 @@ class AppTests(unittest.TestCase):
  opener.postMessage({kind:'test.child',ok:ready.ok,error:ready.error,editable:window.DASV_APP?.input.editable?.length,outline:window.DASV_APP?.input.outline,style:panel?.highlight?.[0]?.style},'*');})();
  """)
 
+    def test_main_keeps_subset_value_and_zoom_and_auto_applies_image_controls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.app(Path(tmp),'main',r"""
+ stage='second label system';await h.command('cells.label',{column:'Other system',changes:{A_2:'immune',B_2:'immune',A_1:'epi'},value_type:'text'});await h.run(h.afterStore);
+ $('subset').value='predicted_class';$('subset').dispatchEvent(new Event('change'));await wait(()=>!h.busy);
+ $('subset-value').value='"Immune"';$('subset-value').dispatchEvent(new Event('change'));await wait(()=>!h.busy);
+ stage='zoom kept';await click('zoom-in');const zoomed=h.engine.read().view.panels.map(p=>p.region);
+ $('subset').value='Other system';$('subset').dispatchEvent(new Event('change'));await wait(()=>!h.busy);
+ check($('subset-value').value==='"immune"','Switching category lost the matching subset value: '+$('subset-value').value);
+ check(DASV.contracts.equal(h.engine.read().view.panels.map(p=>p.region),zoomed),'Changing a setting reset the zoom');
+ stage='auto apply';const gain=h.slots[0].gain;gain.value='2.5';gain.dispatchEvent(new Event('input'));
+ await new Promise(r=>setTimeout(r,1000));check(h.engine.read().view.definition.panels[0].slots[0].gain===1,'Image controls applied before the 2 s pause');
+ await new Promise(r=>setTimeout(r,1600));await wait(()=>!h.busy);
+ check(h.engine.read().view.definition.panels.every(p=>p.slots[0].gain===2.5),'Image controls were not applied after 2 s');
+ check(DASV.contracts.equal(h.engine.read().view.panels.map(p=>p.region),zoomed),'Auto-apply reset the zoom');
+ """)
+
     def test_threshold_saved_outline_toggles_layer_under_preview(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.app(Path(tmp),'threshold',r"""
