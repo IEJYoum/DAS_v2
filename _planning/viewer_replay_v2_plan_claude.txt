@@ -1,0 +1,110 @@
+Replay player v2, session narration, and a 4-ROI thresholding run (Claude, 2026-12-16)
+=====================================================================================
+For: Codex to review (and push back on) before anyone implements.
+Branch: codex/viewer-rework-v0 at 9dbfb8b. No backward compatibility needed for the
+player, watch.html or the session layout; old sessions may be regenerated or left as is.
+
+Why
+---
+User feedback on the replay: it works but is clunky and opaque. It is slow to open, slow to
+reset or jump, and shows nothing while it is busy or stuck. Measured on
+runs/bcc_018268ROI12_gating_20261216/viewer_sessions/20261216T231240_143591Z_thresholding
+(145 steps: 44 cells.select, 44 cells.forget, 22 view.set, 22 view.capture, 13 counts):
+  - watch.html is 94 MB: the transcript embeds 22 capture PNGs as base64, and the player
+    re-hashes every one on load, although the same files sit in captures/.
+  - Every view.set really renders (4-24 panels each, tiles fetched from Z:). The tile
+    cache holds 96 tiles, so walking the session evicts and refetches constantly.
+  - Any backward seek resets to step 0 and re-executes everything, including every render
+    (~170 panel renders to reach the end). Nothing is kept between visits.
+  - The only feedback is greyed-out buttons.
+
+Target (user): about 2 frames/s at p95 while stepping or playing, measured on that session
+opened from Z:. Jumps may take longer but must show progress and never look frozen.
+
+A. Player v2
+------------
+Speed (any mix that meets the target is fine; these are suggestions):
+  - Reference captures/<sha>.png from watch.html instead of embedding images. The headless
+    `pilot --replay` keeps verifying image hashes; the player need not.
+  - Re-execute only what state needs (selections, labels, column edits); render only the
+    view of the step being shown. Intermediate view.set could validate without drawing,
+    as view.capture already runs as a dry run to keep command numbers and IDs aligned.
+  - Keep engine checkpoints (snapshot/restore) so a backward seek starts from the nearest
+    checkpoint, not step 0.
+  - Cache what has been shown (frame per position, small LRU), so revisits are instant.
+  - Larger or position-aware tile cache, if profiling says tiles dominate.
+Feedback:
+  - A visible state: loading transcript / re-executing k of n / loading tiles / ready.
+    If nothing advances for a few seconds, say which step it is on. A cancel button.
+Layout (one mode: the log):
+  - Drop the separate step view. Resizable log pane beside a stage that fits the current
+    image or panels to the window (click to zoom).
+  - Slim transport bar: back, play/pause, next, speed, scrub bar with chapter marks.
+    Keyboard: left/right step, space play/pause.
+  - Toggle to hide housekeeping steps (cells.forget, dry runs); about 45% of this log.
+  - Same dark, minimal look as the viewer apps; responsive.
+
+B. Narration (annotating the log)
+----------------------------------
+Goal: viewers read what is happening as they play. The transcript stays the record:
+command notes are the agent's in-the-moment reasoning and are immutable. Narration is
+written afterwards for viewers and can be edited.
+  - Sidecar file next to transcript.json, e.g. narration.json:
+      {contract:"dasv.narration", version:1, session:<id>,
+       items:[{n, operation, kind:"chapter"|"note"|"finding"|"decision", title, text}]}
+    Items are keyed by step number plus operation, so a mismatched file is rejected rather
+    than silently misplaced.
+  - Player: chapters become headings in the log and marks on the scrub bar; the narration
+    for the current step shows above its command details; play dwells longer on narrated
+    steps. Nothing else changes; a session without narration plays as today.
+  - Authoring: a small CLI (e.g. `python -m viewer.narrate --project P --session-dir S
+    --file N.json`) validates the items against the transcript, writes the sidecar and
+    refreshes watch.html and notes.md. An agent writes the JSON; a human can edit it.
+  - First real use: Claude narrates the 018268ROI12 thresholding session (about 7
+    chapters: orient, lineage first pass, refine, myeloid, DC/monocyte/DSDNA,
+    verification, decision).
+
+C. Four-ROI run (after A and B, so its replay uses the new player)
+-------------------------------------------------------------------
+User decisions:
+  1. ROIs chosen by the same rule as 018268ROI12: most truth classes with >= 20 cells, then
+     largest smallest class, then cell count. Next three: 018268ROI03, 015475ROI01,
+     015475ROI25 (all have all 12 channels and a C13R2 DSDNA mask in their Processed
+     folders).
+  2. Whichever is easier: extending runs/bcc_018268ROI12_gating_20261216 looks easiest,
+     because the config, image cache, thresholds file and recipes are already there.
+  3. Keep the 018268ROI12 cutoffs; threshold only the three new ROIs.
+  4. One session, fewer steps: views span the three ROIs (e.g. one capture per marker with
+     regions from each ROI), so there are fewer slides to narrate and read.
+What exists vs not:
+  - Exists: a 4-ROI triplet (ifp.pick include slide_scene, then ifp.save; the repeat loop
+    with key_strings would save one triplet per ROI instead); a new viewer for explicit
+    scenes that reuses the immutable cache (ROI12 pyramids are free); per-scene cutoffs
+    in studythresholds.csv; ifp.sam and the figure actions repeat per scene.
+  - Does not exist: adding scenes to an existing viewer in place. It must be a new viewer;
+    the old viewers stay so their sessions keep replaying (a transcript is tied to its
+    bundle fingerprint).
+  - To check: whether the annotation store and dataset identity carry over when the scene
+    set changes cell_index_rev. If not, use a new dataset id and say so.
+  - Each new ROI needs its mask in viewer_mask_sources_json (the C13R2 mask).
+Then the same tail as the one-ROI run: SAM with gating_config_demo_v1.csv, figures for
+all four ROIs, a final annotated 4-ROI viewer, and a narrated session.
+
+Also pending
+------------
+AL all-ROI viewer (runs/tree_inhouse_v3_al_allrois_...): a network drop on Z: killed the
+packaging step. Pyramids are cached, so a rerun is mostly packaging (about 1.6 GB copied
+to Z:). The leftover _viewer_cache/builds/viewer_v2 workspace blocks the same output name;
+inspect and remove it, or rerun under a new name. Its run.json still says "running"
+(stale). Packaging large bundles straight onto Z: is fragile; building locally and then
+copying once may be worth considering.
+
+Small DAS frictions seen in the one-ROI run (for whoever touches these next)
+---------------------------------------------------------------------------
+  - home.viewer_thresholds resolves a relative `bundle` against the working directory,
+    not the project.
+  - No replayable df column drop (data editing is unported), so heatmaps plot every df
+    column, including probabilities and QC columns; worked around with a script.
+  - The legacy save appends the repeat category to the stem ("..._sam_all data", with a
+    space).
+  - SAM applies cutoffs with >=; the viewer and skill use strict >.
