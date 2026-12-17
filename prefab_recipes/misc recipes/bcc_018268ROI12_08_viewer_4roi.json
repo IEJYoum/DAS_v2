@@ -1,0 +1,34 @@
+{
+  "name": "08_viewer_4roi",
+  "description": "Four-ROI thresholding viewer (018268ROI12, 018268ROI03, 015475ROI01, 015475ROI25), all 12 measured channels, built from bcc_4roi_all data before any new gating. Same dataset identity as the one-ROI viewers; ROI12 pyramids come from the shared immutable cache. Keep unchanged so its thresholding session replays.",
+  "steps": [
+    {
+      "do": "home.viewer",
+      "with": {
+        "scenes": [
+          "018268ROI12",
+          "018268ROI03",
+          "015475ROI01",
+          "015475ROI25"
+        ],
+        "markers": [
+          "CCR2",
+          "CD11C",
+          "CD163",
+          "CD20",
+          "CD3",
+          "CD45",
+          "CD66B",
+          "CD68",
+          "DSDNA",
+          "HLAII",
+          "PANCK",
+          "SMA"
+        ],
+        "dataset": "bcc_018268ROI12_20261216",
+        "output_folder": "viewer_v2_4roi_thresholding",
+        "preview_only": "n"
+      }
+    }
+  ]
+}

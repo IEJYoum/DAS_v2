@@ -1,0 +1,251 @@
+{
+  "name": "11_figures_4roi",
+  "description": "Figures for the four ROIs after SAMtype (per-ROI cutoffs): filled-segmentation pseudoimages, z-scored marker heatmaps for all 6 orders of (gating subtype, truth_population, predicted_class), and barplots colored by gating subtype grouped by truth and by CNN; repeated per slide_scene. Marker features only.",
+  "steps": [
+    {
+      "note": "4-ROI SAM triplet with df restricted to the 12 panel markers (verify_sam4.py); obs/dfxy identical to bcc_4roi_sam_all data",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216",
+        "stem": "bcc_4roi_sam_markers"
+      }
+    },
+    {
+      "note": "Segmentation-filled pseudoimages per ROI for the gating labels and the truth/CNN comparison labels",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs_4roi\\pseudoimages",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "Subtype: Gating",
+          "Celltype: Gating",
+          "truth_population",
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.spatial",
+          "with": {
+            "colors": [],
+            "size_multiplier": 1,
+            "outlines": "y",
+            "segmentation_roots": [
+              "Z:/Multiplex_IHC_studies/BCC/BCC_matched_TMAs_and_resections/Slides/Analyzing/Lung_Liver/018268/Processed/ROI12",
+              "Z:/Multiplex_IHC_studies/BCC/BCC_matched_TMAs_and_resections/Slides/Analyzing/Lung_Liver/018268/Processed/ROI03",
+              "Z:/Multiplex_IHC_studies/BCC/BCC_matched_TMAs_and_resections/Slides/Analyzing/Lung_Liver/015475/Processed/ROI01",
+              "Z:/Multiplex_IHC_studies/BCC/BCC_matched_TMAs_and_resections/Slides/Analyzing/Lung_Liver/015475/Processed/ROI25"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "note": "Sorted heatmap per ROI, hierarchy gating > truth > cnn",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs_4roi\\heatmaps",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "Subtype: Gating"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "truth_population"
+              ],
+              [
+                "predicted_class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Sorted heatmap per ROI, hierarchy gating > cnn > truth",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs_4roi\\heatmaps",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "Subtype: Gating"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "predicted_class"
+              ],
+              [
+                "truth_population"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Sorted heatmap per ROI, hierarchy truth > gating > cnn",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs_4roi\\heatmaps",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "truth_population"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "Subtype: Gating"
+              ],
+              [
+                "predicted_class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Sorted heatmap per ROI, hierarchy truth > cnn > gating",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs_4roi\\heatmaps",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "truth_population"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "predicted_class"
+              ],
+              [
+                "Subtype: Gating"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Sorted heatmap per ROI, hierarchy cnn > gating > truth",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs_4roi\\heatmaps",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "Subtype: Gating"
+              ],
+              [
+                "truth_population"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Sorted heatmap per ROI, hierarchy cnn > truth > gating",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs_4roi\\heatmaps",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "truth_population"
+              ],
+              [
+                "Subtype: Gating"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Barplots per ROI colored by gating subtype, grouped by truth and by CNN",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs_4roi\\barplots",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "Subtype: Gating"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "truth_population",
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    }
+  ]
+}

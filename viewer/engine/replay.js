@@ -76,7 +76,7 @@
       const summary = V.transcripts.summarize(replayed);
       if (recorded.name === 'view.capture' && summary) {
         const png = engine.captures()[recorded.operation];
-        if (png) summary.sha256 = await pngHash(png);
+        if (png) { summary.sha256 = await pngHash(png); engine.releaseCapture(recorded.operation); }
         // Pixel identity is informational: it depends on browser/version, not only on the data.
         if (recorded.summary?.sha256 && summary.sha256 !== recorded.summary.sha256) notes.push({field: 'capture', recorded: recorded.summary.sha256, replayed: summary.sha256});
         delete summary.sha256;

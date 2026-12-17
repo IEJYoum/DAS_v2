@@ -121,7 +121,7 @@
     }
     function clear(){view={panels:[],columns:1};rendered=null;previews.clear();return read();}
     return {validate,render,read,capture,preview,clear,snapshot:()=>structuredClone(view),canvas:id=>rendered?.outputs.get(id)?.canvas||null,
-      captures:()=>Object.fromEntries(captures),geometry:renderer.geometry};
+      captures:()=>Object.fromEntries(captures),releaseCapture:operation=>captures.delete(operation),geometry:renderer.geometry};
   }
   V.view={create};
 })(window);

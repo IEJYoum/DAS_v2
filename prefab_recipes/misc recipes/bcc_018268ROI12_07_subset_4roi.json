@@ -1,0 +1,16 @@
+{
+  "name": "07_subset_4roi",
+  "description": "Four-ROI triplet: 018268ROI12 plus 018268ROI03, 015475ROI01, 015475ROI25, chosen by the same rule as ROI12 (most truth_population classes with >= 20 cells, then the largest smallest class, then cell count; all have 12 channels and a C13R2 mask). Saved through ifp.pick + ifp.save into this project root; the source triplet is only read. The save appends the repeat category, giving stem 'bcc_4roi_all data'.",
+  "steps": [
+    {"note": "Source: tree_inhouse_v3_bcc_test das_triplet (read only)",
+     "do": "home.load_prepared_data", "with": {
+       "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\tree_inhouse_v3_bcc_test_20261207_213831_780492\\das_triplet",
+       "stem": "tree_inhouse_v3_bcc_test"}},
+    {"do": "home.analysis", "with": {"repeat_column": "all data", "key_strings": []}, "steps": [
+      {"do": "ifp.selection", "with": {}, "steps": [
+        {"do": "ifp.pick", "with": {"mode": "include", "column": "slide_scene", "values": ["018268ROI12", "018268ROI03", "015475ROI01", "015475ROI25"]}},
+        {"do": "ifp.save", "with": {"filename": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\bcc_4roi"}}
+      ]}
+    ]}
+  ]
+}

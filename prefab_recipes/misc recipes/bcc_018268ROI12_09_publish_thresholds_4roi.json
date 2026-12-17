@@ -1,0 +1,68 @@
+{
+  "name": "09_publish_thresholds_4roi",
+  "description": "Publish image-guided cutoffs for 018268ROI03, 015475ROI01 and 015475ROI25 (session viewer_sessions/20261217T075453_190160Z_4roi_thresholding) into resources/studythresholds.csv. Existing 018268ROI12 values are untouched (the writer merges only these coordinates). Rule: value >= cutoff. DSDNA not gated.",
+  "steps": [
+    {
+      "do": "home.viewer_thresholds",
+      "with": {
+        "values": {
+          "CD45": {
+            "018268ROI03": 0.2,
+            "015475ROI01": 0.2,
+            "015475ROI25": 0.16
+          },
+          "CD3": {
+            "018268ROI03": 0.15,
+            "015475ROI01": 0.15,
+            "015475ROI25": 0.15
+          },
+          "CD20": {
+            "018268ROI03": 0.08,
+            "015475ROI01": 0.12,
+            "015475ROI25": 0.12
+          },
+          "PANCK": {
+            "018268ROI03": 0.1,
+            "015475ROI01": 0.1,
+            "015475ROI25": 0.12
+          },
+          "SMA": {
+            "018268ROI03": 0.12,
+            "015475ROI01": 0.12,
+            "015475ROI25": 0.1
+          },
+          "CD68": {
+            "018268ROI03": 0.12,
+            "015475ROI01": 0.12,
+            "015475ROI25": 0.12
+          },
+          "CD163": {
+            "018268ROI03": 0.066,
+            "015475ROI01": 0.1,
+            "015475ROI25": 0.08
+          },
+          "CD66B": {
+            "018268ROI03": 0.12,
+            "015475ROI01": 0.12,
+            "015475ROI25": 0.12
+          },
+          "CD11C": {
+            "018268ROI03": 0.12,
+            "015475ROI01": 0.12,
+            "015475ROI25": 0.1
+          },
+          "HLAII": {
+            "018268ROI03": 0.07,
+            "015475ROI01": 0.07,
+            "015475ROI25": 0.06
+          },
+          "CCR2": {
+            "018268ROI03": 0.3,
+            "015475ROI01": 0.3,
+            "015475ROI25": 0.3
+          }
+        }
+      }
+    }
+  ]
+}

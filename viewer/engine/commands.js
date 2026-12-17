@@ -218,6 +218,8 @@
     const stageEdit = r => {pending.push(r); return {status:'staged', ...previewEdit(r), record:r.id};};
     api.canvas=id=>visual.canvas(id);
     api.captures=()=>visual.captures();
+    // Verification only needs each capture's hash; releasing it keeps long sessions under the batch limit.
+    api.releaseCapture=operation=>visual.releaseCapture(operation);
     api.preview=(panel,region)=>visual.preview(panel,region);
     api.command('view.clear',{args:[],schema:{},example:{},help:'Clear visible panels; an empty filter never keeps a previous view.',validate:()=>null,preview:()=>({panels:0}),run:()=>visual.clear()});
     api.command('view.set',{

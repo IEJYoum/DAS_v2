@@ -1,0 +1,46 @@
+{
+  "name": "10_samtype_4roi",
+  "description": "SAMtype on the four-ROI triplet with per-ROI cutoffs (resources/studythresholds.csv, >=) and the demo gating strategy gating_config_demo_v1.csv; artifact gate 0.8 of 11 markers. Saves bcc_4roi_sam (stem gets the repeat category appended).",
+  "steps": [
+    {
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216",
+        "stem": "bcc_4roi_all data"
+      }
+    },
+    {
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.celltyping",
+          "steps": [
+            {
+              "do": "ifp.sam",
+              "with": {
+                "gating_path": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\gating_config_demo_v1.csv",
+                "thresholds_path": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\resources\\studythresholds.csv",
+                "artifact_gate": 0.8
+              }
+            }
+          ]
+        },
+        {
+          "do": "ifp.selection",
+          "steps": [
+            {
+              "do": "ifp.save",
+              "with": {
+                "filename": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\bcc_4roi_sam"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
