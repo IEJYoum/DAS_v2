@@ -17,7 +17,7 @@ V.apps.threshold=async(h,input)=>{
  async function paint(stale=[]){
   for(const [marker,entry]of shown){if(!overlay(marker).visible||saved[marker]?.[scene]!==entry.value){stale.push(entry.selection);shown.delete(marker);}}
   for(const [marker,o]of Object.entries(overlays)){const value=saved[marker]?.[scene];if(!o.visible||shown.has(marker)||!Number.isFinite(value)||!measures[marker])continue;
-   const r=await h.command('cells.select',{scope:[scene],predicate:[{column:measures[marker],op:'gt',value}]});shown.set(marker,{selection:r.selection,value});}
+   const r=await h.command('cells.select',{scope:[scene],predicate:[{column:measures[marker],op:'gte',value}]});shown.set(marker,{selection:r.selection,value});}
   const layers=[...Array.from(shown,([marker,entry])=>({selection:entry.selection,color:overlay(marker).color,opacity:1,style:'outline'})),...(pin?[{selection:pin,color:'#79e2b3',opacity:1,style:'outline'}]:[])];
   const current=h.engine.read().view.definition.panels[0];
   await h.command('view.set',{panels:[{...(current||h.panel(scene,'threshold',{size:[768,768]})),highlight:layers.length?layers:null}],columns:1});
@@ -52,8 +52,8 @@ V.apps.threshold=async(h,input)=>{
  }
  async function plots(reset=false){plotData=await h.command('columns.scatter',{scene,x:measures[$('x').value],y:measures[$('y').value],log:$('log').checked,bins:256,density_bins:64});
   if(reset){const marker=$('x').value,value=working[marker]?.[scene]??saved[marker]?.[scene]??plotData.default_threshold;$('threshold').value=value??'';}draw();h.plotInfo={x:$('x').value,y:$('y').value,paired:plotData.paired,plotted:plotData.points.length,threshold:$('threshold').value};}
- async function preview(){const old=pin,r=await h.command('cells.select',{scope:[scene],predicate:[{column:measures[$('x').value],op:'gt',value:threshold()}]});pin=r.selection;
-  await paint([old]);h.notice(r.count+' positive cells (> '+threshold()+') in full '+scene+', outlined in green. '+h.bundle.project.measurement_note);}
+ async function preview(){const old=pin,r=await h.command('cells.select',{scope:[scene],predicate:[{column:measures[$('x').value],op:'gte',value:threshold()}]});pin=r.selection;
+  await paint([old]);h.notice(r.count+' positive cells (>= '+threshold()+') in full '+scene+', outlined in green. '+h.bundle.project.measurement_note);}
  function remember(){const marker=$('x').value,value=threshold();if(!targets().length)throw new Error('Select target scenes');const patch={[marker]:Object.fromEntries(targets().map(s=>[s,value]))};working=V.projectIO.mergeThresholds(working,patch);saved=V.projectIO.mergeThresholds(saved,patch);dirty=V.projectIO.mergeThresholds(dirty,patch);matrix();}
  $('plot').onclick=()=>h.run(()=>plots(false));$('preview').onclick=()=>h.run(preview);
  $('x').onchange=()=>h.run(async()=>{await plots(true);await preview();});$('y').onchange=()=>h.run(()=>plots(false));$('log').onchange=()=>h.run(()=>plots(false));

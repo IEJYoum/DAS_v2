@@ -1,33 +1,53 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DAS Replay</title>
+<title>DAS Session Player</title>
 <style>
-:root{--bg:#141418;--panel:#11151a;--ink:#e6e6e6;--muted:#9aa4ad;--accent:#ffbd45;--bad:#ff6b6b}
-body{margin:0;background:var(--bg);color:var(--ink);font:13px "Segoe UI",system-ui,sans-serif}
-header{display:flex;gap:12px;align-items:center;padding:8px 12px;background:var(--panel);flex-wrap:wrap}
-header strong{font-size:14px}button,input,select{font:inherit;background:#222830;color:var(--ink);border:1px solid #3a424c;border-radius:4px;padding:4px 8px}
-button:disabled{opacity:.4}#scrub{flex:1;min-width:160px}
-#caption{padding:10px 12px;background:#1a1f26;border-bottom:1px solid #2a3038;min-height:3.2em}
-#caption .step{color:var(--muted)}#caption .note{color:var(--accent);font-size:14px;margin:4px 0}#caption .summary{color:var(--muted);font-family:Consolas,monospace;white-space:pre-wrap}
-#caption .failed{color:var(--bad)}#problems{color:var(--bad);padding:0 12px}
-#body{display:flex;align-items:flex-start}#panels{display:flex;flex-wrap:wrap;gap:8px;padding:12px;flex:1}#panels figure{margin:0}#panels canvas{max-width:min(100%,768px);height:auto;display:block}
-#panels figcaption{color:var(--muted);padding:4px 0}
-#panels img{max-width:100%;height:auto;display:block}#log img{max-width:100%;height:auto;display:block;margin-top:6px}
-#log{margin:0;padding:8px 12px 8px 36px;width:420px;flex:none;max-height:calc(100vh - 140px);overflow:auto;border-right:1px solid #2a3038;background:#161b21}
-#log li{padding:5px 4px;border-bottom:1px solid #222830;cursor:pointer}#log li:hover{background:#1f262e}#log li[aria-current]{background:#2b3440;outline:1px solid var(--accent)}
-#log .name{color:var(--ink)}#log .note{color:var(--accent)}#log .summary{color:var(--muted);font-family:Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}#log .failed{color:var(--bad)}
+:root{--bg:#141418;--panel:#11151a;--raised:#1a1f26;--line:#2a3038;--ink:#e6e6e6;--muted:#9aa4ad;--accent:#ffbd45;--narr:#8fc7ff;--bad:#ff6b6b;--log:420px}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column}
+button,select,input{font:inherit;color:var(--ink);background:#222830;border:1px solid #3a424c;border-radius:4px;padding:3px 8px}
+button:disabled{opacity:.4}button:not(:disabled){cursor:pointer}
+header{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+header h1{font-size:14px;margin:0;font-weight:600}#subtitle{color:var(--muted)}
+#transport{display:flex;gap:6px;align-items:center;flex:1;min-width:280px}
+#track{position:relative;flex:1;min-width:120px;display:flex;align-items:center}#scrub{width:100%}
+#marks{position:absolute;left:0;right:0;top:-3px;height:6px;pointer-events:none}#marks i{position:absolute;width:2px;height:6px;background:var(--narr)}
+#position{color:var(--muted);min-width:7em;text-align:right;font-variant-numeric:tabular-nums}
+#status{padding:2px 8px;border-radius:10px;background:#222830;color:var(--muted)}#status[data-kind=loading]{color:var(--accent)}#status[data-kind=missing]{color:var(--bad)}
+label.toggle{display:flex;gap:4px;align-items:center;color:var(--muted)}
+#open{display:flex;gap:8px;align-items:center;color:var(--muted)}#open[hidden]{display:none}
+#problems{color:var(--bad);padding:4px 12px}#problems:empty{display:none}
+main{flex:1;min-height:0;display:grid;grid-template-columns:var(--log) 6px minmax(0,1fr)}
+#log{margin:0;padding:0;list-style:none;overflow:auto;background:#161b21}
+#split{cursor:col-resize;background:var(--line)}#split:hover{background:#3a424c}
+#log li{padding:7px 12px;border-bottom:1px solid #222830;cursor:pointer}#log li:hover{background:#1c232b}
+#log li[aria-current]{background:#26303b;box-shadow:inset 3px 0 0 var(--accent)}
+#log li.chapter{cursor:default;background:#10161d;padding:10px 12px 6px}#log li.chapter h2{margin:0;font-size:13px;color:var(--narr)}
+#log li.chapter p{margin:3px 0 0;color:var(--muted);white-space:pre-wrap}
+#log .head{display:flex;gap:6px;align-items:baseline}#log .n{color:var(--muted);font-variant-numeric:tabular-nums;min-width:2.5em}#log .name{font-weight:600}
+#log .op{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#log .img{margin-left:auto;color:var(--muted);font-size:11px}
+.note{color:var(--accent);margin-top:3px;white-space:pre-wrap}.note::before{content:"Recorded note: ";color:var(--muted)}
+.narration{margin-top:4px;padding:3px 0 3px 8px;border-left:2px solid var(--narr);color:#cfe3f7;white-space:pre-wrap}
+.narration b{color:var(--narr)}.narration small{display:block;color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.04em}
+.summary{color:var(--muted);font-family:Consolas,monospace;font-size:11.5px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:3px}
+.failed{color:var(--bad)}
+#stage{display:flex;flex-direction:column;min-width:0;min-height:0}
+#caption{padding:6px 12px;background:var(--raised);border-bottom:1px solid var(--line);color:var(--muted);min-height:2em}
+#frame{flex:1;min-height:0;overflow:auto;display:flex;align-items:center;justify-content:center;padding:8px}
+#frame img{max-width:100%;max-height:100%;object-fit:contain;cursor:zoom-in;display:block}
+#frame.zoom{align-items:flex-start;justify-content:flex-start}#frame.zoom img{max-width:none;max-height:none;cursor:zoom-out}
+#frame .empty{color:var(--muted);text-align:center;max-width:32em}
+@media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:45% 0 1fr}#split{display:none}}
 </style>
 <body>
-<header><strong>DAS Replay</strong><span id="dataset"></span>
-<label>Transcript <input id="file" type="file" accept=".json"></label>
-<button id="back" disabled>&#9664; Back</button><button id="play" disabled>Play</button><button id="step" disabled>Step &#9654;</button>
-<label>Dwell (s) <input id="dwell" type="number" min="0.2" max="30" step="0.2" value="2" style="width:4em"></label>
-<button id="mode" disabled>Log view</button><input id="scrub" type="range" min="0" max="0" value="0" disabled><span id="position">0 / 0</span></header>
+<header><h1 id="title">DAS Session Player</h1><span id="subtitle"></span>
+<span id="open"><label>Transcript <input id="file" type="file" accept=".json"></label><label>Narration <input id="narration-file" type="file" accept=".json"></label></span>
+<div id="transport"><button id="prev" title="Previous (Left arrow)" disabled>&#9664;</button><button id="play" title="Play/pause (Space)" disabled>Play</button><button id="next" title="Next (Right arrow)" disabled>&#9654;</button>
+<select id="speed" title="Playback speed"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option></select>
+<div id="track"><input id="scrub" type="range" min="0" max="0" value="0" disabled><div id="marks"></div></div><span id="position">-</span></div>
+<label class="toggle"><input id="housekeeping" type="checkbox" checked> Hide housekeeping</label><span id="status">No session</span></header>
 <div id="problems"></div>
-<div id="caption">Load a transcript to watch a recorded session. Replay never saves, sends mail or touches your annotation store.</div>
-<main id="body"><ol id="log" hidden></ol><section id="panels"></section></main>
+<main><ol id="log"></ol><div id="split" title="Drag to resize"></div>
+<section id="stage"><div id="caption">Shows what a session recorded: its requested images, command summaries, recorded notes and narration added afterwards. Nothing is re-run; verify a session with python -m viewer.pilot --replay.</div><div id="frame"></div></section></main>
 <pre id="DASV_PLAYER_STATE" hidden></pre>
-<script src="bundle.js"></script><script src="engine/contracts.js"></script><script src="engine/files.js"></script><script src="engine/records.js"></script>
-<script src="engine/columns.js"></script><script src="engine/geometry.js"></script><script src="engine/query.js"></script><script src="engine/render.js"></script>
-<script src="engine/view.js"></script><script src="engine/commands.js"></script><script src="engine/replay.js"></script>
 <script src="player.js"></script>
 </body></html>

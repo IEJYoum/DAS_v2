@@ -35,7 +35,7 @@ class ManagedSessionTests(unittest.TestCase):
         return [json.loads(line) for line in (self.project/'viewer_sessions/index.jsonl').read_text().splitlines()]
 
     def test_default_session_resume_and_portable_preloaded_watch(self):
-        # No separate refresh call: the session supplies its own current player runtime.
+        # watch.html carries its own player; it needs neither the viewer's player nor its engine.
         for path in (self.bundle/'player.html',self.bundle/'player.js',self.bundle/'engine/replay.js'):path.unlink()
         commands=[
             {'name':'cells.label','args':{'column':'Demo','changes':{'A_1':'chosen'},'value_type':'text'},'operation':'edit','note':'Highlight one exact-index cell'},
@@ -64,16 +64,60 @@ class ManagedSessionTests(unittest.TestCase):
         # Move the project, not just the viewer. No drive/share path is needed by watch.html.
         moved=self.root/'moved project #1';shutil.copytree(self.project,moved)
         watch=moved/'viewer_sessions'/folder.name/'watch.html'
-        page=watch.read_text(encoding='utf-8');self.assertIn('<base href="../../review/">',page)
-        self.assertNotIn(self.project.as_posix(),page)
+        page=watch.read_text(encoding='utf-8')
+        # A recording page: no viewer <base>, no absolute paths, no embedded pixels or record payloads.
+        self.assertNotIn('<base',page);self.assertNotIn(self.project.as_posix(),page);self.assertNotIn('data:image',page)
+        self.assertIn('id="DASV_WATCH"',page);self.assertNotIn('engine/',page)
         harness=r"""<script>(async()=>{const result=document.createElement('pre');result.id='WATCH_TEST';document.body.append(result);
- try{const state=()=>JSON.parse(document.getElementById('DASV_PLAYER_STATE').textContent);for(let i=0;i<500&&state().total!==5;i++)await new Promise(r=>setTimeout(r,20));
- if(state().total!==5)throw new Error('Transcript was not preloaded');await DASV_PLAYER.go(5);result.textContent=JSON.stringify({ok:true,state:state()});
+ const st=()=>DASV_PLAYER.state(),until=async t=>{for(let i=0;i<500;i++){if(t())return;await new Promise(r=>setTimeout(r,20));}throw new Error('timeout '+JSON.stringify(st()));};
+ try{await until(()=>st().loaded);const first=st();DASV_PLAYER.show(st().total-1);await until(()=>st().image!=='loading');
+ result.textContent=JSON.stringify({ok:true,first,last:st(),shown:document.querySelector('#frame img')?.naturalWidth||0});
  }catch(e){result.textContent=JSON.stringify({error:e.message});}})();</script>"""
-        test=watch.with_name('watch_test.html');test.write_text(page.replace('</body>',harness+'</body>'),encoding='utf-8')
-        result=run_html(test,'WATCH_TEST',browser=browsers.BROWSER)
-        self.assertTrue(result.get('ok'),result);self.assertEqual(result['state']['status'],'CLEAN')
-        self.assertTrue(result['state']['panels'])
+        def watch_result():
+            test=watch.with_name('watch_test.html');test.write_text(page.replace('</body>',harness+'</body>'),encoding='utf-8')
+            return run_html(test,'WATCH_TEST',browser=browsers.BROWSER)
+        result=watch_result()
+        self.assertTrue(result.get('ok'),result);self.assertEqual(result['first']['total'],5)
+        self.assertEqual(result['last']['image'],'ready');self.assertTrue(result['last']['src'].startswith('captures/'));self.assertGreater(result['shown'],0)
+        for png in (watch.parent/'captures').glob('*.png'):png.unlink()
+        result=watch_result()
+        self.assertTrue(result.get('ok'),result);self.assertEqual(result['last']['image'],'missing','A missing PNG must show as missing, not hang')
+
+    def test_narration_is_validated_presentation_only_and_shown(self):
+        from viewer import narrate
+        commands=[{'name':'view.set','args':{'panels':[panel()],'columns':1},'operation':'show','note':'recorded at the time'},
+                  {'name':'view.capture','args':{'panel':'all'},'operation':'capture'},
+                  {'name':'columns.count','args':{'column':'predicted_class','scope':'all'},'operation':'count'}]
+        status,out=self.call(commands,'--label','narrated');self.assertEqual(status,0,out);folder=Path(out['session_dir'])
+        session=json.loads((folder/'transcript.json').read_text())['header']['session']
+        record={name:(folder/name).read_bytes() for name in ('transcript.json','session.json','run.json')}
+        good={'contract':'dasv.narration','version':1,'session':session,'items':[
+            {'n':0,'operation':'show','kind':'chapter','title':'Look first','text':'Why this view.'},
+            {'n':1,'operation':'capture','kind':'finding','text':'What the image shows.'}]}
+        bad=[{**good,'session':'other'},
+             {**good,'items':[{'n':0,'operation':'capture','kind':'note','text':'wrong operation'}]},
+             {**good,'items':[{'n':9,'operation':'show','kind':'note','text':'no such step'}]},
+             {**good,'items':[{'n':0,'operation':'show','kind':'chapter','text':'chapter without title'}]},
+             {**good,'items':[{'n':0,'operation':'show','kind':'rant','text':'unknown kind'}]}]
+        for narration in bad:
+            with self.subTest(narration=narration),self.assertRaises(ValueError):narrate.narrate(self.project,folder.name,narration)
+        self.assertFalse((folder/'narration.json').exists(),'Rejected narration must not be written')
+        path=self.root/'narration.json';path.write_text(json.dumps(good))
+        with patch('sys.stdout',io.StringIO()):self.assertEqual(narrate.main(['--project',str(self.project),'--session-dir',folder.name,'--file',str(path)]),0)
+        with patch('sys.stdout',io.StringIO()):self.assertEqual(narrate.main(['--project',str(self.project),'--all','--refresh']),0)
+        self.assertEqual({name:(folder/name).read_bytes() for name in record},record,'Narration/refresh changed the scientific record')
+        self.assertIn('Look first',(folder/'notes.md').read_text())
+        self.assertNotIn('player',sessions.engine_digest.__code__.co_consts.__repr__(),'Player files must not gate session continuation')
+        page=(folder/'watch.html').read_text(encoding='utf-8')
+        harness=r"""<script>(async()=>{const result=document.createElement('pre');result.id='NARRATION_TEST';document.body.append(result);
+ const st=()=>DASV_PLAYER.state();for(let i=0;i<500&&!st().loaded;i++)await new Promise(r=>setTimeout(r,20));
+ result.textContent=JSON.stringify({state:st(),chapters:document.querySelectorAll('#log li.chapter').length,marks:document.querySelectorAll('#marks i').length,
+  narration:document.querySelectorAll('#log .narration').length,recorded:document.querySelector('#log .note')?.textContent});})();</script>"""
+        test=folder/'narration_test.html';test.write_text(page.replace('</body>',harness+'</body>'),encoding='utf-8')
+        result=run_html(test,'NARRATION_TEST',browser=browsers.BROWSER)
+        self.assertEqual(result['state']['narration'],2);self.assertEqual(result['state']['problems'],[])
+        self.assertEqual((result['chapters'],result['marks'],result['narration']),(1,1,1))
+        self.assertEqual(result['recorded'],'recorded at the time')
 
     def test_failed_call_has_evidence_and_replay_updates_single_index_row(self):
         status,out=self.call([{'name':'not_a_command','args':{},'operation':'fail'}])

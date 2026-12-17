@@ -418,12 +418,12 @@
     });
     api.command('thresholds.apply',{
       args:['column','thresholds','target'],schema:{column:'numeric measurement column',thresholds:'object of exact slide_scene to finite threshold',target:'text annotation column, e.g. thresh_CD45'},
-      example:{column:'Signal',thresholds:{[firstScene]:1},target:'thresh_Signal'},help:'Legacy strict > threshold: label every targeted cell +/-; missing measurements are negative.',
+      example:{column:'Signal',thresholds:{[firstScene]:1},target:'thresh_Signal'},help:'Positive when value >= cutoff (the DAS SAM / SS_Autothresh rule); label every targeted cell +/-; missing measurements are negative.',
       validate:async(a,operation)=>{
         const source=V.query.resolve(state().columns,a.column);if(source.value_type!=='number'||!C.dictionary(a.thresholds)||!Object.keys(a.thresholds).length)throw new Error('thresholds need a numeric source and explicit scene values');
         const changes={},counts={};for(const [scene,threshold]of Object.entries(a.thresholds)){
           if(!C.own(context.scenes,scene)||!Number.isFinite(threshold))throw new Error('invalid threshold scene/value');await built.ensure([source],[scene]);
-          let positive=0;for(const obs of context.scenes[scene]){const value=built.value(source,obs).value,label=value!==null&&value>threshold?'+':'-';changes[obs]=label;if(label==='+')positive++;}
+          let positive=0;for(const obs of context.scenes[scene]){const value=built.value(source,obs).value,label=value!==null&&value>=threshold?'+':'-';changes[obs]=label;if(label==='+')positive++;}
           counts[scene]={positive,negative:context.scenes[scene].length-positive,total:context.scenes[scene].length};
         }
         return {edit:registry.get('cells.label').validate({column:a.target,changes,value_type:'text'},operation),counts,source:{column:source.column,revision:source.revision}};

@@ -1,5 +1,6 @@
 // Transcript replay: re-execute a recorded session in an isolated engine.
-// Shared by the browser player (watching) and the headless pilot (evaluation).
+// Used by the headless pilot (`--replay`, scientific verification). Watching a session uses the
+// recording player (apps/player.js), which shows recorded output and never re-executes.
 // Nothing outside the sandbox is touched: saves land in an in-memory store, loads
 // return exactly the records the transcript says were loaded.
 (function (root) {

@@ -97,40 +97,42 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(edited['status'], 'MISMATCH', edited)
             self.assertEqual(edited['entries'][0]['mismatches'][0]['field'], 'summary')
 
-    def test_player_steps_forward_and_back_to_identical_views_without_writing(self):
+    def test_recording_player_shows_recorded_steps_without_executing_or_writing(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             bundle, transcript = self.record(root)
             out = Path(bundle['out'])
             before = sorted(p.relative_to(out).as_posix() for p in out.rglob('*'))
             html = (out / 'player.html').read_text(encoding='utf-8')
+            self.assertNotIn('engine/', html, 'The recording player must not load the engine')
             harness = """<script>const TRANSCRIPT=JSON.parse(%s);
 (async()=>{const out=document.createElement('pre');out.id='DASV_TEST';
- const state=()=>JSON.parse(document.getElementById('DASV_PLAYER_STATE').textContent);
- try{await DASV_PLAYER.load(TRANSCRIPT);const total=state().total;
-  await DASV_PLAYER.go(4);const shown=state();await DASV_PLAYER.go(total);const end=state();
-  await DASV_PLAYER.go(2);const early=state();await DASV_PLAYER.go(4);const again=state();
-  DASV_PLAYER.setMode(true);const items=Array.from(document.querySelectorAll('#log li'));items[2].click();
-  while(state().position!==3)await new Promise(r=>setTimeout(r,50));
-  const log={mode:state().mode,items:items.length,current:items.findIndex(li=>li.hasAttribute('aria-current')),note:items[0].querySelector('.note')?.textContent||null};
-  out.textContent=JSON.stringify({ok:true,total,shown,end,early,again,log});}
+ const st=()=>DASV_PLAYER.state(),until=async t=>{for(let i=0;i<500;i++){if(t())return;await new Promise(r=>setTimeout(r,20));}throw new Error('timeout');};
+ try{DASV_PLAYER.load(DASV_PLAYER.fromTranscript(TRANSCRIPT));await until(()=>st().loaded);const hidden=st();
+  document.getElementById('housekeeping').click();await until(()=>st().visible===11);const all=st();
+  const items=Array.from(document.querySelectorAll('#log li[data-index]'));items[4].click();await until(()=>st().image!=='loading'&&st().position===4);const shot=st();
+  DASV_PLAYER.step(1);await until(()=>st().position===5);const after=st();
+  out.textContent=JSON.stringify({ok:true,hidden,all,shot,after,numbers:items.map(li=>li.querySelector('.n').textContent),
+   failed:document.querySelectorAll('#log .failed').length,note:items[0].querySelector('.note')?.textContent||null,
+   caption:document.getElementById('caption').textContent});}
  catch(e){out.textContent=JSON.stringify({ok:false,error:String(e.message||e)});}
  document.body.append(out);})();</script>""" % json.dumps(json.dumps(transcript)).replace('</', '<\\/')
-            # A <base> keeps the player's relative script and data paths pointing into the bundle.
-            page = html.replace('<meta charset="utf-8">', '<meta charset="utf-8"><base href="' + out.as_uri() + '/">', 1)
-            (root / 'player_test.html').write_text(page.replace('</body>', harness + '</body>'), encoding='utf-8')
-            result = run_html(root / 'player_test.html', 'DASV_TEST', browser=browser_tests.BROWSER, timeout=90)
+            (out / 'player_test.html').write_text(html.replace('</body>', harness + '</body>'), encoding='utf-8')
+            try:
+                result = run_html(out / 'player_test.html', 'DASV_TEST', browser=browser_tests.BROWSER, timeout=90)
+            finally:
+                (out / 'player_test.html').unlink()
             self.assertTrue(result['ok'], result)
-            self.assertEqual(result['total'], 11)
-            self.assertEqual(result['shown']['status'], 'CLEAN')
-            # Past a skipped capture, later record IDs must still match the recording.
-            self.assertEqual(result['end']['status'], 'CLEAN')
-            self.assertEqual(result['shown']['panels'][0]['polygon'], 4)
-            self.assertEqual(result['shown']['panels'][0]['highlighted'], 1)
-            self.assertEqual(result['early']['panels'], [])  # before the first view.set nothing is drawn
-            self.assertEqual(result['again']['token'], result['shown']['token'])
-            # Log view lists every call; clicking one jumps to the state after it.
-            self.assertEqual(result['log'], {'mode': 'log', 'items': 11, 'current': 2, 'note': 'outline the top-left cell'})
+            # Housekeeping (the dry run and the retry) is hidden by default but never renumbered.
+            self.assertEqual((result['hidden']['total'], result['hidden']['visible']), (11, 9))
+            self.assertEqual(result['numbers'], ['#' + str(e['n']) for e in transcript['entries']])
+            self.assertEqual(result['failed'], 1)
+            self.assertEqual(result['note'], 'outline the top-left cell')
+            # The capture step shows its recorded PNG; the next step keeps it, labelled as earlier.
+            self.assertEqual(result['shot']['image'], 'ready')
+            self.assertTrue(result['shot']['src'].startswith('data:image/png;base64,'))
+            self.assertEqual(result['after']['src'], result['shot']['src'])
+            self.assertIn('showing image from step', result['caption'])
             self.assertEqual(sorted(p.relative_to(out).as_posix() for p in out.rglob('*')), before)
 
 

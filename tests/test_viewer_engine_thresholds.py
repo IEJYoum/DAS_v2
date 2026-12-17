@@ -32,6 +32,19 @@ class ThresholdAdapterTests(unittest.TestCase):
 class ThresholdTests(unittest.TestCase):
     probe=browser_tests.BrowserCoreTests.probe
 
+    def test_threshold_labels_use_greater_or_equal_like_das_sam(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle,_=fixture(Path(tmp))
+            result=self.probe({'bundle':bundle['index'],'root':(Path(bundle['out'])/'index.json').as_uri()},"""
+ const engine=DASV.createSession(INPUT.bundle.context,{columns:INPUT.bundle.columns,scenes:INPUT.bundle.scenes,columnRoot:INPUT.root});
+ check((await engine.do('cells.label',{column:'Probe',changes:{A_1:1.99,A_2:2,A_3:2.01},value_type:'number'},{operation:'probe'})).ok,'probe column');
+ const r=await engine.do('thresholds.apply',{column:'Probe',thresholds:{A:2},target:'thresh_Probe'},{operation:'apply'});check(r.ok,r.error);
+ const labels=engine.read().columns.find(c=>c.name==='thresh_Probe').values;
+ check(labels.A_1==='-'&&labels.A_2==='+'&&labels.A_3==='+','below/equal/above must be -/+/+: '+JSON.stringify(labels));
+ output.textContent=JSON.stringify({passed:true});
+""")
+            self.assertTrue(result['passed'],result)
+
     def test_histogram_zero_missing_boundary_and_invalid_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
             bundle,_=fixture(Path(tmp))

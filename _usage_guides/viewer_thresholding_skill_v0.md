@@ -11,7 +11,8 @@ reasoning in the replay player (see `viewer/README.txt`, "Transcripts and replay
   **per-ROI percentile-normalized** image (0-1). They are not raw TIFF intensities.
 - Normalization is per ROI, so a cutoff is **per scene** (`slide_scene`). Never copy one
   scene's cutoff to another without checking that scene's images.
-- A cell is positive when `value > cutoff` (strict). Missing values are negative.
+- A cell is positive when `value >= cutoff`, the same rule DAS SAM and the SS_Autothresh R
+  reference use. Missing values are negative. Use `op:"gte"` in predicates.
 - Masks are nucleus-sized. Membrane and cytoplasmic markers (CD45, PANCK) are partly
   outside the mask, and bright neighbours bleed into it in dense tissue.
 
@@ -43,7 +44,7 @@ PNG with `viewer.pilot --project PROJECT --session-dir NAME --image FILE.png --n
    `columns.histogram {column, scope:[scene], bins:64}` and/or
    `columns.scatter {scene, x, y}` with a context marker. Pick 2-4 candidate cutoffs
    around any elbow or valley, and the default. Count each one cheaply, with no pin left
-   behind: `columns.count {column: <any text column>, scope:[scene], predicate:[{column:<marker>, op:"gt", value:t}]}`,
+   behind: `columns.count {column: <any text column>, scope:[scene], predicate:[{column:<marker>, op:"gte", value:t}]}`,
    or `cells.select ... dryRun:true`.
 2. **Find regions (image).** Capture the whole scene with only the marker channel
    (white, gain 1-2) plus a nuclear channel for context. From it choose at least four
@@ -56,7 +57,7 @@ PNG with `viewer.pilot --project PROJECT --session-dir NAME --image FILE.png --n
    Convert screen to native coordinates from the capture's `region` and `size`
    (10 px padding).
 3. **Judge each candidate in each region.** Pin the candidate's positives,
-   `cells.select {scope:[scene], predicate:[{column:<marker>, op:"gt", value:t}]}`
+   `cells.select {scope:[scene], predicate:[{column:<marker>, op:"gte", value:t}]}`
    (operation `pos_<t>`). Then render two panels side by side over the same region:
    - **A:** the marker channel alone (no overlay, no highlight), so you see the stain
      itself;
@@ -100,7 +101,7 @@ PNG with `viewer.pilot --project PROJECT --session-dir NAME --image FILE.png --n
 ```json
 {"contract":"dasv.pilot","version":1,"commands":[
  {"name":"cells.select","operation":"pos_0p10","note":"CD45 positives at t=0.10 in 018268ROI12",
-  "args":{"scope":["018268ROI12"],"predicate":[{"column":"CD45_Cell_Intensity_Average","op":"gt","value":0.1}]}},
+  "args":{"scope":["018268ROI12"],"predicate":[{"column":"CD45_Cell_Intensity_Average","op":"gte","value":0.1}]}},
  {"name":"view.set","operation":"pair_crypt_0p10","note":"Crypt epithelium: should be CD45-negative",
   "args":{"columns":2,"panels":[
    {"id":"stain","scene":"018268ROI12","region":[3300,200,500,500],"size":[512,512],
@@ -115,7 +116,7 @@ PNG with `viewer.pilot --project PROJECT --session-dir NAME --image FILE.png --n
 ## Known gaps (as of 2026-12-16)
 
 - There are no X/Y columns in the bundle. To find borderline cells, highlight a
-  near-cutoff band (`gt t AND lte t+0.02`) on a full-scene capture, then zoom where it
+  near-cutoff band (`gte t AND lt t+0.02`) on a full-scene capture, then zoom where it
   clusters.
 - A polygon can't be previewed before it is committed.
 - Capture images carry no legend; read the legend from the capture metadata.

@@ -154,7 +154,7 @@ class AppTests(unittest.TestCase):
  stage='concurrent saves';await Promise.all([P.saveThresholds(fs.root,'resources/studythresholds.csv',{Red:{A:5}},{Red:{A:1,B:1}},'test'),P.saveThresholds(fs.root,'resources/studythresholds.csv',{Red:{B:6}},{Red:{A:1,B:1}},'test')]);
  values=P.readThresholds(fs.files.get('resources/studythresholds.csv'));check(values.Red.A===5&&values.Red.B===6,'Concurrent tab saves lost changes');
  let rejected=false;try{P.readThresholds('Markers,A\nRed,7\nBad,nonsense\n');}catch(e){rejected=true;}check(rejected,'Invalid CSV accepted');
- const applied=await h.command('thresholds.apply',{column:'Signal',thresholds:{A:0,B:3},target:'test_labels'});check(applied.counts.A.positive===1&&applied.counts.A.negative===2,'Strict > or missing negative changed');
+ const applied=await h.command('thresholds.apply',{column:'Signal',thresholds:{A:0,B:3},target:'test_labels'});check(applied.counts.A.positive===2&&applied.counts.A.negative===1,'>= rule or missing-negative changed');
  $('mail-column').value='test_labels';await click('mail');await click('mail');const mails=Array.from(fs.files).filter(([n])=>n.startsWith('_roi_mailbox/'));
  check(mails.length===2,'Explicit sends did not create two unique files');for(const [name,text]of mails){const rows=DASV.app.parseCSV(text);check(rows.length===6&&rows[0].join(',')==='column,index,label','Mailbox payload differs');check(rows.some(r=>r[1]==='A_3'&&r[2]==='-'),'Mail lost exact indexes or missing negative');}
  let blob;URL.createObjectURL=b=>{blob=b;return 'blob:test';};URL.revokeObjectURL=()=>{};HTMLAnchorElement.prototype.click=function(){};

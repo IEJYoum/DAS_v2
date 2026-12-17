@@ -276,14 +276,13 @@ reproduces them exactly.
              INCOMPATIBLE_INPUT | INCOMPLETE_BASELINE; exit 0 only when CLEAN.
              Capture hash differences are informational notes, not mismatches.
   Humans:  apps: "Export Transcript" (in memory until exported; not written otherwise).
-           player.html in every bundle: load a transcript, step/back/play/scrub.
-           'Log view' lists every recorded call in order; click one to show its state.
-           Python transcripts embed requested capture PNGs once per content hash.
-           Capture steps display the original pixels; Log view includes thumbnails.
+           player.html in every bundle / watch.html in every managed session: a
+           recording player (log, recorded images, notes, narration; play, step,
+           scrub, keyboard, hide housekeeping). It never re-executes commands and
+           never reports CLEAN; use viewer.pilot --replay for that.
+           Narration: python -m viewer.narrate (see _usage_guides/viewer_recipes_v0.txt).
            app_pilot defaults to the same automatic session output; use --session-dir
            to append app screenshots, or pilot --image PNG --note CAPTION to attach
            an image from another tool. This records requests, not proof of inspection.
-           It re-executes in its own engine with an in-memory store: it never saves,
-           mails or touches the live session. Each step shows only the state its
-           recorded command produced; panels can carry a committed polygon outline
+           Panels can carry a committed polygon outline
            (panel.polygon {points,color}); the ROI app records its closed polygon this way.

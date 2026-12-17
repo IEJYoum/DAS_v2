@@ -43,14 +43,15 @@ Automatic agent sessions
 No output/demo creation call is needed. This creates:
   PROJECT/viewer_sessions/<UTC timestamp>_<label>/
     transcript.json, session.json, requests/0001.json, results/0001.json,
-    captures/, notes.md, watch.html, run.json, runtime/
+    captures/, notes.md, watch.html, run.json (and narration.json when narrated)
 
-Open watch.html: the transcript is preloaded in the existing isolated player.
-The viewer link is relative (normally ../../VIEWER/), as are player scripts and
-capture links. Moving the project and viewer together preserves watching; no
-Z: drive letter, file:// JSON fetch, server or browser folder grant is required.
-The small player runtime is pinned per session; source image assets are not copied.
-The derived watch.html embeds the transcript so it opens directly from disk.
+Open watch.html: a recording player with the session preloaded. It shows what was
+recorded (requested images, command summaries, recorded notes, narration) and
+never re-executes anything; verification stays `pilot --replay` (below). The page
+embeds a small projection (no pixels, no records) and the current player; capture
+PNGs are read from captures/ beside it. It needs no viewer, server, fetch() or
+drive letter, so moving the project keeps it working. A missing PNG is shown as
+missing; playback continues.
 transcript.json remains the record, not a second annotation/threshold store.
 
 Every new invocation starts fresh unless continuation is explicit:
@@ -93,9 +94,24 @@ Requested images in the log
 ---------------------------
 Every successful view.capture is embedded in transcript.json by content hash.
 The player shows those exact PNG pixels, not a replacement rendering of the
-current view. Log view includes thumbnails in command order. Images are stored
+current view; a step without its own image keeps the previous one, labelled with
+its step. watch.html reads them from captures/; opening transcript.json in a
+bundle's player.html uses the embedded copies. Images are stored
 once per hash, including across continued calls. Missing/corrupt embedded pixels
 are an explicit replay problem. This records requests, NOT proof of inspection.
+
+Narration (written afterwards, for people watching)
+-------------------------------------------------
+    python -m viewer.narrate --project PROJECT --session-dir NAME --file NARRATION.json
+NARRATION.json = {"contract":"dasv.narration","version":1,"session":<transcript
+header session>,"items":[{"n":<step>,"operation":<that step's operation>,
+"kind":"chapter"|"note"|"finding"|"decision","title":...,"text":...}]}.
+Anchors must match exactly or the file is rejected. Chapters become log headings
+and scrub-bar marks; narration is styled apart from the recorded command notes,
+which stay immutable. Narration and `--refresh` (presentation only, e.g. after a
+player upgrade; `--all` for every session) never touch transcript.json,
+session.json, run.json, records or captures. The player is not part of the
+engine check, so upgrading it does not block continuing a session.
 
 Capture a real app into the same session (omit --session-dir to start a new one):
 
@@ -151,7 +167,7 @@ intersected with their scene scope. They store no new pin. For example:
 
   {"name":"columns.count", "operation":"cd45_mix", "args":{
     "column":"predicted_major", "scope":["018268ROI12"],
-    "predicate":[{"column":"CD45_Cell_Intensity_Average","op":"gt","value":0.1}]
+    "predicate":[{"column":"CD45_Cell_Intensity_Average","op":"gte","value":0.1}]
   }}
 
 selection may name an existing healthy polygon/sample pin. A stale pin is an

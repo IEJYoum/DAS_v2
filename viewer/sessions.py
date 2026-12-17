@@ -2,15 +2,12 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
-import html
 import io
 import base64
 import json
 import os
 from pathlib import Path
 import re
-import shutil
-from urllib.parse import quote
 from PIL import Image
 
 from support.filesystem_utils import atomic_write_json, atomic_write_with_retry, retry_io
@@ -77,7 +74,8 @@ def fingerprint(index):
 
 
 def engine_digest():
-    files=[*sorted((SOURCE/'engine').glob('*.js')),SOURCE/'apps/core_review.js',SOURCE/'apps/core_review.html',SOURCE/'apps/player.js',SOURCE/'apps/player.html']
+    # Scientific runtime only. The player is presentation; upgrading it must not block continuation.
+    files=[*sorted((SOURCE/'engine').glob('*.js')),SOURCE/'apps/core_review.js',SOURCE/'apps/core_review.html']
     return hashlib.sha256(b''.join(p.relative_to(SOURCE).as_posix().encode()+b'\0'+p.read_bytes() for p in files)).hexdigest()
 
 
@@ -114,9 +112,6 @@ def prepare(project,bundle,store,index,*,directory=None,label='agent'):
     stamp=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')
     folder=project/'viewer_sessions'/(stamp+'_'+label);folder.mkdir(parents=True)
     for name in ('requests','results','captures'):(folder/name).mkdir()
-    shutil.copytree(SOURCE/'engine',folder/'runtime/engine')
-    shutil.copy2(SOURCE/'apps/player.js',folder/'runtime/player.js')
-    shutil.copy2(SOURCE/'apps/player.html',folder/'runtime/player.html')
     meta={'contract':'dasv.viewer_session','version':1,'label':label,'created_utc':now(),'updated_utc':now(),
           'viewer':relative(bundle,folder)+'/','store':relative(store,folder),'dataset':index['context']['dataset'],
           'fingerprint':fingerprint(index),'engine_digest':engine_digest(),'calls':0,'status':'new','replay_status':'NOT_CHECKED'}
@@ -134,23 +129,70 @@ def begin(folder,meta,request):
     return folder/'results'/name
 
 
-def write_watch(folder,meta,transcript):
-    bundle=(folder/meta['viewer']).resolve()
-    base=quote(meta['viewer'],safe='/._-')
-    runtime=quote(relative(folder/'runtime',bundle),safe='/._-')
-    page=(folder/'runtime/player.html').read_text(encoding='utf-8')
-    page=page.replace('<meta charset="utf-8">','<meta charset="utf-8"><base href="'+html.escape(base,quote=True)+'">',1)
-    page=page.replace('src="engine/','src="'+runtime+'/engine/').replace('src="player.js"','src="'+runtime+'/player.js"')
-    if transcript is not None:
-        encoded=json.dumps(json.dumps(transcript,ensure_ascii=False),ensure_ascii=False).replace('</','<\\/')
-        page=page.replace('<script src="bundle.js">','<script>window.DASV_TRANSCRIPT=JSON.parse('+encoded+');</script><script src="bundle.js">',1)
-    else:
-        failure='No transcript was produced. Check this session\'s results directory for the error.'
-        page=page.replace('</body>','<script>document.getElementById("problems").textContent='+json.dumps(failure)+';</script></body>')
+NARRATION_KINDS=('chapter','note','finding','decision')
+
+
+def validate_narration(narration,transcript):
+    """Retrospective explanation anchored to exact recorded steps; bad anchors are errors, never moved."""
+    if not isinstance(narration,dict) or set(narration)-{'contract','version','session','items'}:raise ValueError('narration must be {contract, version, session, items}')
+    if narration.get('contract')!='dasv.narration' or narration.get('version')!=1:raise ValueError('narration contract must be dasv.narration version 1')
+    if narration.get('session')!=transcript['header']['session']:raise ValueError('narration session differs from this transcript')
+    items=narration.get('items')
+    if not isinstance(items,list) or len(items)>1000:raise ValueError('narration items must be a list of at most 1000')
+    steps={e['n']:e for e in transcript['entries']}
+    for i,item in enumerate(items,1):
+        if not isinstance(item,dict) or set(item)-{'n','operation','kind','title','text'}:raise ValueError(f'narration item {i}: fields are n, operation, kind, title, text')
+        n=item.get('n');entry=steps.get(n) if isinstance(n,int) and not isinstance(n,bool) else None
+        if entry is None:raise ValueError(f'narration item {i}: step {n!r} is not in this transcript')
+        if item.get('operation')!=entry.get('operation'):raise ValueError(f'narration item {i}: step {n} is {entry.get("operation")!r}, not {item.get("operation")!r}')
+        if item.get('kind') not in NARRATION_KINDS:raise ValueError(f'narration item {i}: kind must be one of {NARRATION_KINDS}')
+        if not isinstance(item.get('text',''),str) or len(item.get('text',''))>4000:raise ValueError(f'narration item {i}: text must be a string up to 4000 characters')
+        if not isinstance(item.get('title',''),str) or len(item.get('title',''))>200:raise ValueError(f'narration item {i}: title must be a string up to 200 characters')
+        if item['kind']=='chapter' and not item.get('title'):raise ValueError(f'narration item {i}: a chapter needs a title')
+    return narration
+
+
+def read_narration(folder,transcript):
+    path=Path(folder)/'narration.json'
+    if not path.is_file() or transcript is None:return None
+    return validate_narration(json.loads(path.read_text(encoding='utf-8')),transcript)
+
+
+def watch_payload(meta,transcript,narration,problems=()):
+    """Small display projection: entries and relative capture paths, never pixels or record payloads."""
+    if transcript is None:
+        return {'contract':'dasv.watch','version':1,'title':meta['label'],'header':{'session':None,'dataset':meta['dataset']},'entries':[],'images':{},
+                'narration':None,'problems':["No transcript was produced. Check this session's results directory for the error.",*problems]}
+    entries=[{k:v for k,v in e.items() if k not in ('created','loaded')} for e in transcript['entries']]
+    images={d:'captures/'+d+'.png' for d in filter(None,map(image_digest,transcript['entries']))}
+    header={k:transcript['header'].get(k) for k in ('session','app','dataset')}
+    return {'contract':'dasv.watch','version':1,'title':meta['label']+' - '+meta['dataset'],'header':header,'entries':entries,'images':images,
+            'narration':narration,'problems':list(problems)}
+
+
+def write_watch(folder,meta,transcript,narration=None,problems=()):
+    """watch.html = the current player with an embedded projection; only capture PNGs stay beside it."""
+    page=(SOURCE/'apps/player.html').read_text(encoding='utf-8')
+    script=(SOURCE/'apps/player.js').read_text(encoding='utf-8')
+    payload=json.dumps(watch_payload(meta,transcript,narration,problems),ensure_ascii=False).replace('</','<\\/')
+    tag='<script src="player.js"></script>'
+    if page.count(tag)!=1:raise ValueError('player template changed: expected one player.js script tag')
+    inline='<script id="DASV_WATCH" type="application/json">'+payload+'</script>\n<script>'+script.replace('</script','<\\/script')+'</script>'
+    page=page.replace(tag,inline)
     atomic_write_with_retry(folder/'watch.html',lambda p:write_lf(p,page),retry_seconds=1,max_minutes=1,require_nonempty=True)
 
 
-def write_notes(folder,meta,transcript):
+def present(folder,meta):
+    """Presentation only (watch.html, notes.md). Never touches the transcript, session.json, run.json,
+    records or continuation identity. An invalid narration file is reported, not allowed to block evidence."""
+    transcript=json.loads((folder/'transcript.json').read_text(encoding='utf-8')) if (folder/'transcript.json').is_file() else None
+    try:narration=read_narration(folder,transcript);problems=()
+    except (ValueError,json.JSONDecodeError) as exc:narration=None;problems=('narration.json ignored: '+str(exc),)
+    write_watch(folder,meta,transcript,narration,problems)
+    write_notes(folder,meta,transcript,narration)
+
+
+def write_notes(folder,meta,transcript,narration=None):
     lines=['## Execution summary', '', 'Status: '+meta['status']+'; replay: '+meta['replay_status']+'.',
            'Calls: '+str(meta['calls'])+'. [Watch this session](watch.html).','']
     if meta.get('result'):lines.append('[Latest execution result]('+meta['result']+').')
@@ -166,6 +208,8 @@ def write_notes(folder,meta,transcript):
         if entry['name']=='thresholds.apply':
             for scene,counts in summary.get('counts',{}).items():lines.append('- '+entry['args']['column']+' / '+scene+': '+str(counts['positive'])+' positive, '+str(counts['negative'])+' negative.')
         if not entry['ok']:lines.append('- Failed '+entry['name']+': '+str(entry.get('error','unknown error')))
+    chapters=[i for i in (narration or {}).get('items',[]) if i['kind']=='chapter']
+    if chapters:lines.extend(['','## Narration chapters','']+['- Step '+str(i['n'])+': '+i['title'] for i in chapters])
     lines.extend(['','## Captures',''])
     if meta.get('replay_result'):lines.append('[Replay verification]('+meta['replay_result']+').')
     for entry in [e for e in entries if image_digest(e)][-12:]:
@@ -202,9 +246,7 @@ def finish(folder,meta,result,out):
     meta.update(status='ok' if result['ok'] else 'failed',updated_utc=now(),result=relative(out,folder),
                 error=result.get('error') or next((c.get('error','Command failed') for c in result.get('commands',[]) if not c.get('ok')),None))
     atomic_write_json(folder/'run.json',meta)
-    transcript=json.loads((folder/'transcript.json').read_text(encoding='utf-8')) if (folder/'transcript.json').is_file() else None
-    write_watch(folder,meta,transcript)
-    write_notes(folder,meta,transcript)
+    present(folder,meta)
     update_index(folder,meta)
 
 
@@ -212,7 +254,5 @@ def checked_replay(folder,meta,result,out):
     atomic_write_json(out,result)
     meta.update(replay_status=result.get('status','ERROR'),replay_result=relative(out,folder),updated_utc=now())
     atomic_write_json(folder/'run.json',meta)
-    transcript=json.loads((folder/'transcript.json').read_text(encoding='utf-8'))
-    write_watch(folder,meta,transcript)
-    write_notes(folder,meta,transcript)
+    present(folder,meta)
     update_index(folder,meta)

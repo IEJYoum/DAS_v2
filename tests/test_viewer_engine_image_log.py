@@ -66,21 +66,24 @@ class RequestedImageTests(unittest.TestCase):
         self.assertFalse(self.store.exists(),'Evidence must not publish scientific records')
         result=pilot.replay(folder/'transcript.json',bundle=self.bundle,browser=browsers.BROWSER)
         self.assertEqual(result['status'],'CLEAN',result)
-        # Original image files can disappear; the transcript/watch still carries their pixels.
+        # Original image files can disappear: watch.html then says so, while transcript.json still
+        # carries the exact pixels and plays in the same player.
         external.unlink();shutil.rmtree(folder/'captures')
         html=(folder/'watch.html').read_text(encoding='utf-8')
+        self.assertNotIn('data:image',html)
         harness=r"""<script>(async()=>{const output=document.createElement('pre');output.id='IMAGE_TEST';document.body.append(output);
- const state=()=>JSON.parse(document.getElementById('DASV_PLAYER_STATE').textContent);
- try{for(let i=0;i<500&&state().total!==3;i++)await new Promise(r=>setTimeout(r,20));
- await DASV_PLAYER.go(2);const capture=state();
- await DASV_PLAYER.go(3);DASV_PLAYER.setMode(true);const image=document.querySelector('#panels img');await image.decode();
- output.textContent=JSON.stringify({ok:true,capture,state:state(),width:image.naturalWidth,logImages:document.querySelectorAll('#log img').length});
+ const st=()=>DASV_PLAYER.state(),until=async t=>{for(let i=0;i<500;i++){if(t())return;await new Promise(r=>setTimeout(r,20));}throw new Error('timeout');};
+ try{await until(()=>st().loaded);DASV_PLAYER.show(2);await until(()=>st().image!=='loading');const page=st();
+ DASV_PLAYER.load(DASV_PLAYER.fromTranscript(TRANSCRIPT));DASV_PLAYER.show(1);await until(()=>st().image==='ready');const capture=st();
+ DASV_PLAYER.show(2);await until(()=>st().image==='ready'&&st().position===2);const image=document.querySelector('#frame img');
+ output.textContent=JSON.stringify({ok:true,page,capture,width:image.naturalWidth,src:st().src.slice(0,22),total:st().total});
  }catch(e){output.textContent=JSON.stringify({error:e.message});}})();</script>"""
-        test=folder/'image_test.html';test.write_text(html.replace('</body>',harness+'</body>'),encoding='utf-8')
+        embedded='<script>const TRANSCRIPT=JSON.parse('+json.dumps(json.dumps(transcript)).replace('</','<\\/')+');</script>'
+        test=folder/'image_test.html';test.write_text(html.replace('</body>',embedded+harness+'</body>'),encoding='utf-8')
         result=run_html(test,'IMAGE_TEST',browser=browsers.BROWSER)
-        self.assertTrue(result.get('ok'),result);self.assertEqual(result['width'],20)
-        self.assertEqual(result['state']['images'][0]['sha256'],digest);self.assertEqual(result['logImages'],2)
-        self.assertTrue(result['capture']['images']);self.assertEqual(result['state']['status'],'CLEAN')
+        self.assertTrue(result.get('ok'),result);self.assertEqual(result['page']['image'],'missing')
+        self.assertEqual(result['total'],3);self.assertEqual(result['src'],'data:image/png;base64,')
+        self.assertEqual(result['capture']['image'],'ready');self.assertEqual(result['width'],20)
         transcript['images'][digest]='data:image/png;base64,'+base64.b64encode(png('blue')).decode()
         (folder/'bad.json').write_text(json.dumps(transcript))
         bad=pilot.replay(folder/'bad.json',bundle=self.bundle,browser=browsers.BROWSER)

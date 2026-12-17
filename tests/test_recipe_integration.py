@@ -414,7 +414,8 @@ class RecipeIntegrationTests(unittest.TestCase):
         self.assertEqual(thresholds.at['MarkerB','scene_A'],0)
         for marker,cutoffs in values.items():
             feature=index['project']['measurements'][marker]
-            expected=pd.Series(['+' if state.df.at[cell,feature]>cutoffs[state.obs.at[cell,'slide_scene']] else '-' for cell in state.obs.index],index=state.obs.index)
+            # Viewer labels use the same >= rule as DAS SAM; MarkerB's cutoff 0 makes zero values positive.
+            expected=pd.Series(['+' if state.df.at[cell,feature]>=cutoffs[state.obs.at[cell,'slide_scene']] else '-' for cell in state.obs.index],index=state.obs.index)
             pd.testing.assert_series_equal(state.obs['thresh_'+marker],expected,check_names=False)
         self.assertNotEqual(state.state_code(),'S000000')
         self.assertNotIn('thresh_MarkerA',pd.read_csv(paths['obs']).columns,'Import overwrote source triplet')
