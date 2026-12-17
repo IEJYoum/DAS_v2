@@ -1,0 +1,16 @@
+{
+  "name": "12_viewer_final_4roi",
+  "description": "Final annotated four-ROI viewer: 12 channels, same dataset identity, built from bcc_4roi_sam_all data so it shows Subtype/Celltype: Gating and every <MARKER>_func next to truth_population and predicted_*, with the recipe-11 figures from figs_4roi/_viewer. Run prepare_final_viewer_4roi.py first. Image pyramids are reused from the cache.",
+  "steps": [
+    {
+      "do": "home.viewer",
+      "with": {
+        "scenes": ["018268ROI12", "018268ROI03", "015475ROI01", "015475ROI25"],
+        "markers": ["CCR2", "CD11C", "CD163", "CD20", "CD3", "CD45", "CD66B", "CD68", "DSDNA", "HLAII", "PANCK", "SMA"],
+        "dataset": "bcc_018268ROI12_20261216",
+        "output_folder": "viewer_v2_final_4roi",
+        "preview_only": "n"
+      }
+    }
+  ]
+}
