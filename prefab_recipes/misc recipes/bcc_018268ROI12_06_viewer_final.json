@@ -1,0 +1,16 @@
+{
+  "name": "06_viewer_final",
+  "description": "Final annotated one-ROI viewer: same 12 channels and dataset identity as the thresholding viewer (cached pyramids reused), built from the SAM triplet 'bcc_018268ROI12_sam_all data' so it exposes Subtype/Celltype: Gating and every <MARKER>_func column alongside truth_population and predicted_*, with the recipe-05 figures embedded from figs/_viewer. Requires prepare_final_viewer.py first (viewer_stem, figure_folder). The thresholding viewer is not modified.",
+  "steps": [
+    {
+      "do": "home.viewer",
+      "with": {
+        "scenes": ["018268ROI12"],
+        "markers": ["CCR2", "CD11C", "CD163", "CD20", "CD3", "CD45", "CD66B", "CD68", "DSDNA", "HLAII", "PANCK", "SMA"],
+        "dataset": "bcc_018268ROI12_20261216",
+        "output_folder": "viewer_v2_final",
+        "preview_only": "n"
+      }
+    }
+  ]
+}

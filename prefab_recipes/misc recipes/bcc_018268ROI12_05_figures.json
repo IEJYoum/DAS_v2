@@ -1,0 +1,248 @@
+{
+  "name": "05_figures",
+  "description": "Figures for 018268ROI12 after SAMtype: filled-segmentation pseudoimages (gating, truth, CNN), annotation-sorted z-scored marker heatmaps for all 6 orders of (gating subtype, truth_population, predicted_class), and barplots colored by gating subtype grouped by truth and by CNN. Marker features only (12 panel markers); no QC or model probability columns.",
+  "steps": [
+    {
+      "note": "SAM triplet with df restricted to the 12 panel markers (make_marker_triplet.py); obs/dfxy identical to bcc_018268ROI12_sam_all data",
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216",
+        "stem": "bcc_018268ROI12_sam_markers"
+      }
+    },
+    {
+      "note": "Segmentation-filled pseudoimages for the new gating labels and the truth/CNN comparison labels",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs\\pseudoimages",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "Subtype: Gating",
+          "Celltype: Gating",
+          "truth_population",
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.spatial",
+          "with": {
+            "colors": [],
+            "size_multiplier": 1,
+            "outlines": "y",
+            "segmentation_roots": [
+              "Z:/Multiplex_IHC_studies/BCC/BCC_matched_TMAs_and_resections/Slides/Analyzing/Lung_Liver/018268/Processed/ROI12"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "note": "Sorted heatmap, hierarchy gating > truth > cnn (one of the 6 unique orders; single-column layers avoid repeated-column products)",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs\\heatmaps",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "Subtype: Gating"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "truth_population"
+              ],
+              [
+                "predicted_class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Sorted heatmap, hierarchy gating > cnn > truth (one of the 6 unique orders; single-column layers avoid repeated-column products)",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs\\heatmaps",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "Subtype: Gating"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "predicted_class"
+              ],
+              [
+                "truth_population"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Sorted heatmap, hierarchy truth > gating > cnn (one of the 6 unique orders; single-column layers avoid repeated-column products)",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs\\heatmaps",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "truth_population"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "Subtype: Gating"
+              ],
+              [
+                "predicted_class"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Sorted heatmap, hierarchy truth > cnn > gating (one of the 6 unique orders; single-column layers avoid repeated-column products)",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs\\heatmaps",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "truth_population"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "predicted_class"
+              ],
+              [
+                "Subtype: Gating"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Sorted heatmap, hierarchy cnn > gating > truth (one of the 6 unique orders; single-column layers avoid repeated-column products)",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs\\heatmaps",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "Subtype: Gating"
+              ],
+              [
+                "truth_population"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Sorted heatmap, hierarchy cnn > truth > gating (one of the 6 unique orders; single-column layers avoid repeated-column products)",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs\\heatmaps",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "predicted_class"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [
+              [
+                "truth_population"
+              ],
+              [
+                "Subtype: Gating"
+              ]
+            ],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        }
+      ]
+    },
+    {
+      "note": "Barplots colored by the new gating subtype, x axis grouped by truth then by CNN",
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\figs\\barplots",
+        "repeat_column": "slide_scene",
+        "key_strings": [],
+        "categories": [
+          "Subtype: Gating"
+        ],
+        "autoclean": "n"
+      },
+      "steps": [
+        {
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "truth_population",
+              "predicted_class"
+            ],
+            "dendrogram": "n"
+          }
+        }
+      ]
+    }
+  ]
+}
