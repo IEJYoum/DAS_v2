@@ -1,0 +1,288 @@
+CELL ANNOTATION REVIEW: INTERACTION AND AGENT CONTRACT, v0
+2026-12-18
+Status: first-draft proposal for the viewer specialists to review.
+
+0. SCOPE AND OWNERSHIP
+
+Design a fast, pleasant review loop for disagreements between two or more
+single-cell annotation sets. Show one target cell with surrounding context;
+let a reviewer compare two candidate labels through their associated marker
+channels and explicitly choose A, B, or neither/ambiguous.
+
+This document proposes interaction behavior, observable contracts, optional
+cache strategies and acceptance checks. It is NOT a viewer architecture,
+data-ingestion, scientific-methodology or storage-design proposal. No viewer
+implementation or existing viewer plans were inspected to write it. Names
+below are conceptual, not requests for parallel APIs or new infrastructure.
+Viewer specialists should adapt these requirements to existing machinery.
+
+Use the current viewer's rendering, selection, channel controls and persistence
+where appropriate. Whether those facilities exist, and how they work, has not
+been assumed here. No agent framework dependency is required for the human UI.
+
+1. THE MINIMUM HUMAN LOOP
+
+One stable image dominates the screen. A small header identifies the case and
+progress. Along the bottom, three broad, adjacent buttons remain in fixed
+positions:
+
+    [ A: actual label name ] [ Neither / ambiguous ] [ B: actual label name ]
+
+The initial selection is always the middle button. The cursor in this spec is
+the logical selection highlight, NOT the operating system mouse pointer.
+Never warp the physical pointer or require a pointing-device gesture.
+
+While middle is selected: display the union of A-associated and B-associated
+marker channels, deduplicated by channel identity.
+While A is selected: display A-associated marker channels.
+While B is selected: display B-associated marker channels.
+
+Preview changes visibility only. The target, crop, zoom, channel colors and
+intensity mapping do not change. Selecting a label is not accepting it.
+Confirmation records the choice and advances to the next ready case, which
+again starts in neutral. An explicit neutral confirmation is a real review
+answer; an untouched case, skip or loading failure is not.
+
+Keep a quiet instruction line: "A/D or arrows: compare | Enter/Space: choose".
+Provide visible Previous/Undo, Skip and progress controls without cluttering
+the image. Skip records no label judgment. Do not conflate skip with ambiguous.
+Whether neither and ambiguous need separate recorded reasons is an owner
+decision; keep the requested three-button primary interaction either way.
+
+2. INPUT AND FEEL
+
+Keyboard:
+- Left arrow or A moves one position left; right arrow or D moves right.
+- Order is A, neutral, B; clamp at endpoints, never wrap.
+- Enter or Space confirms the selected button on a fresh key press.
+- Ignore repeated keydown confirmations. Holding Enter must never label a
+  stream of unseen cells. Do not confirm until a case is visibly ready.
+- Do not intercept letters, arrows or Space while a text field has focus.
+
+Pointer:
+- Hovering a button selects its preview; clicking confirms that button.
+- Leaving the button strip keeps the last preview, so moving into the image
+  to inspect the cell does not unexpectedly restore the union.
+- Mouse wheel/trackpad can step the selection while over the image/choice
+  area. Translate a deliberate scroll gesture into a discrete step; avoid
+  interpreting every high-resolution wheel event as a separate command.
+  Prefer one step per gesture for the prototype, then tune on actual devices.
+- Preserve the viewer's established modified zoom gesture; do not consume
+  scrolling elsewhere in the app or Ctrl+wheel browser zoom.
+
+Input arbitration:
+- Keyboard/wheel selection remains authoritative until the pointer actually
+  moves. A stationary mouse over A must not continually override keyboard B.
+- On case advance, suppress old hover state until pointer movement. Neutral
+  must really appear even if the pointer remains over the previous button.
+- A click that advances the case cannot also confirm the new case. Likewise,
+  a delayed click/held key cannot act on a different case than it began on.
+
+Feedback:
+- Highlight the selected button clearly using shape/border plus text, not
+  color alone. Channel colors belong to biology, not A/B selection.
+- Show the label and its currently displayed channels near the choice strip.
+- Keep labels/buttons fixed while loading; do not reflow on long names.
+- No animated crossfade between marker sets: blends could resemble expression
+  changes. Use immediate swaps. Optional button-only animation is cosmetic.
+- Errors preserve the case and previous answer; never silently advance.
+- Undo restores the actual previous answer and its case. A previous judgment
+  is shown as history, separate from the current preview highlight.
+
+3. IMAGE PRESENTATION: STABLE COMPARISON
+
+Required observable behavior:
+- The viewer provides a consistently identified target and a surrounding
+  buffer. The domain/viewer owners choose physical buffer size, centering,
+  resolution and cell correspondence; this document does not infer them.
+- A subtle target outline or locator distinguishes it from neighboring cells.
+  It can be hidden. Do not fill the target with an opaque class-colored mask.
+- A/B/neutral use exactly the same spatial transform and target indication.
+- Channel colors and intensity mapping remain fixed during the comparison;
+  no automatic per-preview renormalization or contrast rescaling.
+- Shared markers keep the same color and settings in all three previews.
+- A small legend identifies shared versus candidate-specific channels without
+  recoloring them. Marker association means an annotation expectation, not
+  proof of expression in this cell.
+- A missing/unavailable stain is explicitly marked, not rendered as a measured
+  negative. A candidate with no available associated channels gets an explicit
+  message; an empty/black image must not silently stand in for evidence.
+- If a structural/context channel is kept always visible, identify it as such
+  and use it identically in all previews. Owners decide whether this is needed.
+
+Optional assets (masks, reference images, measurements, explanatory text) can
+live in a secondary panel. Do not fetch/show every possible asset by default.
+Manual channel inspection is useful, but visibly marks a custom preview and
+offers a clear return to A/neutral/B presets. Record custom presentation state
+when retaining examples for model evaluation.
+
+For the first playable slice, prefer a locked comparison crop with an explicit
+inspect/zoom action over accidental pan/zoom during rapid classification.
+Returning from inspection must not lose the case or selected preview.
+
+4. TWO OR MORE ANNOTATION SETS
+
+The first interaction compares two candidate labels, not necessarily exactly
+two input files. A case needs an explicit mapping from its candidates to their
+annotation provenance. Agreement, absent labels and different cell identities
+are not UI details for this plan to resolve.
+
+If more than two distinct candidates exist, the viewer/domain owners must
+define case selection and interpretation. Do not silently run a knockout
+tournament, merge ambiguous votes, or infer a multi-class winner from one
+pairwise answer. Record the exact pair reviewed. Queue-generation strategy
+can evolve separately from the interaction.
+
+Keep source-to-side assignment stable within a case. For controlled studies,
+support a declared fixed or seeded counterbalanced assignment, recorded in
+the case. Never reshuffle sides while the user is comparing.
+
+5. SPEED AND CACHING: OPTIONS, NOT BACKEND CLAIMS
+
+Goal: switching previews should not require another data-source read. Ideally,
+the union of required channels is ready before the case becomes actionable;
+A and B then select already available content.
+
+Possible strategies for the viewer specialists to assess:
+- Reuse a bounded source-region/channel cache if the viewer already has one.
+- Prepare the current case and a small, bounded lookahead (start with 2 next
+  cases), plus a previous case for undo. Queue order may permit spatial reuse,
+  but must not quietly change the intended sampling policy.
+- Prioritize current data over speculative work. Obsolete prefetch results
+  may populate a valid cache but must never replace the current case.
+- Reuse the crop and channel data between A/B/neutral. If compositing is costly,
+  optionally cache three previews rather than recompositing each interaction.
+  Compare the memory/latency tradeoff before choosing this approach.
+- Bound memory in bytes, including decoded images and GPU resources, not just
+  number of cases. Large channel counts must not defeat a count-only limit.
+- Treat raw-region reuse and composed-preview reuse as different questions:
+  changing colors need not discard raw data, but does invalidate a composition.
+- Cache identity must include all inputs affecting the cached result: source
+  identity/revision, region, resolution, channels and, for rendered previews,
+  display settings and relevant overlay revisions. Existing equivalent keys
+  should be reused; no new caching framework is prescribed.
+- For large batches, avoid paying per-step network/model overhead when a
+  consumer can legitimately reuse already available observations.
+
+Loading behavior is a correctness feature:
+- Keep the previous image visibly marked "Loading next cell" or use a stable
+  placeholder; never label an old crop with new candidate names.
+- Enable confirmation only when the declared required evidence has rendered.
+  If partial evidence is reviewable, make it an explicit recorded mode, not an
+  automatic downgrade. Loading failures allow retry or skip, never auto-vote.
+- Background preparation must yield to input responsiveness. Do not launch
+  unbounded work for an entire slide or batch from this screen.
+
+Initial UX targets, to measure rather than promise:
+- Warm A/B/neutral switch: next rendered frame where possible; investigate
+  p95 above 50 ms. No blank intermediate frame.
+- Warm next-case display: aim for p95 below 100 ms on the deployment machine.
+- Measure cold/current loading separately; no guessed cold-load guarantee.
+- Correct evidence and bounded memory take priority over hiding slow loads.
+
+6. HUMAN, CV AND SCRIPTED CONSUMERS: ONE CASE, ONE DECISION CONTRACT
+
+The reusable unit is a review case and its observable state, not a simulated
+mouse. A scripted algorithm, CNN, RL policy or LLM adapter should not need to
+drive screen coordinates. Nor should the UI require an agent framework.
+
+Conceptual observation fields (map to existing viewer types):
+- session/case identity and revision;
+- target identity and crop/presentation identity;
+- candidates with stable keys, display labels, provenance and marker mapping;
+- readiness and missing-evidence status;
+- selected preview: A, neutral or B;
+- available actions;
+- requested image assets plus display metadata when that consumer needs them.
+
+Conceptual actions:
+- preview(A | neutral | B): changes observation, not annotation;
+- submit(case identity/revision, choice, unique submission identity);
+- skip(case identity/revision);
+- undo(previous decision identity), if authorized;
+- request optional inspection assets, if supported.
+
+The host/viewer validates stale cases, readiness and duplicate submissions for
+all consumers. Repeated delivery of the same submission cannot double-count.
+Return an explicit accepted/refused result with a reason; no guessed success.
+This is a logical contract, not a request to move validation to a new service.
+
+CV/RL adapters:
+- Offer reproducible images with declared geometry/channel/display metadata.
+  The human-equivalent track uses the same evidence and transforms as the UI;
+  deterministic raw-channel arrays are a separate, explicitly richer input
+  track if useful. Do not call these equivalent evaluation conditions.
+- A CNN can receive a fixed neutral-union observation and choose A/B/neutral
+  directly. It need not imitate humans switching previews if that serves no
+  experimental purpose. Interactive policies may request previews instead.
+- Keep policy outputs separate from accepted reviewer decisions and actual
+  ground truth. A human judgment is an annotation, not automatically truth.
+- Keep choice keys stable even if display labels or A/B placement change.
+- No online learning, reward definition, LLM turns or mandatory logging of
+  large tensors in this slice. Those are optional downstream consumers.
+
+A thin optional adapter may expose these actions to the NPC-style agent loop,
+but do not import that architecture or its conversation machinery into the
+viewer just to support future models. Keep expensive capabilities opt-in.
+
+7. SMALL, USEFUL EVIDENCE TRAIL
+
+On decisions, retain enough to reconstruct what was reviewed: case/pair and
+presentation revisions, selected answer, side assignment, reviewer/policy
+identity, and whether required evidence was missing or custom settings used.
+Undo/amendment refers to the original decision; it is not a second independent
+vote. Exact persistence/identity policy belongs to the existing app owners.
+
+Optional UX telemetry: current-case load and render-ready latency, preview
+switch latency, cache hits/misses, errors, number of comparisons, and decision
+time measured from ready. Keep agent inference time separate from image load.
+No full image/log dump on every hover. Make detailed traces bounded and opt-in.
+Recording clinical/research assets, identities or model requests must follow
+the project's actual privacy and access policy; no external model uploads are
+implied or authorized by this plan.
+
+8. DELIVERY: SMALL PROOF, THEN VIEWER INTEGRATION
+
+A. Review this interaction contract with the viewer specialists. Identify
+   existing equivalents and resolve only the blocking choices below.
+B. Build a lightweight interaction fixture using synthetic/prepared crops,
+   recognizable A-only/B-only/shared channels, and configurable load delays.
+   Prove keyboard/pointer behavior and stale-case protection without real data
+   integration. This fixture can be part of existing viewer test machinery.
+C. Wire one real disagreement queue using existing viewer facilities. Try a
+   short human session. Measure perceived switching/advance delays before
+   adding cache layers or elaborate animation.
+D. Exercise the same cases with one deterministic scripted consumer. Confirm
+   it reaches the same accepted decision records without screen automation.
+E. Only then add optional CV/LLM adapters, broader annotation-set scheduling,
+   or study-specific presentation variants as required.
+
+Focused checks, not a broad backend benchmark project:
+- A/B/neutral show exactly the expected channel sets and shared colors.
+- Target and crop remain identical through all preview changes.
+- Long labels, missing markers and slow/failed loads remain understandable.
+- Held Enter, wheel bursts and an unmoved mouse cannot label the next case.
+- Old asynchronous results cannot repaint or submit a newer case.
+- Undo/skip/retry cannot silently become neutral votes or duplicate decisions.
+- Changing annotations/display settings cannot reuse a stale composed image.
+- Keyboard-only, mouse and a common trackpad work through several cases.
+- A scripted consumer and the UI use the same readiness/refusal rules.
+- Warm latency and bounded memory remain acceptable over a modest queue.
+
+9. QUESTIONS FOR THE DOMAIN/VIEWER OWNERS
+
+1. How are cells matched across annotation sets, and which disagreements become
+   review cases? What happens when more than two distinct labels are present?
+2. Does neither/ambiguous need optional reasons, or is one combined answer
+   sufficient? Is skip a permitted workflow action?
+3. What crop buffer, spatial units and target indication are appropriate?
+   Are any context channels always visible?
+4. What is the authored label-to-marker mapping, and what evidence must be
+   present before the case is reviewable?
+5. Should source identity be shown or blinded? Is fixed-side or counterbalanced
+   placement preferred for the first actual use?
+6. Does the existing viewer conflict with the proposed wheel/zoom controls?
+
+These are invitations to the experts, not claims about current capabilities.
+The first implementation should preserve the simple compare-confirm loop and
+reuse the viewer rather than build a second viewer around it.
