@@ -48,6 +48,8 @@ V.apps.main=async h=>{
   const child=window.open(app+'.html?scene='+encodeURIComponent(panel.scene)+'&launch='+nonce,'_blank');if(!child)throw new Error('Allow editor tabs/popups for this viewer');launches.set(nonce,{window:child,input,timer:setTimeout(()=>launches.delete(nonce),15000)});
  }
  h.actions.push({label:'ROI',run:panel=>open('roi',panel)},{label:'Thresh',run:panel=>open('threshold',panel)});
+ const reviewButton=document.createElement('button');reviewButton.textContent='Cell annotation review (loaded dataset)';
+ reviewButton.onclick=()=>h.run(()=>open('cell_review',{scene:Object.keys(h.bundle.context.scenes)[0]}));$('role-controls').append(reviewButton);
  $('group').onchange=()=>h.run(async()=>{await values('group','group-value',true);await show();});$('subset').onchange=()=>h.run(async()=>{await values('subset','subset-value',false);await show();});$('subset-color').onchange=()=>h.run(show);
  for(const id of ['group-value','subset-value'])$(id).onchange=()=>h.run(show);$('show').onclick=()=>h.run(show);
  h.afterStore=async()=>{await choices();await show();};

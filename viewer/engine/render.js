@@ -61,7 +61,7 @@
       if(!C.own(context.scenes,panel.scene)||!scenes[panel.scene]?.channels) throw new Error('scene has no prepared visual assets: '+panel.scene);
       const region=panel.region==='full'?[0,0,...scenes[panel.scene].size]:panel.region;
       camera(region,panel.size);
-      if(!Array.isArray(panel.slots)||panel.slots.length>4) throw new Error('panel requires at most four channel slots');
+      if(!Array.isArray(panel.slots)) throw new Error('panel requires explicit channel slots');
       const seen=new Set();
       for(const slot of panel.slots){
         C.fields(slot,['channel','color','gain'],'channel slot');color(slot.color);

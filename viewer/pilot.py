@@ -85,7 +85,7 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
             if not isinstance(digest,str) or len(digest)!=64 or any(c not in '0123456789abcdef' for c in digest):raise ValueError('invalid image hash')
             if capture_dir is None or evidence.image_bytes((Path(capture_dir)/(digest+'.png')).read_bytes())!=digest:
                 raise ValueError('image evidence requires matching pixels in capture_dir')
-    if capture_dir is None and any(c["name"]=='view.capture' and not c.get('dryRun') for c in request["commands"]):
+    if capture_dir is None and any((c["name"]=='view.capture' or (c['name'] in ('review.next','review.previous') and c.get('args',{}).get('capture',True))) and not c.get('dryRun') for c in request["commands"]):
         raise ValueError("view.capture requires capture_dir")
     disk = load_store(store, context)
     diagnostics = list(disk["errors"])
@@ -205,7 +205,7 @@ def write_transcript(path,transcript,state,disk_records,*,capture_dir=None):
             entry["ok"]=final["ok"]
             if final["ok"]:entry["summary"]={"status":outcome.get("status"),"ids":len(outcome.get("ids",[]))}
             else:entry["summary"]=None;entry["error"]=final.get("error") or "save did not complete: "+str(outcome.get("status"))
-        if entry["name"]=="view.capture":
+        if entry["name"] in ('view.capture','review.next','review.previous'):
             if not final['ok']:entry.update(ok=False,summary=None,error=final.get('error','Capture delivery failed'))
             elif entry.get("summary") and isinstance(outcome.get("path"),str):
                 entry["summary"]["sha256"]=Path(outcome["path"].replace('\\','/')).stem
@@ -260,6 +260,7 @@ def main(argv=None,*,report=None):
     parser.add_argument("--capture-dir")
     parser.add_argument("--strict", action="store_true", help="Fail on any store/lineage error instead of operating on healthy columns")
     parser.add_argument('--summary', action='store_true', help='Print command results, not state/arguments. Full evidence is still written to --out.')
+    parser.add_argument('--review-agent',action='store_true',help='Print only source-blind review observations/receipts and capture paths; private evidence stays in the session')
     args = parser.parse_args(argv)
     result=None;folder=None;meta=None;written=False;image_path=None
     try:
@@ -303,6 +304,8 @@ def main(argv=None,*,report=None):
             raw=Path(args.image).read_bytes() if args.image else None
             request={'contract':'dasv.pilot','version':1,'commands':[{'name':'evidence.image','operation':'image_'+uuid4().hex,
                 'args':{'sha256':evidence.image_bytes(raw),'label':args.note or Path(args.image).name}}]} if args.image else json.loads(Path(args.request).read_text(encoding='utf-8-sig'))
+            if args.review_agent and (not isinstance(request,dict) or not isinstance(request.get('commands'),list) or any(not isinstance(c,dict) or c.get('name') not in ('review.next','review.preview','review.submit','review.previous','store.save') for c in request['commands'])):
+                raise ValueError('Review workers may only request review observations/decisions and store.save')
             if managed:
                 folder,meta=evidence.prepare(configured['root'],configured['bundle'],configured['store'],index,
                     directory=args.session_dir,label=args.label or Path(args.request or args.image).stem)
@@ -342,6 +345,12 @@ def main(argv=None,*,report=None):
         summary.update(commands=[{k:c[k] for k in ('name','operation','ok','result','error','duplicate') if k in c} for c in result.get('commands',[])],
                        errors=result.get('errors',[]),captures=result.get('captures',{}))
         if 'error' in result:summary['error']=result['error']
+    if args.review_agent:
+        allowed=('review.next','review.preview','review.submit','review.previous')
+        capture_ops={c['operation'] for c in result.get('commands',[]) if c['name'] in ('review.next','review.previous')}
+        summary={'ok':result['ok'],'commands':[{k:c[k] for k in ('name','ok','result') if k in c} for c in result.get('commands',[]) if c['name'] in allowed],
+                 'captures':{op:path for op,path in result.get('captures',{}).items() if op in capture_ops}}
+        if not result['ok']:summary['error']='Review request refused; ask the operator to inspect private session evidence.'
     if report is None:print(json.dumps(summary))
     else:report(summary)
     return 0 if result["ok"] else 1

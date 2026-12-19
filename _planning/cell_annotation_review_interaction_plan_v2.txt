@@ -1,0 +1,114 @@
+CELL ANNOTATION REVIEW v2 -- IMPLEMENTATION CONTRACT
+2026-12-18. v1 stands except where this contract changes it.
+
+USER DECISIONS
+1. Choose 2..999 distinct categorical viewer columns. Literal nonblank labels
+   only: "unlabelled" is a real candidate, not a special missing value. Ignore
+   consensus (one value), incomplete cells, and 3+-way disagreements. A 998:1
+   split still presents exactly two candidates, with votes/sources hidden.
+2. One recorded uint32 task seed deterministically shuffles queue and sides.
+   All consumers/replay use that order. No model/history-based prioritization.
+3. Initialize two NEW columns over every cell in task scope: review missing
+   everywhere, consensus the shared label only where every input agrees.
+   Partial completion is valid. Native missingness and mailbox representation
+   use explicit empty text "" (blank CSV cells). The native store, mail and
+   actual DAS reader preserve it; viewer rebuilding decodes blank as missing.
+   This is not pandas pd.NA inside live obs; neither float NaN nor literal
+   text "nan" is used as the native representation. Keep this distinction
+   explicit for downstream train/validation filtering.
+4. Neither writes reserved text "no_call" (refuse any candidate collision).
+   It is an explicit reviewed/unusable-for-validation outcome. Skip leaves
+   review missing. Neither can never reappear as an unanswered case.
+5. Presets contain {labels:[exact spellings], markers:[channel names]}.
+   Built-ins, project and recipe contributions are ADDITIVE. Matching two
+   differing presets is a setup error. Report ALL missing label presets at once.
+   Preset aliases select channels only; they do NOT collapse annotation labels.
+6. Worker observation/results contain no source names, votes or source revisions.
+   Private setup reports/session artifacts may contain them. Worker isolation
+   belongs to its host's tool permissions, not a promise from CSS hiding.
+
+IMPLEMENTATION SHAPE
+One review controller registered with the shared engine; a dedicated human
+page and pilot commands use it. Reuse render/geometry, records, project grant,
+mailbox, project configuration, sessions and recording player. No new service.
+
+Settings: columns, output_column, consensus_column, reviewer, seed, presets,
+styles (one color/gain per channel), schema_confirmed, padding, pixels.
+Python defaults live only in viewer/cell_review.py; setup resolves/saves through
+support.project_config and writes cell_review_settings.js for the human page.
+Recipes expose home.viewer_cell_review with a settings mapping and optional
+bundle. Upgrade existing runtime via backed-up viewer.refresh, no TIFF work.
+
+ENGINE / PASS 1
+Add engine/cell_review.js, installed into commands.js with narrow existing
+column/render/edit hooks. Do not call queued engine.do from inside a command.
+Store review state in the normal snapshot, deterministic from settings/input
+revisions/seed. Resume preserves issued presentations and partial decisions.
+Initial output records carry task identity; never adopt arbitrary old output
+columns or overwrite source columns. Reject changed task inputs on continuation.
+Missing consensus/review values use the verified representation; no_call remains
+a distinct nonmissing string. Existing public mail behavior remains explicit.
+
+Commands (shared human/pilot):
+  review.start {settings}: inventory/validate; stage both output columns; setup
+    report may show source/vocabulary warnings. No scientific majority inference.
+  review.next {count}: issue up to 8 small ready/blocked cases. Each public case
+    has opaque case/presentation IDs, two labels in display order and actions.
+    Return a recorded grid capture, rows=cases, columns=Neither/left/right,
+    with IDs/labels drawn on it. Public results omit source identities/obs IDs.
+    The human app uses capture:false and current+2 prepared cases, avoiding PNG
+    encoding and an unbounded bitmap archive during rapid manual decisions.
+  review.preview {presentation_id,choice}: changes selection only; use already
+    rendered canvases. No I/O or per-hover query on the human path.
+  review.submit {decisions:[{presentation_id,choice}]}: actual label, no_call or
+    skip. Per-case accepted/refused receipts; stale/unready/invented choices fail
+    without shifting other cases. Duplicate submissions cannot advance twice.
+  review.previous {}: revisit last decision for amendment, not an extra vote.
+    Saved answers are replaced by normal successor records, not deleted.
+  store.save and existing native export/mail retain their usual ownership.
+
+Rendering derives padded crop from geometry.cell bounds, not dfxy. Prepared
+images show segmentation outlines and a distinct target, same camera and fixed
+channel styling across all previews. Lift the renderer's artificial four-slot
+restriction for explicit presets; do not change other apps' four controls.
+Prepare bounded current/batch canvases, no entire-task image cache. Missing
+channels/masks block the case visibly; allow skip/retry, not negative fallbacks.
+Small agent batches amortize pilot browser startup. The worker need not imitate
+human hover actions. No mandatory thumbnails/tensor dumps on every preview.
+
+HUMAN / PASS 2
+Dedicated cell_review.html/js uses shared engine/project I/O but does not expose
+source dropdowns, generic state dump or classifier overlays to the reviewer.
+An operator-only setup screen may show them before starting.
+Three fixed buttons: left label | Neither | right label; starts neutral.
+Hover OR arrows/A/D move a strong outline cursor, Enter confirms. Selection
+is not submission. Keep stationary hover from overriding keyboard choice.
+Ignore held Enter and stale pointer events across presentation changes.
+Use native dark styling; fixed labels/layout; stable images without crossfade.
+Wheel remains zoom, not voting. Crop inspection may enlarge the prepared image;
+it must not move the target or change normalization. Block confirmation until
+ready. Save receipts are distinct from staged decisions; save failure pauses
+progression and retains work. Provide Skip, Previous/Edit, save/export and mail.
+
+AGENT / PASS 3 AND REAL QUEUE
+Public observation and submission receipts are the worker boundary, NOT the
+full pilot result/snapshot/transcript. A small --review-agent output projection
+may expose only review.next/submit/preview/previous receipts and capture paths;
+setup belongs to the operator. Full evidence stays in its normal session files.
+No source names/vote counts/source revisions in images or public receipts.
+Recorded --replay must reproduce seeded queue, sides, edits and capture hashes
+(pixel hash differences remain informational under the existing replay rules).
+
+Tests: 2/3/999-column distinct-value cases; missing versus literal placeholders;
+consensus over ALL selected sources; overlapping/additive/missing presets;
+no_call collision/requeue; skip and stale/duplicate/partial batch receipts;
+same seed/order through snapshot/replay; five-channel image; hover/keyboard/
+held Enter; save errors; native save/reopen/mail/DAS missing-value roundtrip.
+Keep original viewer/ROI/threshold tests passing.
+
+Real read-only setup smoke: bcc_018268ROI12_gating_20261216,
+viewer_v2_final_4roi; Subtype: Gating, truth_population, predicted_class.
+Expect vocabulary warnings (e.g. NL/T/NOT_IMMUNE_NOT_EPI). Do NOT silently map
+hierarchies or make real human judgments. Use fresh output names and do not
+publish real decisions for the user. Report exact setup blockers, sample queue
+counts and sample images. Claude will judge the actual queue after code review.

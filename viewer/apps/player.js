@@ -13,7 +13,7 @@
   // ---- data -------------------------------------------------------------------
   function digest(entry) {
     if (!entry.ok || entry.dryRun) return null;
-    if (entry.name === 'view.capture') return entry.summary?.sha256 || null;
+    if (['view.capture','review.next','review.previous'].includes(entry.name)) return entry.summary?.sha256 || null;
     if (entry.name === 'evidence.image') return entry.args?.sha256 || null;
     return null;
   }

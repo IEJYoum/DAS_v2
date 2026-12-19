@@ -34,7 +34,7 @@
     const fingerprint = await V.files.hash(V.transcripts.fingerprintText(bundle.context, bundle.scenes, bundle.columns || []));
     const problems = [];
     const images=transcript.images||{};
-    const required=new Set(entries.filter(e=>e.ok&&!e.dryRun).map(e=>e.name==='evidence.image'?e.args.sha256:e.name==='view.capture'&&C.own(transcript,'images')?e.summary?.sha256:null).filter(Boolean));
+    const required=new Set(entries.filter(e=>e.ok&&!e.dryRun).map(e=>e.name==='evidence.image'?e.args.sha256:['view.capture','review.next','review.previous'].includes(e.name)&&C.own(transcript,'images')?e.summary?.sha256:null).filter(Boolean));
     for(const hash of required){
       try{
         if(typeof images[hash]!=='string'||!images[hash].startsWith('data:image/png;base64,')||await pngHash(images[hash])!==hash)throw new Error('missing/corrupt');
@@ -74,7 +74,7 @@
       if (recorded.ok !== replayed.ok) mismatches.push({field: 'ok', recorded: recorded.ok, replayed: replayed.ok});
       if ((recorded.error || null) !== (replayed.error || null)) mismatches.push({field: 'error', recorded: recorded.error || null, replayed: replayed.error || null});
       const summary = V.transcripts.summarize(replayed);
-      if (recorded.name === 'view.capture' && summary) {
+      if (['view.capture','review.next','review.previous'].includes(recorded.name) && summary) {
         const png = engine.captures()[recorded.operation];
         if (png) { summary.sha256 = await pngHash(png); engine.releaseCapture(recorded.operation); }
         // Pixel identity is informational: it depends on browser/version, not only on the data.
@@ -82,7 +82,7 @@
         delete summary.sha256;
       }
       const expected = recorded.summary ? copy(recorded.summary) : null;
-      if (expected && recorded.name === 'view.capture') delete expected.sha256;
+      if (expected && ['view.capture','review.next','review.previous'].includes(recorded.name)) delete expected.sha256;
       if (!C.equal(expected, summary)) mismatches.push({field: 'summary', recorded: expected, replayed: summary});
       if (!C.equal(recorded.created || [], replayed.created || [])) mismatches.push({field: 'created', recorded: recorded.created || [], replayed: replayed.created || []});
       for (const id of replayed.created || []) {

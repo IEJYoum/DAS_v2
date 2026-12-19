@@ -152,6 +152,10 @@ def write_runtime(out,index):
     shutil.copyfile(ROOT/'apps/panels.js',out/'panels.js')
     for name in ('player.html','player.js'):shutil.copyfile(ROOT/'apps'/name,out/name)
     if 'project' in index:
+        for name in ('cell_review.html','cell_review.js'):shutil.copyfile(ROOT/'apps'/name,out/name)
+        if not (out/'cell_review_settings.js').exists():
+            from .cell_review import DEFAULT_SETTINGS
+            write_lf(out/'cell_review_settings.js','window.DASV_CELL_REVIEW_SETTINGS='+canonical(DEFAULT_SETTINGS)+';\n')
         for name in ('common.js','project_io.js','main.js','roi.js','threshold.js','apps.css'):shutil.copyfile(ROOT/'apps'/name,out/name)
         shell=(ROOT/'apps/shell.html').read_text(encoding='utf-8')
         for app,name in (('main','index.html'),('roi','roi.html'),('threshold','threshold.html')):

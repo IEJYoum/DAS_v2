@@ -78,5 +78,5 @@ async function start(){
  ready.textContent=JSON.stringify({ok:true,app,scene:h.scene||null,view:h.engine.read().view,plots:h.plotInfo||null});
  }catch(e){$('notice').textContent='Error: '+e.message;ready.textContent=JSON.stringify({ok:false,error:e.message});}
 }
-V.app={start,create,$,option,csv,parseCSV,download};
+V.app={start,create,launch,$,option,csv,parseCSV,download};
 })(window);

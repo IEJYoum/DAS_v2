@@ -35,6 +35,8 @@ After generation, viewer.pilot --project PROJECT supports small unattended
 viewer commands; viewer.app_pilot captures the actual app UI. Use these for
 targeted inspection/editing, not as an alternate generation workflow. Browser
 folder permission is a human grant; Python commands use the configured store.
+Blinded cell-by-cell curation is prepared by home.viewer_cell_review; see
+cell_annotation_review_v0.txt for presets, seeded tasks and the worker boundary.
 
 Automatic agent sessions
 ------------------------

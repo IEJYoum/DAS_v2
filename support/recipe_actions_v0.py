@@ -155,6 +155,11 @@ MENUS = {
                    'values': ('mapping', 'Marker -> exact slide_scene -> finite cutoff; values are in the viewer measurement units, not display pixel intensities.'),
                    'bundle?': ('path', 'Optional explicit viewer bundle; empty/omitted uses the configured viewer.')
                }),
+        Action('home.viewer_cell_review', 'set up cell annotation review', 'controler:startup_cell_review',
+               'Refresh an existing viewer and save resolved review settings. Does not edit scientific data or start a review task.', {
+                   'settings': ('mapping', 'Cell review settings: columns (2..999 exact text names), output_column, consensus_column, reviewer, seed, additive presets [{labels, markers}], styles {channel: {color, gain}}, schema_confirmed, padding and pixels. {} reuses project settings.'),
+                   'bundle?': ('path', 'Optional existing project viewer bundle; omitted/empty uses the configured viewer.')
+               }),
     ],
     "ifp.main": [
         Action("ifp.selection", "general data handling", "IFprocessing7:selection", "Data handling commands.", {}, "ifp.selection"),

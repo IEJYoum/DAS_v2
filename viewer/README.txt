@@ -13,6 +13,9 @@ viewer files and classifier behavior are unchanged. See the viewer recipe guide
 for the current input/output contracts.
 
 Implemented
+  Seeded source-blind single-cell review, two new output columns, additive marker
+  presets, human keyboard/hover app and agent batch captures. See
+  _usage_guides/cell_annotation_review_v0.txt; setup is home.viewer_cell_review.
   Exact loaded-cell context and immutable typed column records (version 1).
   Sequential edits, sibling conflict versions, semantic retry deduplication.
   Scope-independent records; visible per-lineage quarantine rather than store outage.

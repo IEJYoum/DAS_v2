@@ -1,0 +1,219 @@
+CELL ANNOTATION REVIEW v0
+
+Purpose
+Review exactly two distinct literal labels among ALL selected categorical
+columns, not a pairwise comparison of the first two columns. Select 2..999
+distinct text column names. Only complete cells with exactly two distinct labels
+enter the disagreement queue. All-input consensus, incomplete cells, and 3+-way
+disagreements do not. A 998:1 split is still a two-candidate case, not a majority
+decision. Literal labels such as "unlabelled", "NA" or "nan" are not placeholders
+and receive no special interpretation.
+
+Setup existing viewer (no image rebuild)
+Use an already built project viewer, normally pinned by viewer_last_html in
+project config. --bundle can pin a different existing viewer of the same project.
+Setup reads bundle metadata only, calls existing viewer.refresh with a fresh
+backup folder next to the bundle, then writes cell_review_settings.js. No source
+TIFF is read; no review task, output columns, annotations, threshold edits, or
+scientific triplet changes are made by setup.
+
+Run from the DAS_v2 folder using the DAS Python environment:
+  python -m viewer.cell_review --project P --settings settings.json
+  python -m viewer.cell_review --project P --settings settings.json --bundle B
+
+settings.json contains a mapping, for example:
+  {
+    "columns": ["Annotation A", "Annotation B", "Annotation C"],
+    "output_column": "review_round_1",
+    "consensus_column": "consensus_round_1",
+    "reviewer": "reviewer_01",
+    "seed": 7,
+    "schema_confirmed": false,
+    "presets": [{"labels": ["B lymphocyte"], "markers": ["CD20"]}],
+    "styles": {"CD20": {"color": "#00ff00", "gain": 1}},
+    "padding": 40,
+    "pixels": 256
+  }
+
+The Python API is prepare(project, settings, bundle=None). It returns resolved
+settings plus settings_path, bundle, html, backup and config_file paths.
+resolve_settings(settings, index, *, saved=None) performs resolution and
+validation without writes. Defaults live only in viewer/cell_review.py. Python
+resolves defaults < saved < explicit values; presets are additive and styles
+merge by channel. Unknown settings fail rather than being silently discarded.
+Saved settings use support.project_config's single key:
+  viewer_cell_review_settings_json
+There are no new viewer bundle metadata keys or separate config owners.
+
+Columns must be explicit on first setup; {} reuses saved settings thereafter.
+Defaults: output_column=cell_review, consensus_column=cell_review_consensus,
+reviewer=reviewer, seed=0, schema_confirmed=false, padding=40 native image pixels,
+pixels=256 rendered pixels (integer 96..768). Seed is an integer uint32; padding
+is finite and nonnegative. Choose a real reviewer ID and two fresh output names.
+Styles expand prepared channel names with deterministic colors and gain=1;
+explicit colors are #RRGGBB and gains must be finite. No biological interpretation
+is inferred from a color. The JS fallback for an absent style is deterministic
+categoryColor(channel) with gain=1.
+
+Presets and schema
+Built-in presets map B / B cell / B_Cell to CD20, and T / T cell / T_Cell to
+CD3, CD4, CD8. Each preset contains one labels list and one ordered markers list.
+Project and recipe presets can extend spellings for the same marker list or add
+new presets. They never replace built-ins. A spelling assigned to different
+marker lists is an error. Matching is exact: no case folding, fuzzy matching,
+trimming or placeholder interpretation. Aliases ONLY choose display channels;
+they never rename, collapse or merge candidate labels.
+
+Python validates basic settings, preset ambiguity and prepared style channels.
+It checks known built-in column types; native-store source availability and
+fresh output names against the full live column inventory are checked by JS.
+JS inventories actual labels and reports ALL missing presets together before
+review. JS also owns source-label schema warnings and explicit confirmation.
+Inspect incompatible vocabularies/hierarchies before setting schema_confirmed
+true; that flag is not permission to normalize labels or infer a majority.
+Unavailable images/markers block cases visibly, not as negative evidence.
+
+Human and recipe entry points
+Open the NEW dedicated bundle/cell_review.html, not a generic common app shell.
+It reads window.DASV_CELL_REVIEW_SETTINGS from cell_review_settings.js and passes
+ONE mapping as review.start args {"settings": resolved_settings}. Raw JS callers
+must supply fully resolved settings; Python owns the defaults.
+Freshly built project viewers package the same Python defaults for first-time
+operator setup, so the Main viewer's Cell review button also works before any
+review recipe has been run. Existing viewers need a runtime refresh/setup first.
+
+Recipe step (settings may be partial over saved project settings):
+  {
+    "do": "home.viewer_cell_review",
+    "with": {
+      "settings": {"columns": ["Annotation A", "Annotation B"], "seed": 7},
+      "bundle": "P/viewer_v2"
+    }
+  }
+bundle is optional. The wrapper uses the active state's data_folder. Collection
+records choices only; replay performs setup, not scientific review decisions.
+
+Review semantics and outputs
+JS review.start initializes TWO NEW text columns across task scope. The review
+column starts blank everywhere; the consensus column contains the shared source
+label only where ALL selected inputs agree. Both outputs remain separate from
+the source columns. Existing arbitrary output columns must never be adopted or
+overwritten. Resuming a task uses its normal saved task/session identity, not
+another setup step with colliding output names.
+
+The reviewer sees two labels in seeded side order without source column names,
+vote counts or source revisions. Hover/arrow selection is not submission; Enter
+or explicit confirmation makes the decision. Neither writes reserved "no_call";
+an input candidate named no_call is refused. Skip leaves the review value blank.
+Partial completion is valid. Previous/Edit amends a prior decision rather than
+adding a vote. Fixed seed deterministically orders queue and sides; it is not
+model- or history-based prioritization.
+
+Missing output sentinel is empty text '', NOT native null, float NaN, or the
+literal label "nan". Native records, mail CSV and the DAS reader preserve empty
+text. Rebuilding a viewer from blank CSV cells decodes them as None/missing.
+Downstream training/validation MUST exclude blank/empty strings, null/missing,
+and reserved no_call. Do not rely solely on pd.isna for live obs: empty strings
+are not pandas missing values. Do not discard literal "nan" labels by accident.
+Consensus and reviewed labels have different provenance; do not silently pool
+them as equally human-validated outcomes.
+
+Batchpilot task sessions
+Use the shared review.start / review.next / review.submit controller through
+batchpilot task sessions, retaining session identity/snapshot between batches.
+Start once with {"settings": resolved_settings}; review.next {"count": N} issues
+up to eight source-blind cases with presentation IDs and a recorded grid image.
+Submit decisions by presentation ID, not guessed cell IDs. Stale/duplicate or
+unready submissions are refused without advancing unrelated cases. Save/resume
+through the existing session/native-store path; keep full setup/evidence private.
+The worker boundary must expose only public review observations/receipts and
+capture paths, not full snapshots, source columns or operator transcripts.
+Worker tool permissions, not CSS hiding, enforce source blindness.
+
+Annotation persistence, native export, ROI mail and DAS import retain their
+existing explicit owners. A staged decision is not a successful save receipt.
+Check saves before continuing; setup itself never publishes scientific edits.
+
+Concrete agent calls
+The operator starts a managed session with a normal pilot request containing:
+  {"name":"review.start","operation":"start_review",
+   "args":{"settings": FULLY_RESOLVED_SETTINGS}}
+then store.save. Obtain resolved settings from prepare() or resolve_settings();
+do not pass partial recipe settings straight to the JS command.
+Start with --project P --request setup.json --label review_round_1; keep the
+returned session_dir. Operator setup and its source-bearing reports stay private.
+
+For the worker's next request use:
+  python -m viewer.pilot --project P --session-dir NAME --request batch.json --review-agent
+batch.json commands can contain:
+  {"name":"review.next","operation":"batch_1","args":{"count":8}}
+The response has cases plus captures paths. The grid has one row per case and
+columns Neither, left, right; compare labels using the case_id in the image.
+Submit a small batch, then store.save, in the same worker request:
+  {"name":"review.submit","operation":"decisions_1","args":{"decisions":[
+    {"presentation_id":"RETURNED_ID","choice":"EXACT_CANDIDATE_LABEL"},
+    {"presentation_id":"OTHER_RETURNED_ID","choice":"no_call"}]}}
+  {"name":"store.save","operation":"save_1","args":{}}
+Check EACH receipt's status as well as overall request success. Mixed valid and
+invalid submissions return per-case accepted/refused receipts. Use new operation
+IDs for new actions; retrying an operation never advances twice.
+End when cases is empty; remaining counts unscanned queue positions and may
+still include already-answered cells that will be filtered when reached.
+Skip can be {presentation_id, choice:"skip", skip:true}; the explicit flag also
+works when the actual literal candidate label happens to be "skip". Without
+that flag a real candidate called "skip" remains a label, not a placeholder.
+
+--review-agent refuses mixed requests containing source queries, image overlays,
+setup or other non-review commands. It returns only allowed review results and
+their captures, not snapshots/source revisions/errors revealing private setup.
+It is an output/tool contract, NOT filesystem isolation. Give a blinded worker
+only the wrapper tools/returned captures, never operator artifacts or arbitrary
+project read access. pilot --replay remains an operator verification command.
+
+Human flow
+After setup, use Main's "Cell annotation review (loaded dataset)" button or
+open cell_review.html. Scope is ALL cells loaded into that viewer, not its
+current visual Group/Subset filter. Build a subset viewer first to restrict it.
+Open/grant the project folder, select sources in operator setup, then Start.
+The human page prepares current + up to two next cases. Hover or A/D/arrows
+switches prepared canvases immediately. Enter confirms; holding it cannot vote
+on the next case. Wheel/Inspect enlarges the same evidence, not a new contrast.
+Confirmation stages and saves before advancing. Save failure retains the case
+and pending edit; Retry Save completes it before the next case is shown.
+Previous/Edit can suspend the current unanswered cases without judging them.
+Skipping an amendment clears the prior answer back to blank.
+
+Human review.next/previous calls use capture:false: no PNG compression or growing
+bitmap archive on each hover/decision. Export Transcript retains the command
+record; requested screenshots use app_pilot or the normal image attachment path.
+Agents default to recorded grid captures. These modes share the same rendered
+evidence and submission controller, not two annotation implementations.
+
+Only the current bounded frame cache is retained; revisiting older cases may
+read cached tiles/re-render. The task seed and reviewer are recorded in native
+record provenance as well as the task snapshot. An unchanged task can reopen
+from saved output roots without blanking earlier decisions. A different source
+revision/cell-to-mask mapping requires fresh outputs/task identity.
+Pilot snapshots retain detailed navigation/skip history. A human page reopened
+from native outputs reconstructs the seeded queue and retains saved judgments;
+Previous/Edit history is limited to the current browser run.
+
+Known real-project setup check (2026-12-18)
+Read-only dry-run on bcc_018268ROI12_gating_20261216/viewer_v2_final_4roi:
+4 scenes, 74,813 cells; selected Subtype: Gating / truth_population /
+predicted_class. It correctly stopped and reported all missing presets:
+Artifact, CD4_T, CD8_T, DC, EPI, MACROPHAGE, MONOCYTE, NEUTROPHIL, NL,
+NOT_IMMUNE_NOT_EPI, NOT_MYELOID_NOT_LYMPHOID, SMA_STROMAL, unlabelled.
+No records were staged or published. Author those exact presets and resolve
+hierarchy mismatches upstream before real curation. The built-in T preset also
+expects CD4/CD8; unavailable channels block cases. Reconfigure the single Python
+default list for the actual panel rather than silently omitting required stains.
+Filter inventory in that dry-run: 38,061 two-way cases, 21,349 consensus cells,
+15,403 multiway exclusions, 0 incomplete. These are literal-label counts before
+upstream vocabulary/granularity standardization, not a validated adjudication set.
+
+Use one coordinator per task/output pair, or distinct reviewer output columns;
+the existing native store exposes concurrent forks rather than merging judgments.
+Large-history save/materialization costs are inherited from the record engine.
+No long-session throughput or real 74k-cell latency claim is made by the synthetic
+interaction tests. Measure that during the real-queue review before scaling up.

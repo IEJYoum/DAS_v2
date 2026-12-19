@@ -39,6 +39,10 @@
           legend: (p.legend || []).map(e => ({value: e.value, count: e.count}))}))};
       case 'view.capture': return {...pick('capture', 'token', 'size'), ...(typeof r.path === 'string' ? {sha256: r.path.split(/[\\/]/).pop().replace(/\.png$/, '')} : {})};
       case 'evidence.image': return pick('sha256', 'label');
+      case 'review.start': return pick('task_id','counts','warnings','missing_value','no_call');
+      case 'review.next': case 'review.previous': return {...pick('cases','remaining','capture','size'),...(typeof r.path==='string'?{sha256:r.path.split(/[\\/]/).pop().replace(/\.png$/,'')}:{})};
+      case 'review.preview': return copy(r);
+      case 'review.submit': return pick('receipts');
       default: return null;
     }
   }
@@ -62,7 +66,7 @@
     if (snapshot !== null) {
       // session/baseline were added for transcripts; older snapshots start a new transcript identity.
       const tracked = C.own(snapshot, 'session');
-      C.fields(snapshot, ['contract', 'version', 'dataset', 'cell_index_rev', 'committed', 'pending', 'history', 'next', 'selections','view', ...(tracked ? ['session', 'baseline'] : [])], 'session');
+      C.fields(snapshot, ['contract', 'version', 'dataset', 'cell_index_rev', 'committed', 'pending', 'history', 'next', 'selections','view', ...(tracked ? ['session', 'baseline'] : []),...(C.own(snapshot,'review')?['review']:[])], 'session');
       if (snapshot.contract !== 'dasv.session' || snapshot.version !== 3 || snapshot.dataset !== context.dataset ||
           typeof snapshot.cell_index_rev !== 'string') throw new Error('incompatible session snapshot');
       if (!Array.isArray(snapshot.committed) || !Array.isArray(snapshot.pending) || !Array.isArray(snapshot.history) ||
@@ -108,7 +112,7 @@
     };
     const visual=V.view.create(context,copy(scenes),built,state,()=>committed.concat(pending),snapshot===null?null:snapshot.view,columnRoot,getSelection);
     const canRender=Object.values(scenes).some(scene=>scene.geometry&&typeof scene.geometry==='object'&&scene.channels);
-    const api = {};
+    const api = {};let review=null;
     api.command = (name, def) => {
       C.text(name, 'command');
       if (registry.has(name)) throw new Error('command registered twice: ' + name);
@@ -168,7 +172,7 @@
     };
     api.ready = () => queue;
     api.snapshot = () => copy({contract: 'dasv.session', version: 3, dataset: context.dataset,
-      cell_index_rev: context.cell_index_rev, session: sessionID, baseline, committed, pending, history, next, selections:Array.from(selections.values()),view:visual.snapshot()});
+      cell_index_rev: context.cell_index_rev, session: sessionID, baseline, committed, pending, history, next, selections:Array.from(selections.values()),view:visual.snapshot(),...(review?.snapshot()?{review:review.snapshot()}:{})});
     api.session = () => sessionID;
     // Transcript: header + compact entries + every record needed to re-execute them.
     // Callers that own extra records (e.g. the Python pilot's disk store) may add to `records`.
@@ -217,9 +221,9 @@
       affected:Object.keys(r.changes).length, scope:r.scope});
     const stageEdit = r => {pending.push(r); return {status:'staged', ...previewEdit(r), record:r.id};};
     api.canvas=id=>visual.canvas(id);
-    api.captures=()=>visual.captures();
+    api.captures=()=>({...visual.captures(),...(review?.captures()||{})});
     // Verification only needs each capture's hash; releasing it keeps long sessions under the batch limit.
-    api.releaseCapture=operation=>visual.releaseCapture(operation);
+    api.releaseCapture=operation=>{visual.releaseCapture(operation);review?.release(operation);};
     api.preview=(panel,region)=>visual.preview(panel,region);
     api.command('view.clear',{args:[],schema:{},example:{},help:'Clear visible panels; an empty filter never keeps a previous view.',validate:()=>null,preview:()=>({panels:0}),run:()=>visual.clear()});
     api.command('view.set',{
@@ -481,6 +485,8 @@
       },
       preview: r => ({record: r.id}), run: r => {pending.pop(); return {record: r.id, status: 'undone'};}
     });
+    if(V.cellReview)review=V.cellReview.install(api,{context,built,state,records:()=>committed.concat(pending),
+      label:(args,op)=>registry.get('cells.label').validate(args,op),stage:stageEdit,baseURL:columnRoot,scenes},snapshot?.review||null);
     return api;
   }
   V.createSession = create;

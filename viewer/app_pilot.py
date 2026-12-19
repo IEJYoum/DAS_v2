@@ -10,7 +10,7 @@ from .browser import run_html
 
 
 def capture_app(project,app,*,scene=None,launch=None,out,browser=None,bundle=None):
-    if app not in ('main','roi','threshold'):raise ValueError('unknown application')
+    if app not in ('main','roi','threshold','cell_review'):raise ValueError('unknown application')
     locations=project_locations(project,bundle=bundle);bundle=locations['bundle'];index=json.loads((bundle/'index.json').read_text(encoding='utf-8'))
     if index['context']['dataset']!=locations['dataset']:raise ValueError('configured viewer dataset differs')
     if scene is not None and scene not in index['context']['scenes']:raise ValueError('unknown exact slide_scene')
@@ -26,7 +26,7 @@ def capture_app(project,app,*,scene=None,launch=None,out,browser=None,bundle=Non
 
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--project',required=True);parser.add_argument('--app',choices=['main','roi','threshold'],required=True)
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--project',required=True);parser.add_argument('--app',choices=['main','roi','threshold','cell_review'],required=True)
     parser.add_argument('--scene');parser.add_argument('--out',help='Explicit scratch capture directory (no automatic session)');parser.add_argument('--browser')
     parser.add_argument('--session-dir',help='Append capture to this project viewer session');parser.add_argument('--label');args=parser.parse_args(argv)
     if args.out and (args.session_dir or args.label):parser.error('scratch --out cannot mix with --session-dir/--label')

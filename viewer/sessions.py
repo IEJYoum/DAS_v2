@@ -33,7 +33,7 @@ def save_image(raw,directory):
 
 def image_digest(entry):
     if not entry.get('ok') or entry.get('dryRun'):return None
-    if entry['name']=='view.capture':return (entry.get('summary') or {}).get('sha256')
+    if entry['name'] in ('view.capture','review.next','review.previous'):return (entry.get('summary') or {}).get('sha256')
     if entry['name']=='evidence.image':return entry['args'].get('sha256')
     return None
 

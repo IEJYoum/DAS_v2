@@ -3222,6 +3222,23 @@ def startup_viewer_thresholds(state: SessionState, values=None, bundle=None):
     return result
 
 
+def startup_cell_review(state: SessionState, settings=None, bundle=None):
+    """Prepare the existing viewer's review app without editing live scientific data."""
+    import json
+    settings=recipe.ask('settings',settings,lambda:json.loads(io.iget('Cell review settings JSON: ')))
+    bundle=recipe.ask('bundle','' if bundle is None else bundle)
+    if recipe.collecting():return state
+    from viewer.cell_review import prepare
+    result=prepare(state.data_folder,settings,bundle=bundle or None)
+    owner=recipe.current_step()
+    if owner is not None:
+        owner.outputs.extend([result['settings_path'],result['html']])
+        owner.scope['viewer_cell_review_settings']=result['settings']
+    invalidate_project_config(state.data_folder)
+    io.iprint('Cell review settings:',result['settings_path'],'| app:',result['html'])
+    return result
+
+
 def startup_viewer(state: SessionState, scenes=None, markers=None, dataset=None,
                    output_folder=None, preview_only=None):
     """Recipe entry for saved-triplet generation; leave the legacy live-data menu alone."""

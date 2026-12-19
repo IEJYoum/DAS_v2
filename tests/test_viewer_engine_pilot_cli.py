@@ -9,6 +9,15 @@ from viewer import pilot
 
 
 class PilotCliTests(unittest.TestCase):
+    def test_review_worker_malformed_requests_fail_without_private_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);request=root/'request.json'
+            for payload in (None,[],{}, {'commands':None}):
+                request.write_text(json.dumps(payload));out=io.StringIO()
+                with patch('sys.stdout',out):
+                    status=pilot.main(['--bundle',str(root),'--store',str(root/'store'),'--out',str(root/'result.json'),'--request',str(request),'--review-agent'])
+                self.assertEqual(status,1);summary=json.loads(out.getvalue());self.assertEqual(summary['captures'],{});self.assertEqual(summary['commands'],[])
+
     def test_transcript_capture_hash_is_independent_of_path_platform(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'transcript.json';digest='a'*64
