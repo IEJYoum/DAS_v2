@@ -1,0 +1,229 @@
+CELL ANNOTATION REVIEW: IMPLEMENTATION PLAN, v1
+2026-12-18
+Status: proposed implementation; no application code changed by this document.
+Supersedes the open interaction choices in v0; preserve v0 for reference.
+
+1. GOAL AND FIXED SCOPE
+
+Curate single-cell annotations by choosing between two named candidate labels,
+blinded to which annotation sets proposed them and to their vote counts.
+Use the viewer's existing obs columns, images, masks and persistence. This is a
+new app on the shared viewer engine, not another viewer or a voting algorithm.
+
+The operator selects between 2 and 999 DISTINCT categorical annotation columns.
+For each cell, count distinct label VALUES across ALL selected columns.
+Exactly two distinct values qualifies. One is consensus; three or more is
+excluded. Column order and majority size must not select the winning label.
+Examples: A/B qualifies; A/A/B qualifies; 998 A plus one B qualifies;
+A/A/A and A/B/C do not. "Two-way" means two values, not two input columns.
+
+Do not add multiway adjudication, online learning, ontology merging, generic
+policy adapters, wheel-based voting or configurable ambiguity reasons now.
+
+2. LAUNCH SETTINGS AND MARKER PRESETS
+
+The operator chooses columns from the current viewer's available categorical
+annotations. No separate annotation upload or alternative matching convention.
+Exact obs index identifies the cell; slide_scene identifies its spatial scene.
+Reject duplicate columns and use a fresh output annotation column, never an
+input column. Pin selected source column IDs/revisions for this review task.
+
+Put the easy-to-edit DEFAULT_LABEL_MARKERS dict in viewer/cell_review.py:
+    {"B cell": ["CD20"], "T cell": ["CD3", "CD4", "CD8"], ...}
+These are examples, not a complete default vocabulary or inferred biology.
+Keep channel color/gain defaults in one channel-keyed dict in the same module.
+Shared channels always have the same style, independent of candidate/side.
+
+Recipe settings may override complete per-label marker lists and channel styles.
+Resolution is literal: built-in defaults, then saved project settings, then
+explicit launch/recipe settings. No fuzzy marker or celltype-name matching.
+Use support.project_config for reusable settings; do not add another config
+file or browser preference store. Snapshot the resolved settings in the task.
+Python writes those resolved settings for JS; do not duplicate defaults in JS.
+
+Warn during setup about differing label vocabularies, showing the labels each
+column lacks and examples such as CD4T/CD8T versus T. Do not merge them here.
+Require operator confirmation that labels have comparable meaning; when they
+do not, require upstream DAS formatting before starting. Recipes carry the same
+explicit confirmation. Merely missing an observed category in one predictor
+does not prove an ontology mismatch, so do not silently rewrite or insist that
+every column must have observed every category.
+Every candidate label needs an explicit nonempty marker preset. Missing preset
+is a setup problem, not a reason to drop cases or substitute an unrelated stain.
+
+3. ONE SHORT DATA PATH
+
+Selected obs columns + resolved settings
+    -> exact two-value disagreement queue
+    -> current case + prepared comparison images
+    -> explicit chosen label / ambiguous / skip
+    -> existing native annotation records and existing save/mail owners.
+
+Build the queue from the viewer's built columns plus current native edits, using
+the existing column loader/resolver. Do not separately reread and reinterpret
+the source triplet. Include only cells in the selected viewer scope.
+Missing/blank annotations exclude that cell from this first version; report
+counts separately. Do not interpret missingness as a label or a vote.
+Report eligible, consensus, multiway and incomplete counts to the operator.
+
+Keep a compact ordered queue of exact cell IDs and candidate label pairs. Do not
+store 999 source values per cell or a mutable state dict for every cell.
+Source revisions/settings define the task. If an input changes, require a fresh
+task rather than silently rebuilding the current queue underneath decisions.
+Process source data per scene and avoid unnecessary copies of all columns.
+
+4. BLINDED DISPLAY AND EPHEMERAL RANDOMIZATION
+
+Show candidate label names, not source column names, majority counts, confidence
+scores, source-specific annotation colors, or truth/CNN/gating overlays.
+The operator setup report may show sources; the reviewer observation must not.
+This is interface-level blinding, not a guarantee against an agent inspecting
+the original project files. Do not claim stronger isolation than provided.
+
+On presenting a cell, randomly put its two candidates on the left/right.
+Keep that assignment fixed for the CURRENT presentation. Hovering, pressing
+keys, loading, or zooming must not reshuffle it. A later revisit may randomize
+again. No per-cell random seed, permanent side assignment, or randomization
+registry. Retrying the same active presentation does not redraw its sides.
+Generate one presentation ID to bind input/submission to that displayed case.
+Record the displayed pair in a decision/capture event for interpretation, not
+as durable cell state. Store the actual chosen label, never only "left"/"A".
+
+The image dominates the screen; fixed-position buttons beneath it:
+    [ left candidate label ] [ Neither / ambiguous ] [ right candidate label ]
+Neutral starts selected and shows the deduplicated union of both marker sets.
+Left/right preview shows that label's preset. This changes visibility only.
+Retain the existing single combined neutral answer; optional reasons are deferred.
+Skip means no judgment. Untouched and failed-to-load cases are not neutral votes.
+
+5. INPUT AND TACTILE FEEL
+
+Hover selects the button under the moving pointer; click confirms it.
+Left arrow / A and right arrow / D move the visible selection cursor outline
+through left, neutral, right, clamped at endpoints. Enter confirms on a fresh
+press. Selecting a preview never submits an annotation by itself.
+The cursor is a strong border/outline on the actual button, not mouse warping.
+Keep buttons/labels stable and reserve room for long names; no image crossfades.
+Show a quiet hint: "A/D or arrows: compare | Enter: choose".
+
+Keyboard choice remains until the pointer moves. On advance, ignore the old
+hover position until new pointer movement so the next case really starts neutral.
+Ignore repeated Enter keydowns and bind pointer-down/click to the presentation
+that received them. A held key, double click, or delayed event cannot label the
+next unseen case. Do not intercept keys while typing in an input.
+
+Keep image wheel/trackpad zoom; do not repurpose it for choices in this slice.
+Expose Skip and Previous/Edit without crowding the three primary choices.
+Errors retain the case and its last accepted answer; never silently advance.
+
+6. IMAGE GEOMETRY AND FAST SWITCHING
+
+Use geometry.cell(mask_label).bounds and existing scene label mapping to derive
+the target crop. Fixed configurable padding is in native image pixels; do not
+reintroduce dfxy orientation guesses. Draw segmentation boundaries with a
+distinct, non-opaque target locator using existing outline-highlight support.
+Keep target/crop/scale/channel colors/gains identical across all three previews.
+An always-visible context channel is optional and explicitly configured, not
+silently added or substituted. Show the active channel names.
+
+The current renderer validates at most four channel slots, but its compositor
+already iterates channels. Review unions can exceed four (especially with a
+context channel). Make the small shared validation change needed to accept
+explicit unique prepared-channel lists; retain existing four-slot controls in
+Main/ROI/Threshold. Reuse the compositor; do not create another color pipeline.
+Test a five-channel union. Never truncate a preset to fit four slots.
+
+Prepare the current case's three composites once, then switch visible content.
+No queries, tile reads or serialized render commands on each hover/arrow press.
+Use the existing tiled renderer/cache and a bounded lookahead, initially two
+cases. Bound prepared canvases in bytes; do not retain the whole queue's images.
+Keep crop inspection/zoom explicit; recompute three previews for its new camera
+without losing the active case or selected choice.
+
+Confirmation requires the declared evidence to be ready. A missing stain/mask
+is a visible blocked case, not a black negative image. Permit retry or explicit
+skip; no automatic fallback or partial-evidence voting in the first version.
+Async preparation carries the presentation ID; old results cannot repaint or
+advance a newer case. Mark loading without showing an old crop under new names.
+
+7. SHARED COMMANDS AND EXISTING OUTPUT OWNERS
+
+Add a small set of review commands to the existing engine registry, used by the
+human app and viewer.pilot. Names below are proposed, not existing functions:
+    review.start: validate settings/source revisions and prepare the queue.
+    review.next: return bounded ready cases and public presentation metadata.
+    review.preview: choose left/neutral/right; no annotation mutation.
+    review.submit: presentation ID + choice + operation ID -> explicit receipt.
+    review.skip / review.previous: navigation without inventing label votes.
+Keep one review-state implementation, not separate Python and browser decisions.
+
+Reuse cells.label validation/staging internally, following thresholds.apply.
+Do not await engine.do inside another queued engine command; that can deadlock.
+Submit validates current presentation, readiness and candidate membership, then
+stages the actual selected label in the chosen reviewer output column.
+An ambiguous answer has an explicit reserved representation distinct from null;
+null/unassigned is not a substitute for ambiguity. Never modify source columns.
+Operation retries return the original receipt and cannot also advance the queue.
+An accepted decision and advancement are one logical transition, not two races.
+
+Use existing store.save/publication receipts for durability. Human confirmation
+stages promptly and starts saving through that owner; show unsaved/saving/saved.
+On save failure keep work and the failed receipt, pause progression and allow
+retry/export. Do not claim a staged judgment is already on disk.
+Previous/Edit creates a normal successor edit to replace a saved answer; do not
+pretend the existing undo command can delete already-published records.
+Decision events refer to prior decisions when amended, not independent votes.
+
+Reuse project folder grants, annotation store and exact-index mailbox export.
+Mail/import into DAS remains explicit. Do not write a second authoritative CSV
+or automatically rewrite the project triplet after every decision.
+Reuse viewer_sessions/transcripts/captures for requested evidence and receipts.
+Record actual candidate pair, displayed order, reviewer, selected label, source
+revisions and presentation settings. Do not dump images on every hover.
+
+Agents receive opaque case/presentation IDs, the two label names, ready status,
+allowed actions and compact comparison images. Do not expose source votes or
+include all source obs columns in the public review observation.
+Offer small batches for agents, using the same per-case submission checks;
+viewer.pilot starts a browser per request, so do not require one launch per hover.
+Agent latency includes that overhead and is distinct from human preview speed.
+
+8. FILES AND INTEGRATION SEAMS
+
+NEW viewer/cell_review.py: literal default dicts, resolved launch/recipe settings,
+project configuration handoff and task preparation entry point.
+NEW viewer/apps/cell_review.js: human choice strip, input arbitration and app
+wiring. Use common.js where useful, not its source-label dropdowns as blind UI.
+UPDATE viewer/engine/commands.js: shared review state/commands next to existing
+queries/edits. Extract a focused module only if this is clearer than local code.
+UPDATE viewer/engine/render.js: channel-list validation, keeping existing render
+and geometry semantics. Use existing geometry/view/highlight implementations.
+UPDATE viewer/render_build.py: register/package the new role through write_runtime.
+UPDATE viewer/apps/common.js and main.js only at launch/role wiring seams.
+UPDATE viewer/app_pilot.py: new app role for real UI capture through its existing
+session logging path, not another screenshot tool.
+UPDATE support/recipe_actions_v0.py: one named launch/preparation action targeting
+viewer.cell_review's adapter. Expose columns, output/reviewer and preset settings
+with existing answer types. GUI/recipes use the same settings resolver.
+Add focused tests and a short usage guide. Do not change unrelated DAS menus,
+project ownership, thresholding, figure discovery or the scientific classifiers.
+
+9. IMPLEMENTATION PASSES AND ACCEPTANCE
+
+Pass 1: queue/settings and registered commands on synthetic built columns.
+Prove 2/3/999-column cases; exactly-two filtering; missing-value accounting;
+schema warnings; literal presets; blinding; no majority-driven winner.
+
+Pass 2: real shared rendering and human app together. Check hover and keyboard
+are immediate, mask/crop remain stable, neutral starts visibly, five-channel
+union works, and held Enter/stale clicks cannot label a new case.
+Exercise slow loads, unavailable stains and old async completions.
+Measure warm preview p95 (aim <=50 ms) separately from case/network preparation;
+measure next-case p95 and bytes retained rather than promising cold-load speed.
+
+Pass 3: one real queue, short human use and deterministic agent batch.
+Verify accepted labels at exact obs indexes, saved reopening, retry/no double
+advance, Previous/Edit, explicit mailbox export and presentation evidence.
+Ensure a scripted consumer and human UI receive the same evidence and rules.
+Verify the other apps' four-slot controls and current ROI/Threshold behaviors
+are unchanged. Do not expand into general adjudication infrastructure first.
