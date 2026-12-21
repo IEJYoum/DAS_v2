@@ -5,6 +5,11 @@ function random(seed){let a=seed>>>0;return ()=>{a=(a+0x6d2b79f5)>>>0;let t=Math
 function ordered(value){if(Array.isArray(value))return value.map(ordered);if(C.dictionary(value))return Object.fromEntries(Object.keys(value).sort(C.compare).map(k=>[k,ordered(value[k])]));return value;}
 const SIDE_COLORS=[['#ff6347','#ffaf40','#ffe066'],['#38bdf8','#818cf8','#2dd4bf']];
 function distinguishing(options,mapping){const sets=options.map(l=>mapping.get(l));return sets.map((markers,i)=>markers.filter(m=>!sets[1-i].includes(m)));}
+function markerProblem(options,sets){
+ if(sets.every(m=>!m.length))return 'No distinguishing markers after shared-marker exclusion: '+options.join(', ');
+ const over=sets.flatMap((m,i)=>m.length>3?[options[i]+' ('+m.length+': '+m.join(', ')+')']:[]);
+ return over.length?'At most 3 discriminating markers per side; never truncated: '+over.join('; '):null;
+}
 function install(api,env,initial){
  const {context,built,state,records,label,stage,baseURL,scenes}=env;
  const renderer=V.render.create(context,scenes,baseURL),frames=new Map(),captures=new Map();let task=initial?copy(initial):null;
@@ -24,7 +29,6 @@ function install(api,env,initial){
   const map=new Map();for(const p of s.presets){
    C.fields(p,['labels','markers'],'preset');
    if(!Array.isArray(p.labels)||!p.labels.length||!Array.isArray(p.markers)||!p.markers.length||new Set(p.markers).size!==p.markers.length)throw new Error('Preset needs spellings and distinct markers');
-   if(p.markers.length>3)throw new Error('Preset accepts at most 3 markers; never truncated');
    if(p.markers.includes(s.nuclear_channel))throw new Error('Nuclear channel belongs to the white base layer, not a marker preset');
    p.markers.forEach(m=>C.text(m,'marker'));for(const spelling of p.labels){C.text(spelling,'label spelling');if(map.has(spelling)&&JSON.stringify(map.get(spelling))!==JSON.stringify(p.markers))throw new Error('Label matches multiple presets: '+spelling);map.set(spelling,p.markers.slice());}
   }
@@ -36,9 +40,10 @@ function install(api,env,initial){
  function rootRecord(column){let r=records().find(r=>r.id===column.revision);const all=new Map(records().map(r=>[r.id,r]));while(r&&r.parent!==null)r=all.get(r.parent);return r;}
  function makeLabel(name,changes,operation,owner){const r=label({column:name,changes,value_type:'text'},operation).record;r.by=owner;return r;}
  async function prepare(s,operation){
-  const mapping=settings(s),cols=state().columns,inputs=s.columns.map(c=>V.query.resolve(cols,c));
+  s=copy(s);const mapping=settings(s),cols=state().columns,inputs=s.columns.map(c=>V.query.resolve(cols,c)).sort((a,b)=>C.compare(a.column,b.column));
   if(inputs.some(c=>c.value_type!=='text')||new Set(inputs.map(c=>c.column)).size!==inputs.length)throw new Error('Choose distinct text annotation columns');
   if(inputs.some(c=>[s.output_column,s.consensus_column].includes(c.name)||[s.output_column,s.consensus_column].includes(c.column)))throw new Error('Outputs cannot be input columns');
+  s.columns=inputs.map(c=>c.column);
   const refs=inputs.map(c=>({column:c.column,revision:c.revision}));
   const input_hash=await inputHash(),id=(await V.files.hash(JSON.stringify(ordered([input_hash,refs,s])))).slice(0,32),owner='cell-review:'+id+':seed='+s.seed+':'+s.reviewer;
   if(task){if(task.id!==id)throw new Error('Another review task is active');await sources();return {existing:true,task};}
@@ -67,15 +72,25 @@ function install(api,env,initial){
   const edits=[];if(outputs.some(m=>m.length)){
    if(outputs.some(m=>m.length!==1)||outputs.some(m=>m[0].value_type!=='text'||rootRecord(m[0])?.by!==owner))throw new Error('Review output already exists or belongs to another task');
   }else{edits.push(makeLabel(s.output_column,review,await V.files.hash(operation+':review'),owner),makeLabel(s.consensus_column,consensus,await V.files.hash(operation+':consensus'),owner));}
-  const pairs=new Map();for(const c of queue){const labels=c.options.slice().sort(C.compare),key=JSON.stringify(labels);if(!pairs.has(key)){const empty=distinguishing(labels,mapping).map((m,i)=>m.length?null:labels[i]).filter(l=>l!==null);if(empty.length)pairs.set(key,{labels,no_distinguishing:empty,count:0});}if(pairs.has(key))pairs.get(key).count++;}
-  const t={id,input_hash,owner,settings:copy(s),sources:refs,queue,counts,warnings,blocked_pairs:Array.from(pairs.values()),base_layers:{nuclear:true,target:true,neighbors:true},cursor:0,serial:0,issued:{},receipts:{},history:[],deferred:[]};
+  const pairs=new Map();for(const c of queue){const labels=c.options.slice().sort(C.compare),key=JSON.stringify(labels);if(!pairs.has(key)){const sets=distinguishing(labels,mapping),reason=markerProblem(labels,sets);if(reason)pairs.set(key,{labels,no_distinguishing:sets.flatMap((m,i)=>m.length?[]:[labels[i]]),reason,count:0});}if(pairs.has(key))pairs.get(key).count++;}
+  const t={id,input_hash,owner,settings:copy(s),sources:refs,queue,counts,warnings,blocked_pairs:Array.from(pairs.values()),show_shared:false,base_layers:{nuclear:true,target:true,neighbors:true},cursor:0,serial:0,issued:{},receipts:{},history:[],deferred:[]};
   return {task:t,edits};
  }
  function getIssued(id){if(!task||!C.own(task.issued,id))throw new Error('Unknown/stale presentation');return task.issued[id];}
- function slots(c){const sets=distinguishing(c.options,settings(task.settings)).map((markers,i)=>markers.map((channel,j)=>({channel,color:SIDE_COLORS[i][j],gain:task.settings.styles[channel]?.gain??1})));return [sets.flat(),...sets];}
+ function evidence(c){const mapping=settings(task.settings),sets=distinguishing(c.options,mapping),shared=mapping.get(c.options[0]).filter(m=>mapping.get(c.options[1]).includes(m));return {sets,shared,problem:markerProblem(c.options,sets)};}
+ function slots(c){
+  const {sets,shared,problem}=evidence(c);if(problem)return [[],[],[]];
+  const slot=(channel,color)=>({channel,color,gain:task.settings.styles[channel]?.gain??1}),sides=sets.map((markers,i)=>markers.map((channel,j)=>slot(channel,SIDE_COLORS[i][j]))),neutral=task.show_shared?shared.map(m=>slot(m,'#999999')):[];
+  return [[...sides.flat(),...neutral],...sides.map(side=>[...side,...neutral])];
+ }
  function layers(value){if(value===undefined)return null;C.fields(value,['nuclear','target','neighbors'],'base layers');if(Object.values(value).some(v=>typeof v!=='boolean'))throw new Error('Base layer toggles must be boolean');return copy(value);}
- function applyLayers(value){if(value&&JSON.stringify(ordered(value))!==JSON.stringify(ordered(task.base_layers))){task.base_layers=value;frames.clear();for(const p of Object.values(task.issued)){p.ready=false;p.error='Base layers changed; request the preview again';}}}
- function publicCase(p){const c=task.queue[p.index];return {case_id:c.id,presentation_id:p.id,candidates:c.options.slice(),ready:p.ready,missing_evidence:p.error||null,selected:p.selected,
+ function sharedFlag(value){if(value!==undefined&&typeof value!=='boolean')throw new Error('show_shared must be boolean');return value;}
+ function applyLayers(value,showShared){const changed=(value&&JSON.stringify(ordered(value))!==JSON.stringify(ordered(task.base_layers)))||(showShared!==undefined&&showShared!==Boolean(task.show_shared));
+  if(value)task.base_layers=value;if(showShared!==undefined)task.show_shared=showShared;
+  if(changed){frames.clear();for(const p of Object.values(task.issued)){p.ready=false;p.error='Review display changed; request the preview again';}}
+ }
+ function publicCase(p){const c=task.queue[p.index],{sets,shared}=evidence(c),channels=scenes[c.scene]?.channels||{};return {case_id:c.id,presentation_id:p.id,candidates:c.options.slice(),ready:p.ready,missing_evidence:p.error||null,selected:p.selected,
+  show_shared:Boolean(task.show_shared),shared_markers:shared,discriminating_markers:sets,absent_markers:[...sets.flat(),...shared].filter(m=>!C.own(channels,m)),
   previews:slots(c),base_layers:copy(task.base_layers),nuclear_channel:task.settings.nuclear_channel,region:frames.get(p.id)?.region||null,size:[task.settings.pixels,task.settings.pixels],target:task.base_layers.target?'white outline':'off',
   previous_choice:p.previous??null,actions:p.ready?[...c.options,NO_CALL,'skip']:['skip']};}
  function issue(index){const c=task.queue[index],id='p'+task.id+'_'+index+'_'+task.serial++;const p={id,index,ready:false,selected:NO_CALL,error:null};task.issued[id]=p;return p;}
@@ -83,7 +98,8 @@ function install(api,env,initial){
   if(frames.has(p.id))return frames.get(p.id);
   const c=task.queue[p.index],s=task.settings,previews=slots(c),base=task.base_layers;
   try{
-   const empty=previews.slice(1).map((list,i)=>list.length?null:c.options[i]).filter(l=>l!==null);if(empty.length)throw new Error('No distinguishing markers after shared-marker exclusion: '+empty.join(', '));
+   const problem=evidence(c).problem;if(problem)throw new Error(problem);
+   const total=previews[0].length+Number(base.nuclear);if(total>16)throw new Error('Review preview exceeds 16 total channel slots ('+total+'); '+(task.show_shared?'disable show_shared or use a smaller fingerprint':'reduce visible channels'));
    const markers=previews[0].map(slot=>slot.channel);if(base.nuclear)markers.push(s.nuclear_channel);const missing=markers.filter(m=>!C.own(scenes[c.scene]?.channels||{},m));
    if(missing.length)throw new Error('Unavailable channels: '+missing.join(', '));
    const geometry=await renderer.geometry(c.scene),b=V.geometry.cell(geometry,c.label).bounds;
@@ -113,14 +129,14 @@ function install(api,env,initial){
  register('review.start',['settings'],['settings'],'Prepare seeded two-way curation and initialize two new outputs; source details are operator-only.',
   (a,op)=>prepare(a.settings,op),r=>{if(!r.existing){(r.edits||[]).forEach(stage);task=r.task;}return {task_id:task.id,counts:copy(task.counts),warnings:copy(task.warnings),blocked_pairs:copy(task.blocked_pairs),missing_value:MISSING,no_call:NO_CALL};},
   {settings:{}});
- register('review.next',['count','capture','base_layers'],[],'Return up to eight source-blind presentations and a labelled PNG by default; human display may disable PNG encoding.',
-  async a=>{await sources();const count=a.count??1,capture=a.capture??true;if(typeof capture!=='boolean'||!Number.isInteger(count)||count<1||count>8||count*(task.settings.pixels+CAPTION)>4096)throw new Error('Batch count must fit 1..8 cases and capture bounds');return {count,capture,base_layers:layers(a.base_layers)};},
-  async({count,capture,base_layers},operation)=>{applyLayers(base_layers);const cols=await sources(),output=V.query.resolve(cols,task.settings.output_column),list=Object.values(task.issued).slice(0,count);
+ register('review.next',['count','capture','base_layers','show_shared'],[],'Return issued cases first, filling up to eight source-blind presentations; show_shared is a task-wide boolean, initially false. Hidden absent shared markers do not block.',
+  async a=>{await sources();const count=a.count??1,capture=a.capture??true;if(typeof capture!=='boolean'||!Number.isInteger(count)||count<1||count>8||count*(task.settings.pixels+CAPTION)>4096)throw new Error('Batch count must fit 1..8 cases and capture bounds');return {count,capture,base_layers:layers(a.base_layers),show_shared:sharedFlag(a.show_shared)};},
+  async({count,capture,base_layers,show_shared},operation)=>{applyLayers(base_layers,show_shared);const cols=await sources(),output=V.query.resolve(cols,task.settings.output_column),list=Object.values(task.issued).slice(0,count);
    while(list.length<count&&(task.deferred.length||task.cursor<task.queue.length)){const index=task.deferred.length?task.deferred.shift():task.cursor++,c=task.queue[index];if(!blank(built.value(output,c.obs).value))continue;list.push(issue(index));}
    for(const p of list)await renderCase(p);return {cases:list.map(publicCase),remaining:task.queue.length-task.cursor,...(list.length&&capture?grid(list,operation):{})};},{});
- register('review.preview',['presentation_id','choice','base_layers'],['presentation_id'],'Select a preview or toggle base layers without labelling or changing presentation.',
-  async a=>{await sources();const p=getIssued(a.presentation_id);if(a.choice!==undefined&&![...task.queue[p.index].options,NO_CALL].includes(a.choice))throw new Error('Invalid preview');return {p,choice:a.choice,base_layers:layers(a.base_layers)};},
-  async r=>{applyLayers(r.base_layers);if(r.choice!==undefined)r.p.selected=r.choice;await renderCase(r.p);return publicCase(r.p);},{presentation_id:'presentation',choice:NO_CALL});
+ register('review.preview',['presentation_id','choice','base_layers','show_shared'],['presentation_id'],'Select a preview or toggle full base_layers/show_shared without labelling or changing presentation; shared markers use neutral gray.',
+  async a=>{await sources();const p=getIssued(a.presentation_id);if(a.choice!==undefined&&![...task.queue[p.index].options,NO_CALL].includes(a.choice))throw new Error('Invalid preview');return {p,choice:a.choice,base_layers:layers(a.base_layers),show_shared:sharedFlag(a.show_shared)};},
+  async r=>{applyLayers(r.base_layers,r.show_shared);if(r.choice!==undefined)r.p.selected=r.choice;await renderCase(r.p);return publicCase(r.p);},{presentation_id:'presentation',choice:NO_CALL});
  register('review.submit',['decisions'],['decisions'],'Stage exact labels/no_call or skip; return an independent receipt per presentation.',
   async a=>{await sources();if(!Array.isArray(a.decisions)||!a.decisions.length||a.decisions.length>8)throw new Error('Submit 1..8 decisions');return copy(a.decisions);},
   (decisions,operation)=>{

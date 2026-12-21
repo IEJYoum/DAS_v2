@@ -59,20 +59,47 @@ with its configured gain, and cannot also appear in preset marker lists.
 
 Presets and schema
 There are NO built-in presets. Each preset contains one labels list and one
-ordered markers list of at most three distinct prepared channels. Configure all
+ordered fingerprint of distinct marker channel names, not a three-marker list.
+Long fingerprints are allowed; the per-comparison limit is applied AFTER shared
+markers are removed. Configure all
 literal labels reaching the two-way queue; consensus-only labels need no preset.
 Project and recipe presets can extend spellings for the same marker list or add
 new presets. A spelling assigned to different marker lists is an error.
 Matching is exact: no case folding, fuzzy matching,
 trimming or placeholder interpretation. Aliases ONLY choose display channels;
 they never rename, collapse or merge candidate labels.
-For each candidate pair, markers shared by both presets are excluded from BOTH
-sides before rendering. Neither shows the union of the remaining warm/cool side
-markers. Nuclear signal and outlines are independent base layers, not candidate
-markers; switching sides does not change their appearance.
-If either side has no distinguishing marker left, that pair is blocked, not
-negative evidence. review.start inventories blocked_pairs with labels,
-no_distinguishing (labels lacking distinguishing markers) and count. After Start,
+For each candidate pair, markers shared by both fingerprints are excluded from
+BOTH distinguishing sides. Each side may have zero through three distinguishing
+markers, preserving fingerprint order with warm left/cool right colors. More
+than three distinguishing markers on either side BLOCKS that pair; nothing is
+silently truncated or ranked. One empty side is allowed: its candidate preview
+shows only the enabled common/base evidence. If BOTH sides have no distinguishing
+markers, the pair is blocked even when shared markers are visible. An empty side
+is not a measured negative stain or proof that the other candidate is correct.
+Neither shows the union of both distinguishing sides, not a label judgment.
+
+Show shared markers defaults OFF. When enabled, the shared intersection appears
+automatically in neutral gray in Neither, left and right; it does not consume
+the three distinguishing-marker slots or become evidence favoring either side.
+Nuclear signal and outlines remain independent base layers, not candidate
+markers; switching sides does not change their appearance. The nuclear channel
+cannot also occur in a marker fingerprint. Gains remain the configured gains.
+The renderer's total visible channel-slot limit still applies (16 including an
+enabled nuclear layer); excessive shared evidence blocks rather than truncates.
+
+Required visible markers must exist in the current scene's prepared channels.
+A missing distinguishing marker blocks the case, even if that marker name exists
+in another scene. Missing shared markers do not block while shared display is
+off, but enabling it requires those channels too. In the current real-project
+panel CD8 is not available: a fingerprint requiring distinguishing CD8 blocks.
+Do not substitute CD3, CD4, or another surrogate, or interpret the absent channel
+as measured CD8-negative evidence. Prepare the actual channel or use a panel-
+appropriate scientific task. Changing fingerprints changes task identity.
+
+review.start inventories blocked_pairs with labels,
+no_distinguishing (labels lacking distinguishing markers), reason and count.
+Unavailable scene evidence may additionally block an individual presentation.
+After Start,
 the Operator setup report button shows these pairs, counts and schema warnings;
 Return to review hides that private inventory and restores the same case.
 CLI setup still reads metadata only; the actual inventory belongs to review.start.
@@ -187,12 +214,32 @@ Human flow
 After setup, use Main's "Cell annotation review (loaded dataset)" button or
 open cell_review.html. Scope is ALL cells loaded into that viewer, not its
 current visual Group/Subset filter. Build a subset viewer first to restrict it.
+The page displays the exact expected project.root folder with a Copy Path
+button; select that folder, not the viewer bundle or annotation-store subfolder.
+If clipboard access is unavailable, Copy Path selects the displayed path for
+manual copying. The browser picker uses a stable per-project ID to remember its
+last location; browsers do not accept an arbitrary filesystem path as startIn.
+A supplied, already-granted project handle is reused, including on launch.
 Open/grant the project folder, select sources in operator setup, then Start.
-The human page prepares current + up to two next cases. Hover or A/D/arrows
+
+The human page requests review.next {count:1,capture:false} and shows the current
+case first. After it has painted, a recorded review.next {count:3,capture:false}
+returns that same issued case plus up to two future cases. The current case is
+excluded from the future buffer. While the reviewer inspects, the top-up runs
+in the background without disabling choices or toggles. After each confirmed
+save, the next prepared case is shown, then the remaining two are topped up in
+the background. Hover or A/D/arrows
 switches prepared canvases immediately. Enter confirms; holding it cannot vote
 on the next case. Wheel/Inspect enlarges the same evidence, not a new contrast.
-Confirmation stages and saves before advancing. Save failure retains the case
-and pending edit; Retry Save completes it before the next case is shown.
+Confirmation stages and saves before advancing. One in-flight lookahead promise
+and a version token coordinate navigation, submit, Previous and appearance
+changes: foreground commands await existing lookahead, then invalidate/reconcile
+its results. Queue requests never overlap or issue the same case twice. These
+foreground operations may briefly disable controls; background I/O alone does not.
+Save failure retains the case
+and pending edit, with decisions/toggles disabled; Retry Save completes it before
+the next case is shown. Ordinary Retry Save with no staged decision only saves:
+it does not abandon the unanswered case. No lookahead refill follows a failed save.
 Previous/Edit can suspend the current unanswered cases without judging them.
 Skipping an amendment clears the prior answer back to blank.
 
@@ -203,10 +250,16 @@ presentation ID, selected side, crop or zoom. Layer changes are recorded as:
                   base_layers: {nuclear: true, target: false, neighbors: true}}
 There is deliberately NO choice argument here: the engine preserves selection.
 Hover/keyboard side changes still record review.preview with choice. No preview
-is a judgment. Observations include base_layers alongside their preview slots.
-review.next also accepts base_layers. The human page discards stale lookahead
-after a layer change and calls review.next with capture:false and the active
-base_layers on its next advance; it never reuses an invalidated next-case frame.
+is a judgment. Show shared markers is a separate default-off checkbox, not a
+fourth base layer, recorded without a choice argument as:
+  review.preview {presentation_id: ID, show_shared: true}
+It preserves case/presentation IDs, selected side, crop and zoom, just like the
+base-layer toggles. Public observations include show_shared, shared_markers,
+discriminating_markers and absent_markers alongside base_layers and preview slots.
+review.next also accepts base_layers and show_shared. Appearance changes first
+wait for existing lookahead, discard stale future frames and refresh the SAME
+presentation; a post-paint count:3 call rebuilds its two future frames using the
+active appearance. They never reuse an invalidated next-case canvas.
 
 Human review.next/previous calls use capture:false: no PNG compression or growing
 bitmap archive on each hover/decision. Export Transcript retains the command
@@ -244,8 +297,22 @@ use --out outside the project for a project-folder read-only check. Neither mode
 publishes review judgments. Smoke evidence is operator material, not a blinded
 worker grant, scientific validation, or proof of human adjudication.
 
-Only the current bounded frame cache is retained; revisiting older cases may
-read cached tiles/re-render. The task seed and reviewer are recorded in native
+Caching and identity
+Only the bounded frame cache is retained (up to eight presentations, each with
+three prepared canvases); the human UI buffers at most two future observations.
+Neither/left/right switches reuse prepared canvases without reading tiles or
+rendering anew. Appearance changes invalidate frames; revisiting older cases may
+reuse cached geometry/tiles but can require rendering. No unbounded per-case PNG
+archive is created by human lookahead. The engine caches materialized column
+state until edits/store operations invalidate it; UI status requires the current
+runtime's pendingCount() API without cloning pending record payloads. Refresh
+the whole runtime together; there is no mixed-version compatibility fallback.
+
+Task fingerprints bind the selected source revisions, dataset/cell-to-mask and
+prepared-image mapping plus resolved settings, including ordered fingerprints,
+outputs, reviewer, seed, padding and pixels. They are not just label-pair names.
+Shared/base-layer display toggles are runtime appearance, not new scientific
+settings or a task restart. The task seed and reviewer are recorded in native
 record provenance as well as the task snapshot. An unchanged task can reopen
 from saved output roots without blanking earlier decisions. A different source
 revision/cell-to-mask mapping requires fresh outputs/task identity.
@@ -257,16 +324,25 @@ Known real-project app smoke (2026-12-21)
 bcc_018268ROI12_gating_20261216/viewer_v2_final_4roi: 4 scenes, 74,813 cells.
 Sources: Subtype: Gating and truth_population ONLY. No CNN input.
 41,647 two-way cases, 33,166 consensus cells, 0 multiway or incomplete.
-Project file cell_review_test_settings.json supplies crude test-only presets,
-DSDNA nuclear channel, fixed seed, reviewer test and outputs test_review /
-test_consensus. This panel has no CD4/CD8 markers: these are UI exercises,
+Project file cell_review_test_settings.json supplies expanded test-only
+fingerprints, DSDNA nuclear channel, fixed seed, reviewer test and outputs
+test_review / test_consensus. These outputs and their older calls are disposable
+test data, not protected scientific annotations. To reset this test after an
+incompatible settings change, remove ONLY native records verified by BOTH these
+exact output names and their cell-review owner prefix. Never clear the shared
+annotation store or delete unrelated records. Real scientific tasks use fresh
+output names instead of resetting existing annotations.
+This panel has no CD4/CD8 markers: these are UI exercises,
 NOT scientifically sufficient curation presets or gold-standard annotations.
-The first three cases rendered successfully in the read-only app smoke, with
-no blocked preset pairs and no native records or judgments published. Evidence:
-  <project>/cell_review_test_smoke/cell_review.png
-  <project>/cell_review_test_smoke/cell_review.json
-Runtime refresh backups live alongside the bundle. Source images were reused.
-Ignore the two test output names for science; if imported into DAS, remove just
+The updated first-three-case read-only app smoke rendered successfully with
+expanded fingerprints/background preparation and no judgments published:
+  <project>/cell_review_test_smoke_v2/cell_review.png
+  <project>/cell_review_test_smoke_v2/cell_review.json
+On this 74k-cell bundle, warmed preview commands measured 0-1 ms, with zero full
+annotation materializations. This is preview overhead, NOT disk-save latency or
+long-session throughput. Runtime refresh backups live alongside the bundle;
+source images are reused. The older cell_review_test_smoke predates this update.
+Ignore all test output names for science; if imported into DAS, remove just
 those columns there. Do not delete the shared annotation store to remove a test.
 Use fresh outputs and scientifically appropriate presets for a real task.
 

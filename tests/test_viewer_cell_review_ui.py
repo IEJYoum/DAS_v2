@@ -15,6 +15,21 @@ from viewer.records import make_record, write_record
 from viewer.render_build import write_runtime
 
 
+GATED_LOOKAHEAD = r"""
+let releaseTopup=null,holdTopup=true,activeTopups=0,maxTopups=0;
+const reviewEvents=[],batches=[],originalDo=DASV_SESSION.do;
+DASV_SESSION.do=async(name,args,options)=>{
+ reviewEvents.push({name,args:structuredClone(args)});
+ if(name!=='review.next'||args.count!==3)return originalDo(name,args,options);
+ activeTopups++;maxTopups=Math.max(maxTopups,activeTopups);
+ try{
+  if(holdTopup){holdTopup=false;await new Promise(resolve=>{releaseTopup=()=>{releaseTopup=null;resolve();};});}
+  const result=await originalDo(name,args,options);if(result.ok)batches.push(result.result.cases.map(c=>c.presentation_id));return result;
+ }finally{activeTopups--;}
+};
+"""
+
+
 class ReviewPreviewArgumentsTests(unittest.TestCase):
     def test_preview_is_cell_review_only_before_any_project_or_output_access(self):
         with patch.object(app_pilot, 'project_locations') as locations:
@@ -44,10 +59,11 @@ class CellReviewUITests(unittest.TestCase):
         self.scratch = Path(self.temp.name)
         self.root = self.scratch / 'project'
         self.root.mkdir()
-        built, _ = fixture(self.root)
+        built, _ = fixture(self.root, scenes=['A', 'B'])
         self.index, self.bundle = built['index'], Path(built['out'])
-        channels = self.index['scenes']['A']['channels']
-        channels['DNA'], channels['Shared'] = channels['Red'], channels['Green']
+        for scene in self.index['scenes'].values():
+            channels = scene['channels']
+            channels['DNA'], channels['Shared'] = channels['Red'], channels['Green']
         self.store = self.root / 'store'
         self.index['project'] = dict(root=str(self.root), annotation_store=str(self.store),
                                      project_id='ui-test', config_file='project_config.txt',
@@ -64,15 +80,15 @@ class CellReviewUITests(unittest.TestCase):
                         for i, values in enumerate([{'A_1': 'B', 'A_2': 'B', 'A_3': 'T'},
                                                     {'A_1': 'T', 'A_2': 'B', 'A_3': 'B'}])]
 
-    def page(self, script, *, smoke=False, settings=None):
+    def page(self, script, *, smoke=False, settings=None, bootstrap=''):
         launch = dict(records=self.records, review_settings=settings or self.settings, review_preview=smoke)
         bootstrap = '<script>window.DASV_LAUNCH=' + json.dumps(launch) + ';' + r"""
 window.PUBLICATIONS=0;window.FOLDER_CALLS=0;
 DASV.folder.create=()=>{FOLDER_CALLS++;if(DASV_LAUNCH.review_preview)throw new Error('Smoke constructed a folder publisher');return {
- publish:async records=>{PUBLICATIONS++;return {status:'written',ids:records.map(r=>r.id)};},
- read:async()=>({records:[],errors:[],pending:[]}),name:()=>'memory'};};
+ publish:async records=>{PUBLICATIONS++;if(window.SAVE_HOOK)await SAVE_HOOK();if(window.FAIL_SAVE)throw new Error('Injected save failure');return {status:'written',ids:records.map(r=>r.id)};},
+ read:async()=>({records:[],errors:[],pending:[]}),choose:async()=>{},name:()=>'memory'};};
 window.showDirectoryPicker=()=>{throw new Error('Unexpected folder picker');};
-</script>"""
+</script>""" + '<script>' + bootstrap + '</script>'
         shell = (self.bundle / 'cell_review.html').read_text(encoding='utf-8')
         shell = shell.replace('<script src="cell_review.js">', bootstrap + '<script src="cell_review.js">')
         harness = '<script>' + HELPERS + r"""
@@ -87,14 +103,222 @@ out.textContent=JSON.stringify({ok:true});}catch(e){out.textContent=JSON.stringi
         result = run_html(path, 'UI_TEST', browser=browsers.BROWSER, timeout=90)
         self.assertTrue(result.get('ok'), result)
 
+    def five_cases(self):
+        self.records = [make_record(self.index['context'], column='source'+str(i), name='Source '+str(i),
+                                    scope=['A', 'B'], changes={obs: label for ids in self.index['context']['scenes'].values()
+                                                             for obs in ids}, record_id='r_source_'+str(i))
+                        for i, label in enumerate(['B', 'T'])]
+
+    def test_first_frame_is_fast_and_submit_waits_for_single_background_topup(self):
+        self.five_cases()
+        self.page(GATED_LOOKAHEAD + r"""
+$('start').click();await wait(()=>releaseTopup);
+const first=app.observation().presentation_id;
+check(reviewEvents.filter(e=>e.name==='review.next').map(e=>e.args.count).join(',')==='1,3','Initial queue command order');
+check(Object.keys(DASV_SESSION.snapshot().review.issued).length===1,'Initial next issued too many cases');
+check(!state().busy&&!document.querySelector('#choices button').disabled&&!$('show-shared').disabled,'Background I/O kept controls busy');
+check($('stage').querySelector('canvas')&&state().prepared.length===0,'Current frame was not shown first');
+const submission=app.submit('no_call');await app.submit('no_call');
+check(state().busy&&!reviewEvents.some(e=>e.name==='review.submit'),'Submit raced lookahead');
+releaseTopup();await submission;
+check(app.observation().presentation_id===batches[0][1],'Submit skipped or reordered the next issued case');
+check(!state().busy&&PUBLICATIONS===2,'Submit waited for its refill or saved twice');
+await wait(()=>!state().prefetching);
+check(state().prepared.length===2&&!state().prepared.includes(app.observation().presentation_id),'Refill did not leave two distinct future cases');
+check(maxTopups===1&&reviewEvents.filter(e=>e.name==='review.submit').length===1,'Duplicate concurrent work');
+const names=reviewEvents.map(e=>e.name),at=names.indexOf('review.submit');
+check(names[at+1]==='store.save'&&names[at+2]==='review.next','Decision/save/refill order');
+const second=app.observation().presentation_id;
+let releaseSave;window.SAVE_HOOK=()=>new Promise(resolve=>{releaseSave=resolve;});holdTopup=true;
+const later=app.submit('no_call');await wait(()=>releaseSave);
+check(app.observation().presentation_id===second&&state().busy,'Advanced before confirmed save');
+window.SAVE_HOOK=null;releaseSave();await later;await wait(()=>releaseTopup);
+check(!state().busy&&app.observation().presentation_id===batches[1][1],'Refill blocked next-case controls');
+releaseTopup();await wait(()=>!state().prefetching);
+check(state().prepared.length===2&&maxTopups===1,'Repeated refill did not retain current plus two');
+""")
+
+    def test_shared_toggle_waits_for_old_topup_and_rebuilds_future_frames(self):
+        self.five_cases()
+        self.page(GATED_LOOKAHEAD + r"""
+$('start').click();await wait(()=>releaseTopup);
+const initial=structuredClone(app.observation());app.choose(2);$('inspect').click();
+const zoom=$('stage').style.getPropertyValue('--review-zoom');
+$('show-shared').checked=true;const toggled=$('show-shared').onchange();
+check(!reviewEvents.some(e=>'show_shared' in e.args),'Toggle overtook in-flight lookahead');
+releaseTopup();await toggled;
+check(app.observation().presentation_id===initial.presentation_id&&state().selected===2,'Toggle changed case/selection');
+check(app.observation().show_shared&&state().prepared.length===0,'Toggle retained stale prepared cases');
+check(JSON.stringify(app.observation().region)===JSON.stringify(initial.region)&&$('stage').style.getPropertyValue('--review-zoom')===zoom,'Toggle changed evidence framing');
+await wait(()=>!state().prefetching);
+check(state().prepared.join(',')===batches[0].slice(1).join(','),'Appearance rebuild reissued/reordered presentations');
+await app.submit('no_call');await wait(()=>!state().prefetching);
+check(app.observation().presentation_id===batches[0][1]&&app.observation().show_shared,'Stale lookahead replaced toggled evidence');
+check(app.observation().previews.every(slots=>slots.some(s=>s.channel==='Shared'&&s.color==='#999999')),'Next canvas lacks shared slots');
+check(maxTopups===1,'Appearance refresh overlapped topups');
+""")
+
+    def test_previous_waits_for_topup_and_restores_deferred_case_order(self):
+        self.five_cases()
+        self.page(GATED_LOOKAHEAD + r"""
+$('start').click();await wait(()=>releaseTopup);const first=app.observation().case_id;
+releaseTopup();await wait(()=>!state().prefetching);holdTopup=true;
+await app.submit('no_call');await wait(()=>releaseTopup);
+const second=app.observation().case_id;const previous=$('previous').onclick();
+check(!reviewEvents.some(e=>e.name==='review.previous'),'Previous raced lookahead');
+releaseTopup();await previous;
+check(app.observation().case_id===first&&state().selected===1,'Previous did not reopen prior answer neutrally');
+await wait(()=>!state().prefetching);
+check(!state().prepared.includes(app.observation().presentation_id),'Previous duplicated current in buffer');
+await app.submit('no_call');await wait(()=>!state().prefetching);
+check(app.observation().case_id===second,'Previous lost the suspended current case');
+const ids=Object.keys(DASV_SESSION.snapshot().review.issued);
+check(new Set(ids).size===ids.length&&maxTopups===1,'Previous overlapped/reissued queue work');
+""")
+
+    def test_explicit_next_waits_for_background_and_keeps_issued_order(self):
+        self.five_cases()
+        self.page(GATED_LOOKAHEAD + r"""
+$('start').click();await wait(()=>releaseTopup);const first=app.observation().presentation_id;
+const advancing=app.next();check(app.observation().presentation_id===first,'Advance raced background');
+releaseTopup();await advancing;await wait(()=>!state().prefetching);
+check(app.observation().presentation_id===batches[0][1],'Advance did not use prepared second frame');
+check(PUBLICATIONS===1&&!reviewEvents.some(e=>e.name==='review.submit'),'Navigation made a judgment');
+check(!state().prepared.includes(app.observation().presentation_id)&&maxTopups===1,'Advance duplicated current/overlapped work');
+""")
+
+    def test_retry_save_never_abandons_unjudged_case_and_failed_save_retains_decision(self):
+        self.page(r"""
+$('start').click();await wait(()=>app.observation()&&!state().busy&&!state().prefetching);
+const first=app.observation().presentation_id;
+await $('save').onclick();await wait(()=>!state().prefetching);
+check(app.observation().presentation_id===first&&!state().pending_advance,'Ordinary Save abandoned an unanswered case');
+window.FAIL_SAVE=true;await app.submit('no_call');
+check(app.observation().presentation_id===first&&state().pending_advance&&state().save_pending===1,'Failed save lost the staged decision');
+check(!state().busy&&!state().prefetching&&$('show-shared').disabled&&document.querySelector('#choices button').disabled,'Unsaved decision allowed more work');
+const publications=PUBLICATIONS;await app.submit('no_call');check(PUBLICATIONS===publications,'Duplicate decision retried instead of save');
+await app.next();
+check(app.observation().presentation_id===first&&state().pending_advance&&state().save_pending===1,'Exported next bypassed failed-save guard');
+window.FAIL_SAVE=false;await $('save').onclick();await wait(()=>!state().prefetching);
+check(app.observation().presentation_id!==first&&!state().pending_advance&&state().save_pending===0,'Retry Save did not confirm then advance');
+check((await DASV_SESSION.transcript()).entries.filter(e=>e.name==='review.submit').length===1,'Save retry submitted twice');
+""")
+
+    def test_missing_shared_marker_is_visible_and_toggle_recovery_preserves_selection(self):
+        settings = {**self.settings, 'presets': [{'labels': ['B'], 'markers': ['Red', 'CD8']},
+                                               {'labels': ['T'], 'markers': ['Green', 'CD8']}]}
+        self.page(r"""
+$('start').click();await wait(()=>app.observation()&&!state().busy&&!state().prefetching);
+const initial=structuredClone(app.observation());app.choose(2);$('inspect').click();
+const zoom=$('stage').style.getPropertyValue('--review-zoom');
+check(initial.ready&&initial.absent_markers.includes('CD8'),'Hidden absent shared marker blocked initial case');
+$('show-shared').checked=true;await $('show-shared').onchange();await wait(()=>!state().prefetching);
+check(!app.observation().ready&&!$('stage').querySelector('canvas'),'Missing visible CD8 used substitute evidence');
+check($('notice').textContent.includes('Blocked:')&&$('notice').textContent.includes('CD8'),'Toggle retained stale Ready notice');
+check(state().selected===2&&app.observation().presentation_id===initial.presentation_id,'Blocked toggle changed selection/presentation');
+$('show-shared').checked=false;await $('show-shared').onchange();await wait(()=>!state().prefetching);
+check(app.observation().ready&&$('notice').textContent.startsWith('Ready.')&&$('stage').querySelector('canvas'),'Recovery did not restore Ready/canvas');
+check(state().selected===2&&app.observation().selected===initial.candidates[1],'Recovery reset selected side');
+check(JSON.stringify(app.observation().region)===JSON.stringify(initial.region)&&$('stage').style.getPropertyValue('--review-zoom')===zoom,'Recovery changed crop/zoom');
+check(PUBLICATIONS===1,'Toggle/recovery published a judgment');
+""", settings=settings)
+
+    def test_one_empty_distinguishing_side_is_renderable_in_smoke(self):
+        settings = {**self.settings, 'presets': [{'labels': ['B'], 'markers': ['Red', 'Shared']},
+                                               {'labels': ['T'], 'markers': ['Shared']}]}
+        self.page(r"""
+const ready=JSON.parse($('DASV_APP_READY').textContent);
+check(ready.ok&&ready.ready_count===2&&ready.blocked_pairs.length===0,'Single empty side blocked review');
+check(ready.cases.every(c=>c.discriminating_markers.some(markers=>markers.length===0)&&c.discriminating_markers.some(markers=>markers.length===1)),'Empty side not represented literally');
+check($('stage').querySelector('canvas')&&PUBLICATIONS===0,'Empty side failed rendering or published');
+""", smoke=True, settings=settings)
+
+    def test_failed_smoke_topup_does_not_pass_as_complete_preview(self):
+        self.page(r"""
+const ready=JSON.parse($('DASV_APP_READY').textContent);
+check(!ready.ok&&ready.error.includes('Injected background I/O'),'Smoke passed partial background failure');
+check(ready.judgments_published===0&&PUBLICATIONS===0,'Failed topup published');
+""", smoke=True, bootstrap=r"""
+const create=DASV.createSession;DASV.createSession=(...args)=>{const engine=create(...args),original=engine.do;
+engine.do=async(name,args,options)=>name==='review.next'&&args.count===3?{ok:false,error:'Injected background I/O'}:original(name,args,options);return engine;};
+""")
+
+    def test_full_buffer_is_not_refilled_by_unrelated_saves_or_exports(self):
+        self.five_cases()
+        self.page(r"""
+$('start').click();await wait(()=>app.observation()&&!state().busy&&!state().prefetching);
+const before=(await DASV_SESSION.transcript()).entries.filter(e=>e.name==='review.next').length;
+await $('save').onclick();DASV.app.download=()=>{};await $('export').onclick();await $('transcript').onclick();
+check(!state().prefetching&&state().prepared.length===2,'Unrelated operation disturbed a full buffer');
+check((await DASV_SESSION.transcript()).entries.filter(e=>e.name==='review.next').length===before,'Unrelated operation recorded redundant topup');
+""")
+
+    def test_background_failure_is_nonfatal_and_next_can_retry(self):
+        self.page(r"""
+const originalDo=DASV_SESSION.do;let fail=true;
+DASV_SESSION.do=async(name,args,options)=>name==='review.next'&&args.count===3&&fail?{ok:false,error:'Injected background I/O'}:originalDo(name,args,options);
+$('start').click();await wait(()=>app.observation()&&!state().busy&&!state().prefetching);
+const first=app.observation().presentation_id;
+check($('notice').textContent.includes('Background preparation failed')&&!document.querySelector('#choices button').disabled,'Background error blocked controls');
+check(app.observation().presentation_id===first&&$('stage').querySelector('canvas'),'Background error lost current evidence');
+fail=false;await app.submit('no_call');await wait(()=>!state().prefetching);
+check(app.observation().presentation_id!==first&&PUBLICATIONS===2,'Could not recover from background I/O failure');
+""")
+
+    def test_pending_status_uses_count_api_without_copying_records(self):
+        self.page(r"""
+check(state().save_pending===0,'Initial pending count');
+$('start').click();await wait(()=>app.observation()&&!state().busy&&!state().prefetching);
+app.choose(0);await app.submit('no_call');await wait(()=>!state().prefetching);
+check(state().save_pending===0,'Pending count after save');
+""", bootstrap=r"""
+const create=DASV.createSession;DASV.createSession=(...args)=>{const engine=create(...args);
+if(typeof engine.pendingCount!=='function')throw new Error('Core count API missing');
+engine.pending=()=>{throw new Error('UI copied pending records for status');};return engine;};
+""")
+
+    def test_folder_path_copy_and_stable_picker_id_never_use_path_startin(self):
+        self.page(r"""
+check($('project-root').textContent===DASV_BUNDLE.project.root,'Expected exact project root not shown');
+await $('copy-project-root').onclick();check(COPIED===DASV_BUNDLE.project.root,'Copy path differs from displayed root');
+await $('grant').onclick();await $('grant').onclick();
+check(PICKERS.length===2&&PICKERS[0].id===PICKERS[1].id&&/^[A-Za-z0-9_-]{1,32}$/.test(PICKERS[0].id),'Picker ID not stable/supported');
+check(PICKERS[0].mode==='readwrite'&&!('startIn' in PICKERS[0])&&PICKERS[1].startIn===DIRECTORY,'Picker used arbitrary path as startIn');
+check(BOUND.every(handle=>handle===DIRECTORY),'Project binding did not verify selected handle');
+""", bootstrap=r"""
+window.COPIED=null;Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{COPIED=text;}},configurable:true});
+window.PICKERS=[];window.BOUND=[];
+window.DIRECTORY={queryPermission:async()=>'prompt',requestPermission:async()=>'granted'};
+window.showDirectoryPicker=async options=>{PICKERS.push(options);return DIRECTORY;};
+DASV.projectIO.bind=async handle=>{BOUND.push(handle);return {};};
+""")
+
+    def test_launch_reuses_already_granted_project_handle_without_picker(self):
+        self.page(r"""
+check(BOUND.length===1&&BOUND[0]===DASV_LAUNCH.projectHandle,'Launch did not reuse granted handle');
+await $('grant').onclick();check(BOUND.length===2,'Open did not reuse already-granted handle');
+check(!app.observation()&&PUBLICATIONS===0,'Folder access started/published review');
+""", bootstrap=r"""
+window.BOUND=[];DASV_LAUNCH.projectHandle={queryPermission:async()=>'granted',requestPermission:async()=>{throw new Error('Unnecessary permission prompt');}};
+DASV.projectIO.bind=async handle=>{BOUND.push(handle);return {};};
+""")
+
+    def test_ui_fallback_pixels_are_256(self):
+        self.page(r"""
+$('start').click();await wait(()=>app.observation()&&!state().busy&&!state().prefetching);
+check(app.observation().size.every(value=>value===256),'Human UI retained old pixel fallback');
+""", settings={k: v for k, v in self.settings.items() if k != 'pixels'})
+
     def test_toggles_preserve_selection_and_refresh_invalidated_lookahead(self):
         self.page(r"""
 check($('nuclear-channel').value==='DNA','Nuclear setting not populated');
 $('start').click();await wait(()=>app.observation()&&!state().busy);
 check(PUBLICATIONS===1,'Normal human Start did not save');
+await wait(()=>!state().prefetching);
 const initial=structuredClone(app.observation()),issued=Object.keys(DASV_SESSION.snapshot().review.issued);
 check(issued.length===2,'No lookahead was prepared');
 check(Object.values(initial.base_layers).every(Boolean),'Layers not default-on');
+check(!state().show_shared&&!initial.show_shared&&!$('show-shared').checked,'Shared markers not default-off');
 check(initial.previews[0].every(s=>s.channel!=='Shared'),'Shared marker reached the legend');
 document.querySelector('[data-side="2"]').dispatchEvent(new PointerEvent('pointermove',{clientX:40,clientY:10}));
 await wait(()=>DASV_SESSION.snapshot().review.issued[initial.presentation_id].selected===initial.candidates[1]);
@@ -107,20 +331,32 @@ for(const key of ['nuclear','target','neighbors']){
  check($('stage').style.getPropertyValue('--review-zoom')===zoom,'Toggle changed zoom');
  check($('stage').querySelector('canvas')!==before,'Toggle did not redraw');
 }
+const beforeShared=$('stage').querySelector('canvas');$('show-shared').checked=true;await $('show-shared').onchange();
+check(app.observation().presentation_id===initial.presentation_id&&app.observation().case_id===initial.case_id,'Shared toggle changed case');
+check(state().selected===2&&app.observation().selected===initial.candidates[1],'Shared toggle changed selection');
+check(JSON.stringify(app.observation().region)===JSON.stringify(initial.region),'Shared toggle changed crop');
+check($('stage').style.getPropertyValue('--review-zoom')===zoom,'Shared toggle changed zoom');
+check($('stage').querySelector('canvas')!==beforeShared,'Shared toggle did not redraw');
+check(app.observation().previews.every(slots=>slots.some(s=>s.channel==='Shared'&&s.color==='#999999')),'Shared slots not automatically neutral gray');
+check($('channels').textContent.includes('Shared'),'Shared legend absent');
 check(PUBLICATIONS===1,'A toggle published edits');
 let transcript=await DASV_SESSION.transcript();
 const previews=transcript.entries.filter(e=>e.name==='review.preview');
 check(previews.some(e=>e.args.choice===initial.candidates[1]),'Hover not recorded');
 const toggles=previews.filter(e=>e.args.base_layers);
 check(toggles.length===3&&toggles.every(e=>!('choice' in e.args)&&Object.keys(e.args.base_layers).length===3),'Toggle command contract');
+const shared=previews.filter(e=>'show_shared' in e.args);
+check(shared.length===1&&shared[0].args.show_shared&&!('choice' in shared[0].args)&&!('base_layers' in shared[0].args),'Shared toggle command contract');
 await app.submit('no_call');
 check(PUBLICATIONS===2,'Human decision did not save');
 check(app.observation().presentation_id===issued[1],'Lookahead presentation ID changed');
 check($('stage').querySelector('canvas'),'Invalidated lookahead frame not refreshed');
 check(state().selected===1,'Next case not neutral');
+check(app.observation().show_shared,'Shared setting lost on advance');
+await wait(()=>!state().prefetching);
 transcript=await DASV_SESSION.transcript();const calls=transcript.entries.filter(e=>e.name==='review.next');
-check(calls.length===2&&calls.every(e=>e.args.capture===false),'Lookahead was not refetched without capture');
-check(Object.values(calls[1].args.base_layers).every(v=>v===false),'Next did not retain active layers');
+check(calls[0].args.count===1&&calls.slice(1).every(e=>e.args.count===3)&&calls.every(e=>e.args.capture===false),'First frame/top-up contract');
+check(Object.values(calls.at(-1).args.base_layers).every(v=>v===false),'Next did not retain active layers');
 """)
 
     def test_smoke_has_ready_counts_canvas_metadata_and_no_publications(self):

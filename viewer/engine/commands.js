@@ -2,6 +2,13 @@
   'use strict';
   const V = root.DASV, C = V.contracts;
   const copy = x => structuredClone(x);
+  function freezeState(value) {
+    // Materialized values/metadata are scalars; freeze containers once, not on each read.
+    for (const column of value.columns) {Object.freeze(column.values); Object.freeze(column);}
+    for (const error of value.errors) {Object.freeze(error.records); Object.freeze(error);}
+    Object.freeze(value.columns); Object.freeze(value.aliases); Object.freeze(value.errors);
+    return Object.freeze(value);
+  }
   function parentFirst(records,known){
     const remaining=new Map(records.map(r=>[r.id,r])),ordered=[];
     while(remaining.size){let progressed=false;
@@ -101,9 +108,12 @@
       if (idCommand === null) throw new Error('IDs are only issued inside a command');
       return prefix + sessionID + '_' + idCommand + '_' + (idOrdinal++);
     };
-    V.records.materialize(committed.concat(pending), context,{bases:built.bases});
+    let cachedState = freezeState(V.records.materialize(committed.concat(pending), context,{bases:built.bases}));
+    const invalidateState = () => {cachedState = null;};
     const registry = new Map(), publicationRequested = new Set();
-    const state = () => V.records.materialize(committed.concat(pending), context,{bases:built.bases});
+    const state = () => cachedState ?? (cachedState = freezeState(V.records.materialize(committed.concat(pending), context,{bases:built.bases})));
+    const operations = new Map();
+    for (const entry of history) if (entry.ok && !entry.dryRun && !entry.duplicate && !operations.has(entry.operation)) operations.set(entry.operation, entry);
     const getSelection=id=>{
       const pin=selections.get(id);if(!pin)throw new Error('unknown selection: '+id);
       const summary=V.query.selectionSummary(pin,rows,state().columns);
@@ -144,7 +154,7 @@
           if (!def) throw new Error('unknown command: ' + name);
           if (!C.dictionary(input) || Object.keys(input).some(k => !def.args.includes(k)) ||
               (def.required || def.args).some(k => !C.own(input, k))) throw new Error('command arguments fields do not match');
-          const prior = history.find(e => e.operation === operation && !e.dryRun && e.ok && !e.duplicate);
+          const prior = operations.get(operation);
           if (!dryRun && prior) {
             if (prior.name !== name || !C.equal(prior.args, input)) throw new Error('operation ID reused with different command');
             // Retries are part of what happened: record them, pointing at the original outcome.
@@ -166,7 +176,9 @@
             entry.requested_operation = entry.operation; entry.operation = 'invalid-' + n;
           }
         } finally {idCommand = null;}
-        history.push(entry); return copy(entry);
+        history.push(entry);
+        if (entry.ok && !entry.dryRun) operations.set(entry.operation, entry);
+        return copy(entry);
       };
       queue = queue.then(run, run); return queue;
     };
@@ -190,6 +202,7 @@
         records, missing};
     };
     api.pending = () => copy(pending);
+    api.pendingCount = () => pending.length;
     api.read = (args = {}) => {
       if (!C.dictionary(args) || Object.keys(args).some(k => !['offset', 'limit'].includes(k))) throw new Error('unknown read options');
       const {offset, limit} = V.query.page(args);
@@ -219,7 +232,7 @@
     };
     const previewEdit = r => ({column:r.column, parent:r.parent, revision:r.id,
       affected:Object.keys(r.changes).length, scope:r.scope});
-    const stageEdit = r => {pending.push(r); return {status:'staged', ...previewEdit(r), record:r.id};};
+    const stageEdit = r => {pending.push(r); invalidateState(); return {status:'staged', ...previewEdit(r), record:r.id};};
     api.canvas=id=>visual.canvas(id);
     api.captures=()=>({...visual.captures(),...(review?.captures()||{})});
     // Verification only needs each capture's hash; releasing it keeps long sessions under the batch limit.
@@ -336,7 +349,7 @@
         return {records:ordered,duplicates,errors:failures};
       },
       preview:r=>({staged:0,eligible:r.records.length,duplicates:r.duplicates,errors:r.errors}),
-      run:r=>{pending.push(...r.records);return {staged:r.records.length,duplicates:r.duplicates,errors:r.errors};}
+      run:r=>{if(r.records.length){pending.push(...r.records);invalidateState();}return {staged:r.records.length,duplicates:r.duplicates,errors:r.errors};}
     });
     api.command('cells.label', {
       args:['column', 'changes', 'obs', 'value', 'value_type', 'selection'], required:['column'],
@@ -445,6 +458,7 @@
         const disk=byID(result.records),same=r=>(disk.get(r?.id)||[]).some(saved=>C.equal(saved,r)),lost=committed.filter(r=>!same(r));
         const retained=pending.concat(lost).filter(r=>!same(r));
         const seen=new Map();pending=retained.filter(r=>{const matches=seen.get(r?.id)||[];if(matches.some(other=>C.equal(other,r)))return false;matches.push(r);seen.set(r?.id,matches);return true;});committed=copy(result.records);
+        invalidateState();
         storeErrors=copy(result.errors);if(lost.length)storeErrors.push({error:'previously saved records missing/changed; retained as pending',records:lost.map(r=>r?.id)});
         for(const record of committed)seenRecords.set(record.id,record);
         return {loaded:committed.length,pending:pending.length,incomplete:result.pending,errors:copy(storeErrors.concat(state().errors)),ids:committed.map(r=>r.id)};
@@ -468,6 +482,7 @@
         if (receipt.status === 'written') {
           committed.push(...records); const saved = new Set(records.map(r => r.id));
           pending = pending.filter(r => !saved.has(r.id));
+          invalidateState();
         } else if (receipt.status === 'publication_requested') {
           for (const r of records) publicationRequested.add(r.id);
         } else throw new Error('writer did not acknowledge publication');
@@ -483,7 +498,7 @@
         if (publicationRequested.has(pending.at(-1).id)) throw new Error('save already requested; await writer before undo');
         return pending.at(-1);
       },
-      preview: r => ({record: r.id}), run: r => {pending.pop(); return {record: r.id, status: 'undone'};}
+      preview: r => ({record: r.id}), run: r => {pending.pop(); invalidateState(); return {record: r.id, status: 'undone'};}
     });
     if(V.cellReview)review=V.cellReview.install(api,{context,built,state,records:()=>committed.concat(pending),
       label:(args,op)=>registry.get('cells.label').validate(args,op),stage:stageEdit,baseURL:columnRoot,scenes},snapshot?.review||null);

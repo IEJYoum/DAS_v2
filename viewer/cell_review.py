@@ -74,8 +74,6 @@ def resolve_settings(settings, index, *, saved=None):
                 if len(set(values)) != len(values):
                     raise ValueError('duplicate preset ' + key)
             markers = entry['markers']
-            if len(markers) > 3:
-                raise ValueError('preset markers must contain at most 3 distinct channels')
             target = next((p for p in presets if p['markers'] == markers), None)
             if target is None:
                 target = {'labels': [], 'markers': list(markers)}

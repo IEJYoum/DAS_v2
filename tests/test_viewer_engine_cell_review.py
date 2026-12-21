@@ -128,9 +128,8 @@ class CellReviewTests(unittest.TestCase):
         self.start();self.index['scenes']['A']['labels']=[2,1,3];(self.out/'index.json').write_text(json.dumps(self.index))
         result=self.call([self.cmd('review.next',{},'changed-mask')]);self.assertFalse(result['ok']);self.assertIn('mapping changed',result['commands'][0]['error'])
 
-    def test_marker_cap_and_gain_only_styles_are_enforced_by_engine(self):
+    def test_gain_only_styles_and_nuclear_exclusion_are_enforced_by_engine(self):
         for label,mutate,expected in [
-            ('cap',lambda s:s['presets'][0].update(markers=['a','b','c','d']),'at most 3'),
             ('color',lambda s:s['styles'].update(Red={'gain':1,'color':'#ffffff'}),'channel style'),
             ('nuclear',lambda s:s['presets'][0].update(markers=['Nuclear']),'white base layer')]:
             s=settings();mutate(s);result=self.call([self.cmd('review.start',{'settings':s},label)])
@@ -144,7 +143,9 @@ class CellReviewTests(unittest.TestCase):
             self.assertEqual(case['previews'][1],[{'channel':'Red' if case['candidates'][0]!='T' else 'Green','color':'#ff6347','gain':1}])
             self.assertEqual(case['previews'][2],[{'channel':'Red' if case['candidates'][1]!='T' else 'Green','color':'#38bdf8','gain':1}])
             self.assertEqual(case['previews'][0],case['previews'][1]+case['previews'][2])
-            self.assertNotIn('Shared',json.dumps(case))
+            self.assertFalse(case['show_shared']);self.assertEqual(case['shared_markers'],['Shared'])
+            self.assertEqual(case['absent_markers'],['Shared'])
+            self.assertNotIn('Shared',json.dumps(case['previews']))
 
     def test_no_distinguishing_markers_blocks_and_reports_pairs(self):
         s=settings();s['presets'][1]['markers']=['Red']
@@ -154,12 +155,88 @@ class CellReviewTests(unittest.TestCase):
         for case in cases:
             self.assertFalse(case['ready']);self.assertIn('No distinguishing markers',case['missing_evidence']);self.assertEqual(case['actions'],['skip'])
 
-    def test_one_side_without_distinguishing_markers_also_blocks(self):
+    def test_one_side_without_distinguishing_markers_is_ready(self):
         s=settings();s['presets'][1]['markers']=['Red','Green']
         started=self.start(s);pairs=started['commands'][0]['result']['blocked_pairs']
-        self.assertEqual({tuple(p['no_distinguishing']) for p in pairs},{('B',),('X',)})
+        self.assertEqual(pairs,[])
         result=self.call([self.cmd('review.next',{'count':2},'subset-markers')])
-        self.assertTrue(all(not c['ready'] for c in result['commands'][0]['result']['cases']))
+        for case in result['commands'][0]['result']['cases']:
+            self.assertTrue(case['ready'],case);self.assertIn([],case['discriminating_markers'])
+            self.assertEqual(case['previews'][0],[{'channel':'Green','color':'#ff6347' if case['candidates'][0]=='T' else '#38bdf8','gain':1}])
+            self.assertIn([],case['previews'][1:]);self.assertIn('no_call',case['actions'])
+
+    def test_comprehensive_fingerprints_render_shared_once_in_gray_without_using_side_colors(self):
+        shared=['S'+str(i) for i in range(5)]
+        channels=['L1','L2','L3','R1','R2','R3',*shared,'Nuclear']
+        self.index['scenes']['A']['channels']={name:self.index['scenes']['A']['channels']['Red'] for name in channels}
+        (self.out/'index.json').write_text(json.dumps(self.index))
+        s=settings();s['presets'][0]['markers']=[*shared,'L1','L2','L3'];s['presets'][1]['markers']=[*reversed(shared),'R1','R2','R3'];s['styles']={'S0':{'gain':2}}
+        started=self.start(s);self.assertEqual(started['commands'][0]['result']['blocked_pairs'],[])
+        result=self.call([self.cmd('review.next',{'count':2,'show_shared':True},'shared-on')])
+        for case in result['commands'][0]['result']['cases']:
+            self.assertTrue(case['ready'],case);self.assertTrue(case['show_shared']);self.assertEqual(set(case['shared_markers']),set(shared));self.assertEqual(case['absent_markers'],[])
+            self.assertEqual([len(p) for p in case['previews']],[11,8,8])
+            for preview in case['previews']:
+                self.assertEqual(len({slot['channel'] for slot in preview}),len(preview))
+                gray=[slot for slot in preview if slot['channel'] in shared]
+                self.assertEqual({slot['color'] for slot in gray},{'#999999'})
+                self.assertEqual(next(slot['gain'] for slot in gray if slot['channel']=='S0'),2)
+            self.assertEqual([slot['color'] for slot in case['previews'][1] if slot['channel'] not in shared],['#ff6347','#ffaf40','#ffe066'])
+            self.assertEqual([slot['color'] for slot in case['previews'][2] if slot['channel'] not in shared],['#38bdf8','#818cf8','#2dd4bf'])
+        checked=replay(self.root/'transcript.json',bundle=self.out,browser=browsers.BROWSER);self.assertEqual(checked['status'],'CLEAN',checked)
+
+    def test_discriminating_cap_blocks_the_case_without_truncating_the_fingerprint(self):
+        s=settings();s['presets'][0]['markers']=['Red','A','B','CD8']
+        started=self.start(s);self.assertEqual(sum(p['count'] for p in started['commands'][0]['result']['blocked_pairs']),2)
+        self.assertEqual(started['snapshot']['review']['settings']['presets'][0]['markers'],s['presets'][0]['markers'])
+        result=self.call([self.cmd('review.next',{'count':2},'over-cap')])
+        for case in result['commands'][0]['result']['cases']:
+            self.assertFalse(case['ready']);self.assertIn('3 discriminating markers per side',case['missing_evidence']);self.assertIn('never truncated',case['missing_evidence'])
+            self.assertIn(s['presets'][0]['markers'],case['discriminating_markers']);self.assertEqual(case['actions'],['skip'])
+
+    def test_missing_required_exclusive_channel_is_not_silently_dropped(self):
+        s=settings();s['presets'][0]['markers']=['Red','CD8'];self.start(s)
+        result=self.call([self.cmd('review.next',{'count':2},'missing-exclusive')])
+        for case in result['commands'][0]['result']['cases']:
+            self.assertFalse(case['ready']);self.assertIn('Unavailable channels: CD8',case['missing_evidence'])
+            self.assertEqual(case['absent_markers'],['CD8']);self.assertIn('CD8',[slot['channel'] for slot in case['previews'][0]])
+
+    def test_missing_shared_channel_only_blocks_when_shown_and_toggles_preserve_selection(self):
+        s=settings();s['presets'][0]['markers']=['Shared','Red'];s['presets'][1]['markers']=['Shared','Green'];self.start(s)
+        result=self.call([self.cmd('review.next',{'count':2},'hidden-shared')]);first,second=result['commands'][0]['result']['cases']
+        self.assertTrue(first['ready']);self.assertTrue(second['ready'])
+        pid=first['presentation_id'];choice=first['candidates'][0]
+        result=self.call([self.cmd('review.preview',{'presentation_id':pid,'choice':choice,'show_shared':True},'show-missing-shared'),
+            self.cmd('review.submit',{'decisions':[{'presentation_id':second['presentation_id'],'choice':'no_call'}]},'stale-shared')])
+        current=result['commands'][0]['result'];self.assertFalse(current['ready']);self.assertEqual(current['selected'],choice)
+        self.assertEqual(current['presentation_id'],pid);self.assertEqual(current['case_id'],first['case_id']);self.assertIn('Shared',current['missing_evidence'])
+        self.assertEqual(result['commands'][1]['result']['receipts'][0]['status'],'refused');self.assertEqual(result['snapshot']['review']['history'],[])
+        result=self.call([self.cmd('review.next',{'count':2,'show_shared':False},'hide-shared')])
+        cases=result['commands'][0]['result']['cases'];self.assertEqual([c['presentation_id'] for c in cases],[pid,second['presentation_id']])
+        self.assertTrue(all(c['ready'] for c in cases));self.assertEqual(cases[0]['selected'],choice)
+        self.assertEqual(cases[0]['base_layers'],first['base_layers'])
+        checked=replay(self.root/'transcript.json',bundle=self.out,browser=browsers.BROWSER);self.assertEqual(checked['status'],'CLEAN',checked)
+
+    def test_shared_on_reports_total_slot_bound_and_recovers_when_hidden(self):
+        shared=['S'+str(i) for i in range(10)]
+        channels=['L1','L2','L3','R1','R2','R3',*shared,'Nuclear']
+        self.index['scenes']['A']['channels']={name:self.index['scenes']['A']['channels']['Red'] for name in channels}
+        (self.out/'index.json').write_text(json.dumps(self.index))
+        s=settings();s['presets'][0]['markers']=[*shared,'L1','L2','L3'];s['presets'][1]['markers']=[*shared,'R1','R2','R3'];self.start(s)
+        result=self.call([self.cmd('review.next',{'show_shared':True},'too-many-shared')]);case=result['commands'][0]['result']['cases'][0]
+        self.assertFalse(case['ready']);self.assertIn('16 total channel slots (17)',case['missing_evidence']);self.assertIn('show_shared',case['missing_evidence'])
+        self.assertEqual(len(case['previews'][0]),16);self.assertEqual(len(case['shared_markers']),10)
+        result=self.call([self.cmd('review.preview',{'presentation_id':case['presentation_id'],'base_layers':{'nuclear':False,'target':True,'neighbors':True}},'exactly-sixteen')])
+        self.assertTrue(result['commands'][0]['result']['ready'],result)
+        result=self.call([self.cmd('review.next',{'show_shared':False},'under-bound')]);self.assertTrue(result['commands'][0]['result']['cases'][0]['ready'])
+
+    def test_display_flags_require_boolean_and_base_layers_remain_full(self):
+        self.start();case=self.call([self.cmd('review.next',{},'flag-first')])['commands'][0]['result']['cases'][0]
+        for i,args in enumerate([{'show_shared':None},{'show_shared':1},{'show_shared':'false'},{'base_layers':{'nuclear':False}},{'base_layers':{'nuclear':False,'target':True,'neighbors':0}}]):
+            for command in ['review.next','review.preview']:
+                payload={**args,**({'presentation_id':case['presentation_id']} if command=='review.preview' else {})}
+                result=self.call([self.cmd(command,payload,'bad-flag-'+str(i)+'-'+command.replace('.','-'))])
+                self.assertFalse(result['ok'],result);self.assertEqual(result['snapshot']['review']['base_layers'],case['base_layers']);self.assertFalse(result['snapshot']['review']['show_shared'])
 
     def test_base_toggles_preserve_case_selection_and_replay(self):
         self.start();result=self.call([self.cmd('review.next',{'count':1},'layers-first')]);case=result['commands'][0]['result']['cases'][0]
@@ -197,6 +274,84 @@ output.textContent=JSON.stringify({message});
         result=self.call([self.cmd('cells.label',{'column':'Source 0','changes':{'A_1':'new'}},'source-edit'),
             self.cmd('review.preview',{'presentation_id':case['presentation_id'],'choice':'no_call'},'stale-preview')])
         self.assertFalse(result['ok']);self.assertIn('inputs changed',result['commands'][-1]['error'])
+
+    def test_column_order_and_aliases_canonicalize_before_task_hash_without_adopting_old_outputs(self):
+        data={'index':self.index,'records':self.sources,'settings':settings(),'base':self.out.as_uri()+'/'}
+        result=browsers.BrowserCoreTests().probe(data,r"""
+const index=INPUT.index,create=records=>DASV.createSession(index.context,{records,scenes:index.scenes,columnRoot:INPUT.base});
+const first=create(INPUT.records),second=create(INPUT.records.slice().reverse()),third=create(INPUT.records);
+const s=structuredClone(INPUT.settings),reverse={...s,columns:s.columns.slice().reverse()},ids={...s,columns:['source2','source0','source1']};
+const starts=[];for(const [engine,settings] of [[first,s],[second,reverse],[third,ids]]){
+ const start=await engine.do('review.start',{settings},{operation:'start'});check(start.ok,start.error);starts.push(start.result);
+}
+check((await first.do('review.start',{settings:reverse},{operation:'reordered-start'})).ok,'Reordered active task rejected');
+const a=first.snapshot().review,b=second.snapshot().review,c=third.snapshot().review;
+check(a.id===b.id&&a.id===c.id,'Order/alias changed task ID');
+check(JSON.stringify(a.queue)===JSON.stringify(b.queue)&&JSON.stringify(a.queue)===JSON.stringify(c.queue),'Order changed presentations');
+check(JSON.stringify(a.sources)===JSON.stringify(b.sources),'Order changed resolved inputs');
+check(JSON.stringify(a.settings.columns)===JSON.stringify(['source0','source1','source2']),'Settings not canonical stable IDs');
+check(JSON.stringify(s)===JSON.stringify(INPUT.settings),'Caller settings mutated');
+const oldRefs=reverse.columns.map(name=>{const i=INPUT.settings.columns.indexOf(name);return {column:'source'+i,revision:INPUT.records[i].id};});
+const ordered=x=>Array.isArray(x)?x.map(ordered):x!==null&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort(DASV.contracts.compare).map(k=>[k,ordered(x[k])])):x;
+const oldId=(await DASV.files.hash(JSON.stringify(ordered([a.input_hash,oldRefs,reverse])))).slice(0,32);
+check(oldId!==a.id,'Legacy task was not distinct');
+const oldOutputs=first.pending().map(r=>({...r,by:'cell-review:'+oldId+':seed='+s.seed+':'+s.reviewer}));
+const records=[...INPUT.records,...oldOutputs],before=JSON.stringify(records),legacy=create(records);
+const refused=await legacy.do('review.start',{settings:s},{operation:'fresh-start'});
+check(!refused.ok&&refused.error.includes('another task'),'Adopted differently owned old outputs');
+check(legacy.pending().length===0&&JSON.stringify(records)===before,'Rewrote existing records');
+output.textContent=JSON.stringify({starts,columns:a.settings.columns,sources:a.sources});
+""")
+        self.assertEqual(len({s['task_id'] for s in result['starts']}),1)
+        self.assertEqual(result['columns'],['source0','source1','source2'])
+
+    def test_recorded_refill_caches_frames_and_serializes_toggles_without_renderer_overlap(self):
+        index=json.loads(json.dumps(self.index));index['scenes']['A']['channels']['Shared']=index['scenes']['A']['channels']['Red']
+        s=settings();s['presets'][0]['markers']=['Shared','Red'];s['presets'][1]['markers']=['Shared','Green']
+        records=json.loads(json.dumps(self.sources));records[0]['changes']['A_2']='T'
+        data={'index':index,'records':records,'settings':s,'base':self.out.as_uri()+'/'}
+        result=browsers.BrowserCoreTests().probe(data,r"""
+const original=DASV.render.create,seen=[];let active=0,peak=0;
+DASV.render.create=(...args)=>{const r=original(...args);return {...r,renderPanel:async spec=>{
+ active++;peak=Math.max(peak,active);seen.push(structuredClone(spec));await new Promise(resolve=>setTimeout(resolve,2));
+ const canvas=document.createElement('canvas');canvas.dataset.shared=String(spec.slots.some(s=>s.channel==='Shared'));active--;return {canvas};
+}};};
+const index=INPUT.index,engine=DASV.createSession(index.context,{records:INPUT.records,scenes:index.scenes,columnRoot:INPUT.base});
+check((await engine.do('review.start',{settings:INPUT.settings},{operation:'start'})).ok,'start');
+const first=await engine.do('review.next',{count:1,capture:false},{operation:'first'});check(first.ok,first.error);
+const c=first.result.cases[0],queue=JSON.stringify(engine.snapshot().review.queue);
+check(seen.length===3,'First case not exactly three renders');
+await engine.do('review.preview',{presentation_id:c.presentation_id,choice:c.candidates[0]},{operation:'select'});
+check(seen.length===3,'Selection rerendered frames');
+const refill=await engine.do('review.next',{count:3,capture:false},{operation:'refill'});check(refill.ok,refill.error);
+check(refill.result.cases.length===3&&refill.result.cases[0].presentation_id===c.presentation_id,'Refill replaced current case');
+check(refill.result.cases[0].selected===c.candidates[0]&&seen.length===9,'Refill lost selection or rerendered current case');
+check(engine.snapshot().review.history.length===0&&JSON.stringify(engine.snapshot().review.queue)===queue,'Refill judged/reordered');
+const before=seen.length;
+await engine.do('review.next',{count:3,capture:false},{operation:'cached-refill'});check(seen.length===before,'Issued frames were not cached');
+const [on,off]=await Promise.all([
+ engine.do('review.preview',{presentation_id:c.presentation_id,show_shared:true},{operation:'on'}),
+ engine.do('review.preview',{presentation_id:c.presentation_id,show_shared:false},{operation:'off'})
+]);
+check(on.ok&&off.ok&&on.result.ready&&off.result.ready,'Toggle failed');
+check(on.result.show_shared&&!off.result.show_shared,'Toggle order incorrect');
+check(engine.reviewCanvas(c.presentation_id,c.candidates[0]).dataset.shared==='false','Old flags published into current frames');
+check(engine.snapshot().review.issued[refill.result.cases[1].presentation_id].ready===false,'Other issued evidence was not invalidated');
+check(peak===1,'Concurrent rendering with shared review cache ID');
+const onSpecs=seen.slice(before,before+3);for(const spec of onSpecs){
+ check(spec.slots.filter(s=>s.channel==='Shared').length===1,'Shared channel duplicated/absent');
+ check(spec.slots.find(s=>s.channel==='Shared').color==='#999999','Shared color not neutral');
+}
+const last=await engine.do('review.next',{count:3,capture:false},{operation:'refresh'});check(last.ok&&last.result.cases.every(c=>c.ready),'Refresh failed');
+const submitted=await engine.do('review.submit',{decisions:[{presentation_id:c.presentation_id,choice:'no_call'}]},{operation:'submit'});check(submitted.ok,'submit');
+const following=await engine.do('review.next',{count:3,capture:false},{operation:'following'});
+check(following.ok&&following.result.cases.length===2,'Advance/refill dropped issued cases');
+check(following.result.cases[0].presentation_id===refill.result.cases[1].presentation_id,'Advance reordered issued cases');
+const history=engine.read().history.map(r=>r.name);
+check(history.filter(name=>name==='review.next').length===5,'Refills not recorded');
+output.textContent=JSON.stringify({peak,renders:seen.length,history});
+""")
+        self.assertEqual(result['peak'],1)
 
     def test_base_layers_reach_shared_renderer_as_white_nuclear_and_separate_outlines(self):
         data={'index':self.index,'records':self.sources,'settings':settings(),'base':self.out.as_uri()+'/'}

@@ -144,7 +144,7 @@ class SettingsTests(unittest.TestCase):
         result = self.resolve({'presets': [{'labels': ['X'], 'markers': ['CD8', 'CD3', 'CD4']}]})
         self.assertEqual(result['presets'][-1]['markers'], ['CD8', 'CD3', 'CD4'])
 
-    def test_preset_marker_cap_rejects_instead_of_truncating_in_either_layer(self):
+    def test_comprehensive_fingerprints_are_preserved_in_either_layer(self):
         for markers in (['CD20', 'CD3', 'CD4', 'CD8'],
                         ['CD20', 'CD3', 'CD4', 'unprepared']):
             preset = {'labels': ['X'], 'markers': markers}
@@ -152,8 +152,7 @@ class SettingsTests(unittest.TestCase):
                                     ({'presets': []}, {'presets': [preset]})):
                 before = deepcopy((settings, saved))
                 with self.subTest(settings=settings, saved=saved):
-                    with self.assertRaisesRegex(ValueError, 'at most 3'):
-                        self.resolve(settings, saved)
+                    self.assertEqual(self.resolve(settings, saved)['presets'][0]['markers'], markers)
                     self.assertEqual((settings, saved), before)
 
     def test_different_marker_orders_remain_separate_presets(self):
@@ -400,8 +399,7 @@ class PrepareTests(unittest.TestCase):
                          {'styles': {'CD20': {'gain': 101}}},
                          {'styles': {'CD20': {'color': '#ffffff', 'gain': 1}}},
                          {'nuclear_channel': ''}, {'nuclear_channel': 'missing'},
-                         {'presets': [{'labels': ['X'], 'markers': ['DAPI']}]},
-                         {'presets': [{'labels': ['X'], 'markers': ['CD20', 'CD3', 'CD4', 'CD8']}]}):
+                         {'presets': [{'labels': ['X'], 'markers': ['DAPI']}]}):
             with self.assertRaises(ValueError):
                 cell_review.prepare(self.root, settings)
         self.refresh.assert_not_called()
