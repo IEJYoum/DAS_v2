@@ -384,6 +384,18 @@ check(!app.observation()&&PUBLICATIONS===0,'Ordinary setup started or saved a ta
 check((await DASV_SESSION.transcript()).entries.length===0,'Setup issued a review command');
 """)
 
+    def test_configured_initial_shared_markers_are_visible_on_first_case(self):
+        self.page(r"""
+const ready=JSON.parse($('DASV_APP_READY').textContent);
+check(ready.ok&&ready.show_shared&&$('show-shared').checked,'Configured shared display was not enabled');
+check(app.observation().show_shared,'First case lost shared display');
+for(const slots of app.observation().previews){
+ const shared=slots.filter(s=>s.channel==='Shared');
+ check(shared.length===1&&shared[0].color==='#999999','Shared context missing or assigned to a side');
+}
+check(PUBLICATIONS===0,'Configured smoke published judgments');
+""", smoke=True, settings={**self.settings, 'show_shared': True})
+
     def test_failed_smoke_reports_error_without_publication_or_folder_access(self):
         self.page(r"""
 const ready=JSON.parse($('DASV_APP_READY').textContent);

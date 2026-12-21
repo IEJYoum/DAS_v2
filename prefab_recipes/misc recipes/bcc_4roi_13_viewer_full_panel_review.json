@@ -1,0 +1,15 @@
+{
+  "name": "13_viewer_full_panel_review",
+  "description": "Four-ROI full-panel review: CD8 plus all distinct source stains; both CD169 acquisitions retained under explicit names, C13R2 mask-paired DSDNA retained. Run prepare_full_panel_review.py first. Original annotations remain alongside review_truth/review_gating. Shared markers start visible so unlabelled's broad context includes the alternative class. Reuses the existing shared immutable cache.",
+  "steps": [
+    {"do": "home.viewer", "with": {
+      "scenes": ["018268ROI12", "018268ROI03", "015475ROI01", "015475ROI25"],
+      "markers": ["CCR2", "CD11B", "CD11C", "CD163", "CD169_C09R2", "CD169_C14R1", "CD20", "CD3", "CD45", "CD66B", "CD68", "CD8", "DCLAMP", "DSDNA", "EOMES", "FOXP3", "GRZB", "HLAII", "KI67", "PANCK", "PD1", "PDL1", "PLECTIN", "SMA", "TBET"],
+      "dataset": "bcc_018268ROI12_20261216", "output_folder": "viewer_v2_full_panel_review_4roi", "preview_only": "n"
+    }},
+    {"do": "home.viewer_cell_review", "with": {"bundle": "viewer_v2_full_panel_review_4roi", "settings": {
+      "columns": ["review_truth", "review_gating"], "output_column": "panel_review", "consensus_column": "panel_consensus", "reviewer": "test", "seed": 20261221, "schema_confirmed": true, "nuclear_channel": "DSDNA", "show_shared": true, "padding": 40, "pixels": 256, "styles": {},
+      "presets": [{"labels": ["T"], "markers": ["CD45", "CD3"]}, {"labels": ["B"], "markers": ["CD45", "CD20"]}, {"labels": ["EPI"], "markers": ["PANCK"]}, {"labels": ["NOT_IMMUNE_NOT_EPI"], "markers": ["SMA"]}, {"labels": ["IMMUNE_OTHER"], "markers": ["CD45"]}, {"labels": ["MACROPHAGE"], "markers": ["CD45", "CD163", "CD68"]}, {"labels": ["MONOCYTE"], "markers": ["CD45", "CCR2"]}, {"labels": ["NEUTROPHIL"], "markers": ["CD45", "CD66B"]}, {"labels": ["DC"], "markers": ["CD45", "CD11C", "HLAII"]}, {"labels": ["unlabelled", "Artifact"], "markers": ["PANCK", "CD45", "SMA", "CD3", "CD20", "CD163", "CD68"]}]
+    }}}
+  ]
+}

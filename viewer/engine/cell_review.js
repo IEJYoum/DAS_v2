@@ -4,11 +4,15 @@
 function random(seed){let a=seed>>>0;return ()=>{a=(a+0x6d2b79f5)>>>0;let t=Math.imul(a^(a>>>15),a|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;};}
 function ordered(value){if(Array.isArray(value))return value.map(ordered);if(C.dictionary(value))return Object.fromEntries(Object.keys(value).sort(C.compare).map(k=>[k,ordered(value[k])]));return value;}
 const SIDE_COLORS=[['#ff6347','#ffaf40','#ffe066'],['#38bdf8','#818cf8','#2dd4bf']];
+function sideColor(side,index){
+ if(index<3)return SIDE_COLORS[side][index];
+ const n=index-3,bright=224+Math.floor(n/6)%3*15,rgb=side?[48,80+n%6*28,bright]:[bright,60+n%6*28,48];
+ return '#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join('');
+}
 function distinguishing(options,mapping){const sets=options.map(l=>mapping.get(l));return sets.map((markers,i)=>markers.filter(m=>!sets[1-i].includes(m)));}
 function markerProblem(options,sets){
  if(sets.every(m=>!m.length))return 'No distinguishing markers after shared-marker exclusion: '+options.join(', ');
- const over=sets.flatMap((m,i)=>m.length>3?[options[i]+' ('+m.length+': '+m.join(', ')+')']:[]);
- return over.length?'At most 3 discriminating markers per side; never truncated: '+over.join('; '):null;
+ return null;
 }
 function install(api,env,initial){
  const {context,built,state,records,label,stage,baseURL,scenes}=env;
@@ -18,7 +22,8 @@ function install(api,env,initial){
   Object.fromEntries(Object.entries(scenes).map(([scene,v])=>[scene,{labels:v.labels,geometry:v.geometry?.sha256,channels:Object.fromEntries(Object.entries(v.channels||{}).map(([k,r])=>[k,r.sha256]))}]))]))));
  const blank=v=>v===null||v===undefined||(typeof v==='string'&&!v.trim());
  function settings(s){
-  C.fields(s,['columns','output_column','consensus_column','reviewer','seed','presets','styles','schema_confirmed','padding','pixels','nuclear_channel'],'review settings');
+  C.fields(s,['columns','output_column','consensus_column','reviewer','seed','presets','styles','schema_confirmed','padding','pixels','nuclear_channel',...(C.dictionary(s)&&C.own(s,'show_shared')?['show_shared']:[])],'review settings');
+  if(C.own(s,'show_shared')&&typeof s.show_shared!=='boolean')throw new Error('show_shared must be boolean');
   C.text(s.nuclear_channel,'nuclear_channel');
   if(!Array.isArray(s.columns)||s.columns.length<2||s.columns.length>999||new Set(s.columns).size!==s.columns.length)throw new Error('Choose 2..999 distinct annotation columns');
   s.columns.forEach(c=>C.text(c,'annotation column'));for(const k of ['output_column','consensus_column','reviewer'])C.text(s[k],k);
@@ -73,14 +78,14 @@ function install(api,env,initial){
    if(outputs.some(m=>m.length!==1)||outputs.some(m=>m[0].value_type!=='text'||rootRecord(m[0])?.by!==owner))throw new Error('Review output already exists or belongs to another task');
   }else{edits.push(makeLabel(s.output_column,review,await V.files.hash(operation+':review'),owner),makeLabel(s.consensus_column,consensus,await V.files.hash(operation+':consensus'),owner));}
   const pairs=new Map();for(const c of queue){const labels=c.options.slice().sort(C.compare),key=JSON.stringify(labels);if(!pairs.has(key)){const sets=distinguishing(labels,mapping),reason=markerProblem(labels,sets);if(reason)pairs.set(key,{labels,no_distinguishing:sets.flatMap((m,i)=>m.length?[]:[labels[i]]),reason,count:0});}if(pairs.has(key))pairs.get(key).count++;}
-  const t={id,input_hash,owner,settings:copy(s),sources:refs,queue,counts,warnings,blocked_pairs:Array.from(pairs.values()),show_shared:false,base_layers:{nuclear:true,target:true,neighbors:true},cursor:0,serial:0,issued:{},receipts:{},history:[],deferred:[]};
+  const t={id,input_hash,owner,settings:copy(s),sources:refs,queue,counts,warnings,blocked_pairs:Array.from(pairs.values()),show_shared:s.show_shared??false,base_layers:{nuclear:true,target:true,neighbors:true},cursor:0,serial:0,issued:{},receipts:{},history:[],deferred:[]};
   return {task:t,edits};
  }
  function getIssued(id){if(!task||!C.own(task.issued,id))throw new Error('Unknown/stale presentation');return task.issued[id];}
  function evidence(c){const mapping=settings(task.settings),sets=distinguishing(c.options,mapping),shared=mapping.get(c.options[0]).filter(m=>mapping.get(c.options[1]).includes(m));return {sets,shared,problem:markerProblem(c.options,sets)};}
  function slots(c){
   const {sets,shared,problem}=evidence(c);if(problem)return [[],[],[]];
-  const slot=(channel,color)=>({channel,color,gain:task.settings.styles[channel]?.gain??1}),sides=sets.map((markers,i)=>markers.map((channel,j)=>slot(channel,SIDE_COLORS[i][j]))),neutral=task.show_shared?shared.map(m=>slot(m,'#999999')):[];
+  const slot=(channel,color)=>({channel,color,gain:task.settings.styles[channel]?.gain??1}),sides=sets.map((markers,i)=>markers.map((channel,j)=>slot(channel,sideColor(i,j)))),neutral=task.show_shared?shared.map(m=>slot(m,'#999999')):[];
   return [[...sides.flat(),...neutral],...sides.map(side=>[...side,...neutral])];
  }
  function layers(value){if(value===undefined)return null;C.fields(value,['nuclear','target','neighbors'],'base layers');if(Object.values(value).some(v=>typeof v!=='boolean'))throw new Error('Base layer toggles must be boolean');return copy(value);}
@@ -129,7 +134,7 @@ function install(api,env,initial){
  register('review.start',['settings'],['settings'],'Prepare seeded two-way curation and initialize two new outputs; source details are operator-only.',
   (a,op)=>prepare(a.settings,op),r=>{if(!r.existing){(r.edits||[]).forEach(stage);task=r.task;}return {task_id:task.id,counts:copy(task.counts),warnings:copy(task.warnings),blocked_pairs:copy(task.blocked_pairs),missing_value:MISSING,no_call:NO_CALL};},
   {settings:{}});
- register('review.next',['count','capture','base_layers','show_shared'],[],'Return issued cases first, filling up to eight source-blind presentations; show_shared is a task-wide boolean, initially false. Hidden absent shared markers do not block.',
+ register('review.next',['count','capture','base_layers','show_shared'],[],'Return issued cases first, filling up to eight source-blind presentations; show_shared is a task-wide boolean, initially settings.show_shared or false. Hidden absent shared markers do not block.',
   async a=>{await sources();const count=a.count??1,capture=a.capture??true;if(typeof capture!=='boolean'||!Number.isInteger(count)||count<1||count>8||count*(task.settings.pixels+CAPTION)>4096)throw new Error('Batch count must fit 1..8 cases and capture bounds');return {count,capture,base_layers:layers(a.base_layers),show_shared:sharedFlag(a.show_shared)};},
   async({count,capture,base_layers,show_shared},operation)=>{applyLayers(base_layers,show_shared);const cols=await sources(),output=V.query.resolve(cols,task.settings.output_column),list=Object.values(task.issued).slice(0,count);
    while(list.length<count&&(task.deferred.length||task.cursor<task.queue.length)){const index=task.deferred.length?task.deferred.shift():task.cursor++,c=task.queue[index];if(!blank(built.value(output,c.obs).value))continue;list.push(issue(index));}

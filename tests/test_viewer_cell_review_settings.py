@@ -39,11 +39,12 @@ class SettingsTests(unittest.TestCase):
         original = deepcopy(cell_review.DEFAULT_SETTINGS)
         resolved = self.resolve()
         self.assertEqual(set(resolved), {'columns', 'output_column', 'consensus_column',
-            'reviewer', 'seed', 'presets', 'styles', 'nuclear_channel', 'schema_confirmed', 'padding', 'pixels'})
+            'reviewer', 'seed', 'presets', 'styles', 'nuclear_channel', 'show_shared', 'schema_confirmed', 'padding', 'pixels'})
         self.assertEqual(resolved['padding'], 40)
         self.assertEqual(resolved['pixels'], 256)
         self.assertIs(resolved['schema_confirmed'], False)
         self.assertEqual(resolved['nuclear_channel'], 'DAPI')
+        self.assertIs(resolved['show_shared'], False)
         self.assertEqual(cell_review.DEFAULT_SETTINGS['nuclear_channel'], '')
         self.assertEqual(cell_review.DEFAULT_SETTINGS['presets'], [])
         self.assertEqual(resolved['presets'], [])
@@ -227,6 +228,7 @@ class SettingsTests(unittest.TestCase):
             'seed': [-1, 2**32, True, 1.0, '1'],
             'reviewer': ['', ' ', None, 1],
             'schema_confirmed': ['true', 1, None],
+            'show_shared': ['true', 1, None],
             'padding': [-1, True, '40', float('nan'), float('inf')],
             'pixels': [95, 769, 256.0, True, '256'],
         }.items():

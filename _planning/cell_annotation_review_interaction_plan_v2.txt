@@ -33,7 +33,8 @@ page and pilot commands use it. Reuse render/geometry, records, project grant,
 mailbox, project configuration, sessions and recording player. No new service.
 
 Settings: columns, output_column, consensus_column, reviewer, seed, presets,
-styles (gain per channel only), nuclear_channel, schema_confirmed, padding, pixels.
+styles (gain per channel only), nuclear_channel, show_shared (initial display;
+default false), schema_confirmed, padding, pixels.
 Python defaults live only in viewer/cell_review.py; setup resolves/saves through
 support.project_config and writes cell_review_settings.js for the human page.
 Recipes expose home.viewer_cell_review with a settings mapping and optional
@@ -75,9 +76,10 @@ fingerprints, not short discriminating panels; include common markers such as
 CD45 in every applicable immune preset. Remove channels shared by both candidates
 by default. One side may have zero distinguishing markers: CD8 versus no extra
 marker is a valid comparison. Block when neither side has distinguishing evidence.
-The side palette supports three distinguishing markers per side; larger displayed
-panels fail visibly, never truncate. Fingerprints themselves have no three-marker
-limit. Optional show_shared displays intersections in neutral gray in all previews.
+The side palettes extend to the renderer's 16-slot bound without truncating.
+Fingerprints and distinguishing sides have no separate three-marker limit.
+Optional show_shared displays intersections in neutral gray in all previews;
+its initial value can be saved with the task settings (default false).
 Unavailable required channels still block a case, never become negative evidence.
 Require presets for queued labels and list blocked pairs in the setup report.
 Colors follow randomized SIDE: left warm, right cool, neutral their union.

@@ -26,6 +26,7 @@ DEFAULT_SETTINGS = {
     'presets': [],
     'styles': {},
     'nuclear_channel': '',
+    'show_shared': False,
     'schema_confirmed': False,
     'padding': 40,
     'pixels': 256,
@@ -113,6 +114,8 @@ def resolve_settings(settings, index, *, saved=None):
         raise ValueError('seed must be a uint32 integer')
     if type(resolved['schema_confirmed']) is not bool:
         raise ValueError('schema_confirmed must be a boolean')
+    if type(resolved['show_shared']) is not bool:
+        raise ValueError('show_shared must be a boolean')
     padding = resolved['padding']
     if type(padding) not in (int, float) or not 0 <= padding <= 4096 or not math.isfinite(padding):
         raise ValueError('padding must be a finite native-pixel number in 0..4096')

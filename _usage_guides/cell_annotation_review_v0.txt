@@ -69,23 +69,33 @@ Matching is exact: no case folding, fuzzy matching,
 trimming or placeholder interpretation. Aliases ONLY choose display channels;
 they never rename, collapse or merge candidate labels.
 For each candidate pair, markers shared by both fingerprints are excluded from
-BOTH distinguishing sides. Each side may have zero through three distinguishing
-markers, preserving fingerprint order with warm left/cool right colors. More
-than three distinguishing markers on either side BLOCKS that pair; nothing is
-silently truncated or ranked. One empty side is allowed: its candidate preview
+BOTH distinguishing sides. There is no per-side distinguishing-marker cap;
+fingerprint order is preserved with deterministic warm left/cool right colors,
+including up to 15 distinguishing markers with the nuclear layer enabled. The
+first three colors on each side are unchanged. Nothing is silently truncated or
+ranked. One empty side is allowed: its candidate preview
 shows only the enabled common/base evidence. If BOTH sides have no distinguishing
 markers, the pair is blocked even when shared markers are visible. An empty side
 is not a measured negative stain or proof that the other candidate is correct.
 Neither shows the union of both distinguishing sides, not a label judgment.
 
-Show shared markers defaults OFF. When enabled, the shared intersection appears
-automatically in neutral gray in Neither, left and right; it does not consume
-the three distinguishing-marker slots or become evidence favoring either side.
+Show shared markers defaults OFF. Optional settings.show_shared is a boolean
+that sets the task's initial display; raw JS settings may omit it for false.
+Set it true for a fresh full-panel task that should show shared class markers
+on the first preview. Runtime review.next/review.preview toggles can still
+override this appearance without changing the saved setting or restarting.
+When enabled, the shared intersection appears
+automatically in neutral gray in Neither, left and right; it does not use side
+colors or become evidence favoring either side.
 Nuclear signal and outlines remain independent base layers, not candidate
 markers; switching sides does not change their appearance. The nuclear channel
 cannot also occur in a marker fingerprint. Gains remain the configured gains.
 The renderer's total visible channel-slot limit still applies (16 including an
-enabled nuclear layer); excessive shared evidence blocks rather than truncates.
+enabled nuclear layer); excessive visible evidence blocks rather than truncates.
+For example, an eight-marker unlabelled fingerprint containing PANCK, CD45, SMA,
+CD3, CD20 and three myeloid markers versus CD3/CD45 has six distinguishing
+markers versus zero. All six render; the shared CD3/CD45 appear only when Show
+shared markers is enabled, and then only in neutral gray.
 
 Required visible markers must exist in the current scene's prepared channels.
 A missing distinguishing marker blocks the case, even if that marker name exists

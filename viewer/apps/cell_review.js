@@ -74,7 +74,7 @@ async function submit(choice,skip=false){
  });
 }
 async function start(settings){
- resetLookahead();config=structuredClone(settings);const r=await command('review.start',{settings:config});counts=r.counts;warnings=r.warnings||[];blockedPairs=r.blocked_pairs||[];
+ resetLookahead();config=structuredClone(settings);showShared=config.show_shared??false;const r=await command('review.start',{settings:config});counts=r.counts;warnings=r.warnings||[];blockedPairs=r.blocked_pairs||[];
  $('setup-counts').textContent=JSON.stringify(counts,null,2);$('setup-warnings').textContent=warnings.length?JSON.stringify(warnings,null,2):'None';$('blocked-pairs').replaceChildren();
  for(const pair of blockedPairs){const row=document.createElement('li');row.textContent=pair.labels.join(' / ')+' | '+pair.no_distinguishing.join(', ')+' | '+pair.count+(pair.reason?' | '+pair.reason:'');$('blocked-pairs').append(row);}
  if(!blockedPairs.length){const row=document.createElement('li');row.textContent='None';$('blocked-pairs').append(row);}
