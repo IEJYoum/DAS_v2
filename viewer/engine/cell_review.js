@@ -3,6 +3,8 @@
 'use strict';const V=root.DASV,C=V.contracts,copy=x=>structuredClone(x),MISSING='',NO_CALL='no_call',CAPTION=76;
 function random(seed){let a=seed>>>0;return ()=>{a=(a+0x6d2b79f5)>>>0;let t=Math.imul(a^(a>>>15),a|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;};}
 function ordered(value){if(Array.isArray(value))return value.map(ordered);if(C.dictionary(value))return Object.fromEntries(Object.keys(value).sort(C.compare).map(k=>[k,ordered(value[k])]));return value;}
+const SIDE_COLORS=[['#ff6347','#ffaf40','#ffe066'],['#38bdf8','#818cf8','#2dd4bf']];
+function distinguishing(options,mapping){const sets=options.map(l=>mapping.get(l));return sets.map((markers,i)=>markers.filter(m=>!sets[1-i].includes(m)));}
 function install(api,env,initial){
  const {context,built,state,records,label,stage,baseURL,scenes}=env;
  const renderer=V.render.create(context,scenes,baseURL),frames=new Map(),captures=new Map();let task=initial?copy(initial):null;
@@ -11,7 +13,8 @@ function install(api,env,initial){
   Object.fromEntries(Object.entries(scenes).map(([scene,v])=>[scene,{labels:v.labels,geometry:v.geometry?.sha256,channels:Object.fromEntries(Object.entries(v.channels||{}).map(([k,r])=>[k,r.sha256]))}]))]))));
  const blank=v=>v===null||v===undefined||(typeof v==='string'&&!v.trim());
  function settings(s){
-  C.fields(s,['columns','output_column','consensus_column','reviewer','seed','presets','styles','schema_confirmed','padding','pixels'],'review settings');
+  C.fields(s,['columns','output_column','consensus_column','reviewer','seed','presets','styles','schema_confirmed','padding','pixels','nuclear_channel'],'review settings');
+  C.text(s.nuclear_channel,'nuclear_channel');
   if(!Array.isArray(s.columns)||s.columns.length<2||s.columns.length>999||new Set(s.columns).size!==s.columns.length)throw new Error('Choose 2..999 distinct annotation columns');
   s.columns.forEach(c=>C.text(c,'annotation column'));for(const k of ['output_column','consensus_column','reviewer'])C.text(s[k],k);
   if(s.output_column===s.consensus_column||[s.output_column,s.consensus_column].some(n=>n!==n.trim()))throw new Error('Use two distinct unpadded output names');
@@ -21,9 +24,11 @@ function install(api,env,initial){
   const map=new Map();for(const p of s.presets){
    C.fields(p,['labels','markers'],'preset');
    if(!Array.isArray(p.labels)||!p.labels.length||!Array.isArray(p.markers)||!p.markers.length||new Set(p.markers).size!==p.markers.length)throw new Error('Preset needs spellings and distinct markers');
-   p.markers.forEach(m=>C.text(m,'marker'));for(const spelling of p.labels){C.text(spelling,'label spelling');if(map.has(spelling))throw new Error('Label matches multiple presets: '+spelling);map.set(spelling,p.markers.slice());}
+   if(p.markers.length>3)throw new Error('Preset accepts at most 3 markers; never truncated');
+   if(p.markers.includes(s.nuclear_channel))throw new Error('Nuclear channel belongs to the white base layer, not a marker preset');
+   p.markers.forEach(m=>C.text(m,'marker'));for(const spelling of p.labels){C.text(spelling,'label spelling');if(map.has(spelling)&&JSON.stringify(map.get(spelling))!==JSON.stringify(p.markers))throw new Error('Label matches multiple presets: '+spelling);map.set(spelling,p.markers.slice());}
   }
-  for(const style of Object.values(s.styles)){C.fields(style,['color','gain'],'channel style');V.render.color(style.color);if(!Number.isFinite(style.gain)||style.gain<0||style.gain>100)throw new Error('Invalid channel gain');}
+  for(const style of Object.values(s.styles)){C.fields(style,['gain'],'channel style');if(!Number.isFinite(style.gain)||style.gain<0||style.gain>100)throw new Error('Invalid channel gain');}
   return map;
  }
  const sources=async()=>{if(!task)throw new Error('Start a review task first');if(task.input_hash!==await inputHash())throw new Error('Review cell/image mapping changed; use a fresh task');const cols=state().columns;for(const ref of task.sources){const c=V.query.resolve(cols,ref.column);if(c.revision!==ref.revision)throw new Error('Review inputs changed; start a fresh task with new outputs');}
@@ -54,7 +59,7 @@ function install(api,env,initial){
   const all=Array.from(new Set(vocab.flatMap(v=>Array.from(v)))).sort(C.compare);
   if(all.includes(NO_CALL))throw new Error('Candidate collides with reserved no_call');
   const warnings=inputs.map((c,i)=>({column:c.name,missing_labels:all.filter(l=>!vocab[i].has(l))})).filter(w=>w.missing_labels.length);
-  const absent=all.filter(l=>!mapping.has(l));if(absent.length)throw new Error('Missing marker presets: '+JSON.stringify(absent)+' | vocabulary differences: '+JSON.stringify(warnings)+' | counts: '+JSON.stringify(counts));
+  const absent=Array.from(new Set(queue.flatMap(c=>c.options))).filter(l=>!mapping.has(l)).sort(C.compare);if(absent.length)throw new Error('Missing marker presets: '+JSON.stringify(absent)+' | vocabulary differences: '+JSON.stringify(warnings)+' | counts: '+JSON.stringify(counts));
   if(warnings.length&&!s.schema_confirmed)throw new Error('Label vocabularies differ; standardize upstream or confirm comparable meanings: '+JSON.stringify(warnings));
   const rng=random(s.seed);for(let i=queue.length-1;i>0;i--){const j=Math.floor(rng()*(i+1));[queue[i],queue[j]]=[queue[j],queue[i]];}
   queue.forEach((c,i)=>{if(rng()<.5)c.options.reverse();c.id='c'+i.toString(36);});
@@ -62,29 +67,35 @@ function install(api,env,initial){
   const edits=[];if(outputs.some(m=>m.length)){
    if(outputs.some(m=>m.length!==1)||outputs.some(m=>m[0].value_type!=='text'||rootRecord(m[0])?.by!==owner))throw new Error('Review output already exists or belongs to another task');
   }else{edits.push(makeLabel(s.output_column,review,await V.files.hash(operation+':review'),owner),makeLabel(s.consensus_column,consensus,await V.files.hash(operation+':consensus'),owner));}
-  const t={id,input_hash,owner,settings:copy(s),sources:refs,queue,counts,warnings,cursor:0,serial:0,issued:{},receipts:{},history:[],deferred:[]};
+  const pairs=new Map();for(const c of queue){const labels=c.options.slice().sort(C.compare),key=JSON.stringify(labels);if(!pairs.has(key)){const empty=distinguishing(labels,mapping).map((m,i)=>m.length?null:labels[i]).filter(l=>l!==null);if(empty.length)pairs.set(key,{labels,no_distinguishing:empty,count:0});}if(pairs.has(key))pairs.get(key).count++;}
+  const t={id,input_hash,owner,settings:copy(s),sources:refs,queue,counts,warnings,blocked_pairs:Array.from(pairs.values()),base_layers:{nuclear:true,target:true,neighbors:true},cursor:0,serial:0,issued:{},receipts:{},history:[],deferred:[]};
   return {task:t,edits};
  }
  function getIssued(id){if(!task||!C.own(task.issued,id))throw new Error('Unknown/stale presentation');return task.issued[id];}
- function publicCase(p){const c=task.queue[p.index],mapping=settings(task.settings),sets=c.options.map(l=>mapping.get(l)),channels=[Array.from(new Set(sets.flat())),...sets];return {case_id:c.id,presentation_id:p.id,candidates:c.options.slice(),ready:p.ready,missing_evidence:p.error||null,selected:p.selected,
-  previews:channels.map(list=>list.map(channel=>({channel,...(task.settings.styles[channel]||{color:V.render.categoryColor(channel),gain:1})}))),region:frames.get(p.id)?.region||null,size:[task.settings.pixels,task.settings.pixels],target:'white outline',
+ function slots(c){const sets=distinguishing(c.options,settings(task.settings)).map((markers,i)=>markers.map((channel,j)=>({channel,color:SIDE_COLORS[i][j],gain:task.settings.styles[channel]?.gain??1})));return [sets.flat(),...sets];}
+ function layers(value){if(value===undefined)return null;C.fields(value,['nuclear','target','neighbors'],'base layers');if(Object.values(value).some(v=>typeof v!=='boolean'))throw new Error('Base layer toggles must be boolean');return copy(value);}
+ function applyLayers(value){if(value&&JSON.stringify(ordered(value))!==JSON.stringify(ordered(task.base_layers))){task.base_layers=value;frames.clear();for(const p of Object.values(task.issued)){p.ready=false;p.error='Base layers changed; request the preview again';}}}
+ function publicCase(p){const c=task.queue[p.index];return {case_id:c.id,presentation_id:p.id,candidates:c.options.slice(),ready:p.ready,missing_evidence:p.error||null,selected:p.selected,
+  previews:slots(c),base_layers:copy(task.base_layers),nuclear_channel:task.settings.nuclear_channel,region:frames.get(p.id)?.region||null,size:[task.settings.pixels,task.settings.pixels],target:task.base_layers.target?'white outline':'off',
   previous_choice:p.previous??null,actions:p.ready?[...c.options,NO_CALL,'skip']:['skip']};}
  function issue(index){const c=task.queue[index],id='p'+task.id+'_'+index+'_'+task.serial++;const p={id,index,ready:false,selected:NO_CALL,error:null};task.issued[id]=p;return p;}
  async function renderCase(p){
   if(frames.has(p.id))return frames.get(p.id);
-  const c=task.queue[p.index],s=task.settings,map=settings(s);
+  const c=task.queue[p.index],s=task.settings,previews=slots(c),base=task.base_layers;
   try{
-   const markers=Array.from(new Set(c.options.flatMap(o=>map.get(o))));const missing=markers.filter(m=>!C.own(scenes[c.scene]?.channels||{},m));
+   const empty=previews.slice(1).map((list,i)=>list.length?null:c.options[i]).filter(l=>l!==null);if(empty.length)throw new Error('No distinguishing markers after shared-marker exclusion: '+empty.join(', '));
+   const markers=previews[0].map(slot=>slot.channel);if(base.nuclear)markers.push(s.nuclear_channel);const missing=markers.filter(m=>!C.own(scenes[c.scene]?.channels||{},m));
    if(missing.length)throw new Error('Unavailable channels: '+missing.join(', '));
    const geometry=await renderer.geometry(c.scene),b=V.geometry.cell(geometry,c.label).bounds;
    const [W,H]=scenes[c.scene].size,pad=s.padding,x=Math.max(0,b[0]-pad),y=Math.max(0,b[1]-pad),x1=Math.min(W,b[2]+pad),y1=Math.min(H,b[3]+pad),region=[x,y,x1-x,y1-y];
-   const neighbors=geometry.labels.filter((label,i)=>{const v=geometry.bounds[i];return v[2]>x&&v[0]<x1&&v[3]>y&&v[1]<y1;}).map(label=>({label,color:'#666666'}));
-   const images=[];for(const chosen of [markers,map.get(c.options[0]),map.get(c.options[1])]){
-    const spec={id:'review',scene:c.scene,region,size:[s.pixels,s.pixels],slots:chosen.map(channel=>({channel,...(s.styles[channel]||{color:V.render.categoryColor(channel),gain:1})})),overlay:null,
-     highlight:[{selection:'neighbors',color:'#666666',opacity:.7,style:'outline'},{selection:'target',color:'#ffffff',opacity:1,style:'outline'}]};
-    const result=await renderer.renderPanel(spec,[],[neighbors,[{label:c.label,color:'#ffffff'}]]);images.push(result.canvas);
+   const neighbors=base.neighbors?geometry.labels.filter((label,i)=>{const v=geometry.bounds[i];return label!==c.label&&v[2]>x&&v[0]<x1&&v[3]>y&&v[1]<y1;}).map(label=>({label,color:'#666666'})):[];
+   const highlight=[],highlightCells=[];if(base.neighbors){highlight.push({selection:'neighbors',color:'#666666',opacity:.7,style:'outline'});highlightCells.push(neighbors);}if(base.target){highlight.push({selection:'target',color:'#ffffff',opacity:1,style:'outline'});highlightCells.push([{label:c.label,color:'#ffffff'}]);}
+   const images=[];for(const chosen of previews){
+    const baseSlots=base.nuclear?[{channel:s.nuclear_channel,color:'#ffffff',gain:s.styles[s.nuclear_channel]?.gain??1}]:[];
+    const spec={id:'review',scene:c.scene,region,size:[s.pixels,s.pixels],slots:[...baseSlots,...chosen],overlay:null,highlight:highlight.length?highlight:null};
+    const result=await renderer.renderPanel(spec,[],highlightCells);images.push(result.canvas);
    }
-   p.ready=true;p.error=null;const frame={images,region,channels:[markers,map.get(c.options[0]),map.get(c.options[1])]};frames.set(p.id,frame);
+   p.ready=true;p.error=null;const frame={images,region};frames.set(p.id,frame);
    while(frames.size>8)frames.delete(frames.keys().next().value);return frame;
   }catch(e){p.ready=false;p.error=String(e.message||e);return null;}
  }
@@ -92,7 +103,7 @@ function install(api,env,initial){
   const size=task.settings.pixels,row=size+CAPTION,W=size*3,H=row*list.length;if(W>4096||H>4096||W*H>16777216)throw new Error('Review batch exceeds capture limit; reduce count/pixels');
   const canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;const ctx=canvas.getContext('2d');ctx.fillStyle='#11151a';ctx.fillRect(0,0,W,H);ctx.font='12px sans-serif';ctx.fillStyle='#eee';
   list.forEach((p,i)=>{const c=task.queue[p.index],frame=frames.get(p.id);[NO_CALL,...c.options].forEach((label,j)=>{
-   const title=(j===0?'Neither':(j===1?'Left: ':'Right: ')+label);ctx.font='12px sans-serif';ctx.fillStyle='#eee';ctx.fillText(title,j*size+5,i*row+16,size-10);ctx.fillStyle='#aab4bc';ctx.fillText(c.id+' | white target',j*size+5,i*row+33,size-10);
+   const title=(j===0?'Neither':(j===1?'Left: ':'Right: ')+label);ctx.font='12px sans-serif';ctx.fillStyle='#eee';ctx.fillText(title,j*size+5,i*row+16,size-10);ctx.fillStyle='#aab4bc';ctx.fillText(c.id+' | target: '+(task.base_layers.target?'white':'off'),j*size+5,i*row+33,size-10);
    let x=5,y=49;ctx.font='10px sans-serif';for(const slot of publicCase(p).previews[j]){const text=slot.channel+' x'+slot.gain+' ',w=ctx.measureText(text).width;if(x+w>size-5){x=5;y+=14;}if(y>65){ctx.fillStyle='#aaa';ctx.fillText('...',j*size+size-20,i*row+64);break;}ctx.fillStyle=slot.color;ctx.fillText(text,j*size+x,i*row+y,size-x-5);x+=w;}
    if(frame)ctx.drawImage(frame.images[j],j*size,i*row+CAPTION);else{ctx.fillStyle='#ff8c75';ctx.fillText(p.error||'Blocked',j*size+5,i*row+CAPTION+22,size-10);}
   });});captures.set(operation,canvas.toDataURL('image/png'));return {capture:operation,size:[W,H]};
@@ -100,16 +111,16 @@ function install(api,env,initial){
  const register=(name,args,required,help,validate,run,example)=>api.command(name,{args,required,schema:Object.fromEntries(args.map(k=>[k,k])),help,example,
   validate:async(a,operation)=>({value:await validate(a,operation),operation}),preview:()=>({status:'validated_only'}),run:r=>run(r.value,r.operation)});
  register('review.start',['settings'],['settings'],'Prepare seeded two-way curation and initialize two new outputs; source details are operator-only.',
-  (a,op)=>prepare(a.settings,op),r=>{if(!r.existing){(r.edits||[]).forEach(stage);task=r.task;}return {task_id:task.id,counts:copy(task.counts),warnings:copy(task.warnings),missing_value:MISSING,no_call:NO_CALL};},
+  (a,op)=>prepare(a.settings,op),r=>{if(!r.existing){(r.edits||[]).forEach(stage);task=r.task;}return {task_id:task.id,counts:copy(task.counts),warnings:copy(task.warnings),blocked_pairs:copy(task.blocked_pairs),missing_value:MISSING,no_call:NO_CALL};},
   {settings:{}});
- register('review.next',['count','capture'],[],'Return up to eight source-blind presentations and a labelled PNG by default; human display may disable PNG encoding.',
-  async a=>{await sources();const count=a.count??1,capture=a.capture??true;if(typeof capture!=='boolean'||!Number.isInteger(count)||count<1||count>8||count*(task.settings.pixels+CAPTION)>4096)throw new Error('Batch count must fit 1..8 cases and capture bounds');return {count,capture};},
-  async({count,capture},operation)=>{const cols=await sources(),output=V.query.resolve(cols,task.settings.output_column),list=Object.values(task.issued).slice(0,count);
+ register('review.next',['count','capture','base_layers'],[],'Return up to eight source-blind presentations and a labelled PNG by default; human display may disable PNG encoding.',
+  async a=>{await sources();const count=a.count??1,capture=a.capture??true;if(typeof capture!=='boolean'||!Number.isInteger(count)||count<1||count>8||count*(task.settings.pixels+CAPTION)>4096)throw new Error('Batch count must fit 1..8 cases and capture bounds');return {count,capture,base_layers:layers(a.base_layers)};},
+  async({count,capture,base_layers},operation)=>{applyLayers(base_layers);const cols=await sources(),output=V.query.resolve(cols,task.settings.output_column),list=Object.values(task.issued).slice(0,count);
    while(list.length<count&&(task.deferred.length||task.cursor<task.queue.length)){const index=task.deferred.length?task.deferred.shift():task.cursor++,c=task.queue[index];if(!blank(built.value(output,c.obs).value))continue;list.push(issue(index));}
    for(const p of list)await renderCase(p);return {cases:list.map(publicCase),remaining:task.queue.length-task.cursor,...(list.length&&capture?grid(list,operation):{})};},{});
- register('review.preview',['presentation_id','choice'],['presentation_id','choice'],'Select an already-prepared preview without labelling.',
-  a=>{const p=getIssued(a.presentation_id);if(![...task.queue[p.index].options,NO_CALL].includes(a.choice))throw new Error('Invalid preview');return {p,choice:a.choice};},
-  r=>{r.p.selected=r.choice;return publicCase(r.p);},{presentation_id:'presentation',choice:NO_CALL});
+ register('review.preview',['presentation_id','choice','base_layers'],['presentation_id'],'Select a preview or toggle base layers without labelling or changing presentation.',
+  async a=>{await sources();const p=getIssued(a.presentation_id);if(a.choice!==undefined&&![...task.queue[p.index].options,NO_CALL].includes(a.choice))throw new Error('Invalid preview');return {p,choice:a.choice,base_layers:layers(a.base_layers)};},
+  async r=>{applyLayers(r.base_layers);if(r.choice!==undefined)r.p.selected=r.choice;await renderCase(r.p);return publicCase(r.p);},{presentation_id:'presentation',choice:NO_CALL});
  register('review.submit',['decisions'],['decisions'],'Stage exact labels/no_call or skip; return an independent receipt per presentation.',
   async a=>{await sources();if(!Array.isArray(a.decisions)||!a.decisions.length||a.decisions.length>8)throw new Error('Submit 1..8 decisions');return copy(a.decisions);},
   (decisions,operation)=>{

@@ -9,7 +9,6 @@ from copy import deepcopy
 import json
 import math
 from pathlib import Path
-import re
 from uuid import uuid4
 
 from support.filesystem_utils import atomic_write_with_retry
@@ -24,30 +23,27 @@ DEFAULT_SETTINGS = {
     'consensus_column': 'cell_review_consensus',
     'reviewer': 'reviewer',
     'seed': 0,
-    'presets': [
-        {'labels': ['B', 'B cell', 'B_Cell'], 'markers': ['CD20']},
-        {'labels': ['T', 'T cell', 'T_Cell'], 'markers': ['CD3', 'CD4', 'CD8']},
-    ],
+    'presets': [],
     'styles': {},
+    'nuclear_channel': '',
     'schema_confirmed': False,
     'padding': 40,
     'pixels': 256,
 }
-DEFAULT_COLORS = ('#00ff00', '#ff0000', '#00ffff', '#ffff00', '#ff00ff', '#ffffff')
 
 
 def resolve_settings(settings, index, *, saved=None):
     """Return the single resolved mapping accepted by review.start's settings arg.
 
     Scalar settings use defaults < saved project settings < explicit settings.
-    Presets are additive at both seams; styles override by prepared channel.
+    Presets are additive at both seams; gain-only styles override by prepared channel.
+    A nuclear channel must be selected explicitly, not inferred from markers.
     The bundle index supplies column names/types and available channel names only.
     """
     resolved = deepcopy(DEFAULT_SETTINGS)
     channels = sorted({name for scene in index.get('scenes', {}).values()
                        for name in scene.get('channels', {})})
-    resolved['styles'] = {name: {'color': DEFAULT_COLORS[i % len(DEFAULT_COLORS)], 'gain': 1}
-                          for i, name in enumerate(channels)}
+    resolved['styles'] = {name: {'gain': 1} for name in channels}
     presets = []
     spellings = {}
     for layer in (DEFAULT_SETTINGS, {} if saved is None else saved, settings):
@@ -60,7 +56,7 @@ def resolve_settings(settings, index, *, saved=None):
             if key not in ('presets', 'styles'):
                 resolved[key] = deepcopy(value)
         if not isinstance(layer.get('styles', {}), Mapping):
-            raise ValueError('styles must map prepared channel names to color/gain')
+            raise ValueError('styles must map prepared channel names to gain')
         # The defaults' empty styles must not replace generated channel styles.
         resolved['styles'].update(deepcopy(layer.get('styles', {})))
         additions = layer.get('presets', [])
@@ -78,6 +74,8 @@ def resolve_settings(settings, index, *, saved=None):
                 if len(set(values)) != len(values):
                     raise ValueError('duplicate preset ' + key)
             markers = entry['markers']
+            if len(markers) > 3:
+                raise ValueError('preset markers must contain at most 3 distinct channels')
             target = next((p for p in presets if p['markers'] == markers), None)
             if target is None:
                 target = {'labels': [], 'markers': list(markers)}
@@ -122,13 +120,18 @@ def resolve_settings(settings, index, *, saved=None):
         raise ValueError('padding must be a finite native-pixel number in 0..4096')
     if type(resolved['pixels']) is not int or not 96 <= resolved['pixels'] <= 768:
         raise ValueError('pixels must be an integer in 96..768')
+    nuclear_channel = resolved['nuclear_channel']
+    text(nuclear_channel, 'nuclear_channel')
+    if nuclear_channel not in channels:
+        raise ValueError('nuclear_channel is not prepared: ' + nuclear_channel)
+    if any(nuclear_channel in preset['markers'] for preset in presets):
+        raise ValueError('nuclear_channel is reserved for the white base layer '
+                         'and cannot appear in preset markers: ' + nuclear_channel)
     for channel, style in resolved['styles'].items():
         if channel not in channels:
             raise ValueError('style channel is not prepared: ' + str(channel))
-        if not isinstance(style, Mapping) or set(style) != {'color', 'gain'}:
-            raise ValueError('channel style needs exactly color and gain: ' + channel)
-        if not isinstance(style['color'], str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', style['color']):
-            raise ValueError('style color must be #RRGGBB: ' + channel)
+        if not isinstance(style, Mapping) or set(style) != {'gain'}:
+            raise ValueError('channel style needs exactly gain: ' + channel)
         gain = style['gain']
         if type(gain) not in (int, float) or not 0 <= gain <= 100 or not math.isfinite(gain):
             raise ValueError('style gain must be finite in 0..100: ' + channel)
@@ -169,6 +172,7 @@ def prepare(project, settings, bundle=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('command', nargs='?', choices=['setup'])
     parser.add_argument('--project', required=True)
     parser.add_argument('--settings', required=True, help='JSON file containing explicit settings')
     parser.add_argument('--bundle')

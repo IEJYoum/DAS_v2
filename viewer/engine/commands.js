@@ -39,7 +39,7 @@
           legend: (p.legend || []).map(e => ({value: e.value, count: e.count}))}))};
       case 'view.capture': return {...pick('capture', 'token', 'size'), ...(typeof r.path === 'string' ? {sha256: r.path.split(/[\\/]/).pop().replace(/\.png$/, '')} : {})};
       case 'evidence.image': return pick('sha256', 'label');
-      case 'review.start': return pick('task_id','counts','warnings','missing_value','no_call');
+      case 'review.start': return pick('task_id','counts','warnings','blocked_pairs','missing_value','no_call');
       case 'review.next': case 'review.previous': return {...pick('cases','remaining','capture','size'),...(typeof r.path==='string'?{sha256:r.path.split(/[\\/]/).pop().replace(/\.png$/,'')}:{})};
       case 'review.preview': return copy(r);
       case 'review.submit': return pick('receipts');

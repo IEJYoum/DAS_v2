@@ -18,8 +18,8 @@ TIFF is read; no review task, output columns, annotations, threshold edits, or
 scientific triplet changes are made by setup.
 
 Run from the DAS_v2 folder using the DAS Python environment:
-  python -m viewer.cell_review --project P --settings settings.json
-  python -m viewer.cell_review --project P --settings settings.json --bundle B
+  python -m viewer.cell_review setup --project P --settings settings.json
+  python -m viewer.cell_review setup --project P --settings settings.json --bundle B
 
 settings.json contains a mapping, for example:
   {
@@ -30,7 +30,8 @@ settings.json contains a mapping, for example:
     "seed": 7,
     "schema_confirmed": false,
     "presets": [{"labels": ["B lymphocyte"], "markers": ["CD20"]}],
-    "styles": {"CD20": {"color": "#00ff00", "gain": 1}},
+    "styles": {"CD20": {"gain": 1}},
+    "nuclear_channel": "DAPI",
     "padding": 40,
     "pixels": 256
   }
@@ -50,19 +51,31 @@ Defaults: output_column=cell_review, consensus_column=cell_review_consensus,
 reviewer=reviewer, seed=0, schema_confirmed=false, padding=40 native image pixels,
 pixels=256 rendered pixels (integer 96..768). Seed is an integer uint32; padding
 is finite and nonnegative. Choose a real reviewer ID and two fresh output names.
-Styles expand prepared channel names with deterministic colors and gain=1;
-explicit colors are #RRGGBB and gains must be finite. No biological interpretation
-is inferred from a color. The JS fallback for an absent style is deterministic
-categoryColor(channel) with gain=1.
+Styles expand prepared channel names with gain=1; each explicit style contains
+only gain (finite, 0..100). Colors are assigned by comparison side, not configured
+in styles: left markers use warm colors and right markers use cool colors.
+nuclear_channel must explicitly name a prepared channel. It is rendered white,
+with its configured gain, and cannot also appear in preset marker lists.
 
 Presets and schema
-Built-in presets map B / B cell / B_Cell to CD20, and T / T cell / T_Cell to
-CD3, CD4, CD8. Each preset contains one labels list and one ordered markers list.
+There are NO built-in presets. Each preset contains one labels list and one
+ordered markers list of at most three distinct prepared channels. Configure all
+literal labels reaching the two-way queue; consensus-only labels need no preset.
 Project and recipe presets can extend spellings for the same marker list or add
-new presets. They never replace built-ins. A spelling assigned to different
-marker lists is an error. Matching is exact: no case folding, fuzzy matching,
+new presets. A spelling assigned to different marker lists is an error.
+Matching is exact: no case folding, fuzzy matching,
 trimming or placeholder interpretation. Aliases ONLY choose display channels;
 they never rename, collapse or merge candidate labels.
+For each candidate pair, markers shared by both presets are excluded from BOTH
+sides before rendering. Neither shows the union of the remaining warm/cool side
+markers. Nuclear signal and outlines are independent base layers, not candidate
+markers; switching sides does not change their appearance.
+If either side has no distinguishing marker left, that pair is blocked, not
+negative evidence. review.start inventories blocked_pairs with labels,
+no_distinguishing (labels lacking distinguishing markers) and count. After Start,
+the Operator setup report button shows these pairs, counts and schema warnings;
+Return to review hides that private inventory and restores the same case.
+CLI setup still reads metadata only; the actual inventory belongs to review.start.
 
 Python validates basic settings, preset ambiguity and prepared style channels.
 It checks known built-in column types; native-store source availability and
@@ -183,11 +196,53 @@ and pending edit; Retry Save completes it before the next case is shown.
 Previous/Edit can suspend the current unanswered cases without judging them.
 Skipping an amendment clears the prior answer back to blank.
 
+Nuclear, Target outline and Neighbor outlines are three default-on toggles.
+Changing them re-renders the current frame without changing case ID,
+presentation ID, selected side, crop or zoom. Layer changes are recorded as:
+  review.preview {presentation_id: ID,
+                  base_layers: {nuclear: true, target: false, neighbors: true}}
+There is deliberately NO choice argument here: the engine preserves selection.
+Hover/keyboard side changes still record review.preview with choice. No preview
+is a judgment. Observations include base_layers alongside their preview slots.
+review.next also accepts base_layers. The human page discards stale lookahead
+after a layer change and calls review.next with capture:false and the active
+base_layers on its next advance; it never reuses an invalidated next-case frame.
+
 Human review.next/previous calls use capture:false: no PNG compression or growing
 bitmap archive on each hover/decision. Export Transcript retains the command
 record; requested screenshots use app_pilot or the normal image attachment path.
 Agents default to recorded grid captures. These modes share the same rendered
 evidence and submission controller, not two annotation implementations.
+
+Read-only real-preview smoke
+Ordinary app_pilot captures cell_review's operator setup. To actually start and
+render the first up to three cases on the human page without publishing anything:
+  python -m viewer.app_pilot --project P --app cell_review --review-preview --out SCRATCH
+The library equivalent uses the existing launch mapping:
+  capture_app(P, 'cell_review', launch={'review_preview': True}, out=SCRATCH)
+Optionally supply fully resolved review_settings and native records in launch;
+otherwise settings come from cell_review_settings.js and native records are read
+from the configured store (read only; no directory is created there).
+
+The smoke runs review.start in memory and review.next with capture:false, waits
+for the workspace to paint, then captures cell_review.png and cell_review.json.
+The JSON includes setup counts, warnings, blocked_pairs, case_count, ready_count,
+blocked_count, public cases and human-page capture metadata (presentation ID,
+neutral choice, canvas size; no engine grid capture). Blocked evidence or an
+empty queue returns ok:false rather than passing a
+setup-page screenshot off as rendered review evidence. Missing presets/config
+also fail visibly. This hook is cell_review only.
+
+NO judgments are published: no review.submit, store.save, project-folder grant,
+annotation-store writes, mailbox writes or native edit export. Review/consensus
+outputs exist only in memory and disappear when the capture browser closes.
+Decision/save/publishing controls are disabled. Normal human Start / Resume
+Review still requires the project folder and saves initialized outputs normally.
+Only capture artifacts are written to SCRATCH. Without --out, the existing
+app_pilot managed-session path additionally writes screenshot/session evidence;
+use --out outside the project for a project-folder read-only check. Neither mode
+publishes review judgments. Smoke evidence is operator material, not a blinded
+worker grant, scientific validation, or proof of human adjudication.
 
 Only the current bounded frame cache is retained; revisiting older cases may
 read cached tiles/re-render. The task seed and reviewer are recorded in native
@@ -198,19 +253,22 @@ Pilot snapshots retain detailed navigation/skip history. A human page reopened
 from native outputs reconstructs the seeded queue and retains saved judgments;
 Previous/Edit history is limited to the current browser run.
 
-Known real-project setup check (2026-12-18)
-Read-only dry-run on bcc_018268ROI12_gating_20261216/viewer_v2_final_4roi:
-4 scenes, 74,813 cells; selected Subtype: Gating / truth_population /
-predicted_class. It correctly stopped and reported all missing presets:
-Artifact, CD4_T, CD8_T, DC, EPI, MACROPHAGE, MONOCYTE, NEUTROPHIL, NL,
-NOT_IMMUNE_NOT_EPI, NOT_MYELOID_NOT_LYMPHOID, SMA_STROMAL, unlabelled.
-No records were staged or published. Author those exact presets and resolve
-hierarchy mismatches upstream before real curation. The built-in T preset also
-expects CD4/CD8; unavailable channels block cases. Reconfigure the single Python
-default list for the actual panel rather than silently omitting required stains.
-Filter inventory in that dry-run: 38,061 two-way cases, 21,349 consensus cells,
-15,403 multiway exclusions, 0 incomplete. These are literal-label counts before
-upstream vocabulary/granularity standardization, not a validated adjudication set.
+Known real-project app smoke (2026-12-21)
+bcc_018268ROI12_gating_20261216/viewer_v2_final_4roi: 4 scenes, 74,813 cells.
+Sources: Subtype: Gating and truth_population ONLY. No CNN input.
+41,647 two-way cases, 33,166 consensus cells, 0 multiway or incomplete.
+Project file cell_review_test_settings.json supplies crude test-only presets,
+DSDNA nuclear channel, fixed seed, reviewer test and outputs test_review /
+test_consensus. This panel has no CD4/CD8 markers: these are UI exercises,
+NOT scientifically sufficient curation presets or gold-standard annotations.
+The first three cases rendered successfully in the read-only app smoke, with
+no blocked preset pairs and no native records or judgments published. Evidence:
+  <project>/cell_review_test_smoke/cell_review.png
+  <project>/cell_review_test_smoke/cell_review.json
+Runtime refresh backups live alongside the bundle. Source images were reused.
+Ignore the two test output names for science; if imported into DAS, remove just
+those columns there. Do not delete the shared annotation store to remove a test.
+Use fresh outputs and scientifically appropriate presets for a real task.
 
 Use one coordinator per task/output pair, or distinct reviewer output columns;
 the existing native store exposes concurrent forks rather than merging judgments.

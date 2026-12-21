@@ -1,22 +1,38 @@
 (async function(){
 'use strict';const V=DASV,$=id=>document.getElementById(id),bundle=window.DASV_BUNDLE,launch=await V.app.launch();
 if(launch.dataset&&launch.dataset!==bundle.context.dataset)throw new Error('Launch dataset differs');
-const store=V.folder.create(bundle.context),engine=V.createSession(bundle.context,{columns:bundle.columns,scenes:bundle.scenes,records:launch.records||[],publish:store.publish,readStore:store.read,app:'cell_review',parent:launch.parent||null});
-let config=structuredClone(launch.review_settings||window.DASV_CELL_REVIEW_SETTINGS||{}),current=null,selected=1,busy=false,project=null,pointerDown=null,lastPointer=null,prepared=[],zoom=1;
+const readOnly=launch.review_preview===true,store=readOnly?null:V.folder.create(bundle.context),engine=V.createSession(bundle.context,{columns:bundle.columns,scenes:bundle.scenes,records:launch.records||[],...(readOnly?{}:{publish:store.publish,readStore:store.read}),app:'cell_review',parent:launch.parent||null});
+let config=structuredClone(launch.review_settings||window.DASV_CELL_REVIEW_SETTINGS||{}),current=null,selected=1,busy=false,project=null,pointerDown=null,lastPointer=null,prepared=[],zoom=1,baseLayers={nuclear:true,target:true,neighbors:true},counts=null,warnings=[],blockedPairs=[],previewCases=[];
 const buttons=Array.from(document.querySelectorAll('#choices button')),notice=t=>$('notice').textContent=t;
-const drawState=()=>{$('DASV_CELL_REVIEW_STATE').textContent=JSON.stringify({case:current,selected,busy,save_pending:engine.pending().length});};
-function controls(){for(const b of buttons)b.disabled=busy||!current?.ready;for(const id of ['skip','previous','start'])$(id).disabled=busy;drawState();}
-async function command(name,args){const r=await engine.do(name,args,{operation:crypto.randomUUID()});if(!r.ok)throw new Error(r.error);return r.result;}
+const drawState=()=>{$('DASV_CELL_REVIEW_STATE').textContent=JSON.stringify({case:current,selected,busy,base_layers:baseLayers,read_only:readOnly,counts,warnings,blocked_pairs:blockedPairs,save_pending:engine.pending().length});};
+function controls(){for(const b of buttons)b.disabled=busy||!current?.ready||readOnly;for(const id of ['grant','skip','previous','start','save','mail-review','mail-consensus','export'])$(id).disabled=busy||readOnly;$('operator-report').disabled=busy;for(const key of Object.keys(baseLayers))$('layer-'+key).disabled=busy||!current;drawState();}
+async function command(name,args){if(readOnly&&!['review.start','review.next','review.preview'].includes(name))throw new Error('Read-only preview: publishing and decisions are disabled');const r=await engine.do(name,args,{operation:crypto.randomUUID()});if(!r.ok)throw new Error(r.error);return r.result;}
 async function run(fn){if(busy)return;busy=true;controls();try{return await fn();}catch(e){notice('Error: '+e.message);return null;}finally{busy=false;controls();}}
 function fillColumns(){const names=config.columns||Array.from($('columns').selectedOptions,o=>o.value);$('columns').replaceChildren();for(const c of engine.read().columns.filter(c=>c.value_type==='text')){const o=document.createElement('option');o.value=c.name;o.textContent=c.name;o.selected=names.includes(c.name);$('columns').append(o);}}
-function choose(side,record=true){
- if(busy||!current?.ready)return;const next=Math.max(0,Math.min(2,side));if(record&&next===selected)return;selected=next;buttons.forEach((b,i)=>{b.classList.toggle('selected',i===selected);b.setAttribute('aria-pressed',String(i===selected));});
+function drawPreview(){
+ if(!current?.ready){$('stage').replaceChildren();$('channels').replaceChildren();drawState();return;}
+ buttons.forEach((b,i)=>{b.classList.toggle('selected',i===selected);b.setAttribute('aria-pressed',String(i===selected));});
  const choice=selected===1?'no_call':current.candidates[selected===0?0:1],canvas=engine.reviewCanvas(current.presentation_id,choice);
  if(canvas)$('stage').replaceChildren(canvas);
- const shown=current.previews[selected===1?0:selected===0?1:2];
+ const layers=current.base_layers||baseLayers,shown=[...(layers.nuclear?[{channel:current.nuclear_channel||config.nuclear_channel,gain:config.styles?.[config.nuclear_channel]?.gain??1,color:'#ffffff'}]:[]),...current.previews[selected===1?0:selected===0?1:2]];
  $('channels').replaceChildren();for(const slot of shown){const span=document.createElement('span');span.textContent=slot.channel+' x'+slot.gain+' ';span.style.color=slot.color;$('channels').append(span);}
- $('channels').append(document.createTextNode('| segmentation boundaries | white target'));drawState();
+ $('channels').append(document.createTextNode('| target outline: '+(layers.target?'white':'off')+' | neighbor outlines: '+(layers.neighbors?'on':'off')+' | nuclear: '+(layers.nuclear?'white':'off')));drawState();
+}
+function choose(side,record=true){
+ if(busy||!current?.ready)return;const next=Math.max(0,Math.min(2,side));if(record&&next===selected)return;selected=next;drawPreview();
+ const choice=selected===1?'no_call':current.candidates[selected===0?0:1];
  if(record)command('review.preview',{presentation_id:current.presentation_id,choice}).catch(e=>notice(e.message));
+}
+async function changeLayers(){
+ const requested=Object.fromEntries(Object.keys(baseLayers).map(key=>[key,$('layer-'+key).checked]));
+ try{return await run(async()=>{
+  const id=current?.presentation_id;if(!id)return;
+  // Layer changes can evict lookahead frames; refresh them on the next advance.
+  prepared=[];
+  const result=await command('review.preview',{presentation_id:id,base_layers:requested});
+  if(result.presentation_id!==id||result.case_id!==current.case_id)throw new Error('Layer preview changed the active case');
+  baseLayers={...(result.base_layers||requested)};current=result;drawPreview();
+ });}finally{for(const key of Object.keys(baseLayers))$('layer-'+key).checked=baseLayers[key];}
 }
 async function show(result){
  current=result.cases[0]||null;pointerDown=null;setZoom(1);
@@ -27,38 +43,47 @@ async function show(result){
  else notice(current.previous_choice?'Previous answer: '+current.previous_choice+' (history; preview starts neutral)':'Ready. Preview does not make a call.');controls();
 }
 async function next(){
- if(!prepared.length){notice('Preparing comparison images...');const result=await command('review.next',{count:3,capture:false});prepared=result.cases;}
+ if(!prepared.length){notice('Preparing comparison images...');const result=await command('review.next',{count:3,capture:false,base_layers:{...baseLayers}});prepared=result.cases;previewCases=structuredClone(result.cases);}
  await show({cases:prepared.length?[prepared.shift()]:[]});
 }
 async function save(){const r=await command('store.save',{});if(r.status!=='written'&&r.status!=='unchanged')throw new Error('Save not confirmed; retry before advancing');notice('Saved');return r;}
 async function submit(choice,skip=false){
+ if(readOnly){notice('Read-only preview: no judgments are published.');return;}
  const id=current?.presentation_id;if(!id)return;return run(async()=>{
   const r=await command('review.submit',{decisions:[{presentation_id:id,choice,...(skip?{skip:true}:{})}]});const receipt=r.receipts[0];
   if(receipt.status!=='accepted')throw new Error(receipt.reason||'Decision refused');await save();await next();
  });
 }
 async function start(settings){
- config=structuredClone(settings);const r=await command('review.start',{settings:config});await save();
+ config=structuredClone(settings);const r=await command('review.start',{settings:config});counts=r.counts;warnings=r.warnings||[];blockedPairs=r.blocked_pairs||[];prepared=[];
+ $('setup-counts').textContent=JSON.stringify(counts,null,2);$('setup-warnings').textContent=warnings.length?JSON.stringify(warnings,null,2):'None';$('blocked-pairs').replaceChildren();
+ for(const pair of blockedPairs){const row=document.createElement('li');row.textContent=pair.labels.join(' / ')+' | '+pair.no_distinguishing.join(', ')+' | '+pair.count;$('blocked-pairs').append(row);}
+ if(!blockedPairs.length){const row=document.createElement('li');row.textContent='None';$('blocked-pairs').append(row);}
+ $('operator-report').hidden=false;$('setup-report').hidden=true;$('operator-report').textContent='Operator setup report';if(!readOnly)await save();
  $('setup').hidden=true;$('workspace').hidden=false;await next();return r;
 }
 async function attach(directory){
+ if(readOnly)throw new Error('Read-only preview: project folder access is disabled');
  let permission=await directory.queryPermission({mode:'readwrite'});if(permission!=='granted')permission=await directory.requestPermission({mode:'readwrite'});if(permission!=='granted')throw new Error('Read/write permission required');
  const dest=await V.projectIO.bind(directory,bundle.project,bundle.context);await store.choose(dest);project=directory;await command('store.load',{});fillColumns();notice('Project opened; saved annotations loaded.');
 }
 $('grant').onclick=()=>run(()=>attachDirectory());async function attachDirectory(){await attach(await showDirectoryPicker({mode:'readwrite'}));}
 $('start').onclick=()=>run(async()=>{
  if(!store.name())throw new Error('Open the DAS project folder first so judgments can be saved');
- const s={...config,columns:Array.from($('columns').selectedOptions,o=>o.value),output_column:$('output').value,consensus_column:$('consensus').value,reviewer:$('reviewer').value,seed:Number($('seed').value),presets:JSON.parse($('presets').value),styles:config.styles||{},schema_confirmed:$('schema').checked,padding:config.padding??40,pixels:config.pixels??384};await start(s);
+ const s={...config,columns:Array.from($('columns').selectedOptions,o=>o.value),output_column:$('output').value,consensus_column:$('consensus').value,reviewer:$('reviewer').value,seed:Number($('seed').value),presets:JSON.parse($('presets').value),styles:config.styles||{},nuclear_channel:$('nuclear-channel').value,schema_confirmed:$('schema').checked,padding:config.padding??40,pixels:config.pixels??384};await start(s);
 });
+for(const key of Object.keys(baseLayers))$('layer-'+key).onchange=changeLayers;
+$('operator-report').onclick=()=>{const report=$('setup-report');report.hidden=!report.hidden;$('workspace').hidden=!report.hidden||!$('setup').hidden;$('operator-report').textContent=report.hidden?'Operator setup report':'Return to review';};
 buttons.forEach((button,i)=>{
  button.onpointermove=e=>{const point=[e.clientX,e.clientY];if(!lastPointer||point[0]!==lastPointer[0]||point[1]!==lastPointer[1]){lastPointer=point;choose(i);}};
  button.onpointerdown=e=>{pointerDown=busy||e.detail>1?null:current?.presentation_id;};
  button.onclick=e=>{if(e.detail>1||pointerDown!==current?.presentation_id||busy)return;pointerDown=null;submit(i===1?'no_call':current.candidates[i===0?0:1]);};
 });
 document.addEventListener('keydown',e=>{
- if(e.ctrlKey||e.metaKey||e.altKey||/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)||!current?.ready||busy)return;
+ if(e.ctrlKey||e.metaKey||e.altKey||/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)||!current?.ready||busy||$('workspace').hidden)return;
+ if(e.key==='Enter'&&e.target.tagName==='BUTTON')return;
  const key=e.key.toLowerCase();if(['a','arrowleft','d','arrowright'].includes(key)){e.preventDefault();choose(selected+(['a','arrowleft'].includes(key)?-1:1));}
- else if(e.key==='Enter'){e.preventDefault();if(!e.repeat)submit(selected===1?'no_call':current.candidates[selected===0?0:1]);}
+ else if(e.key==='Enter'){e.preventDefault();if(!e.repeat&&!readOnly)submit(selected===1?'no_call':current.candidates[selected===0?0:1]);}
 });
 $('skip').onclick=()=>submit('skip',true);$('previous').onclick=()=>run(async()=>{await save();prepared=[];await show(await command('review.previous',{capture:false}));});
 $('save').onclick=()=>run(async()=>{await save();await next();});
@@ -77,8 +102,22 @@ $('transcript').onclick=()=>run(async()=>{
  V.app.download(JSON.stringify(t),'cell-review-transcript.json');notice('Transcript exported with requested comparison images.');
 });
 for(const [id,key]of [['output','output_column'],['consensus','consensus_column'],['reviewer','reviewer'],['seed','seed']])if(config[key]!==undefined)$(id).value=config[key];
+const nuclear=$('nuclear-channel'),empty=document.createElement('option');empty.value='';empty.textContent='Select a prepared nuclear channel';nuclear.append(empty);
+for(const channel of Array.from(new Set(Object.values(bundle.scenes).flatMap(scene=>Object.keys(scene.channels||{})))).sort()){const option=document.createElement('option');option.value=channel;option.textContent=channel;nuclear.append(option);}nuclear.value=config.nuclear_channel||'';
 $('presets').value=JSON.stringify(config.presets||[],null,2);$('schema').checked=config.schema_confirmed||false;fillColumns();controls();
 window.DASV_SESSION=engine;window.DASV_REVIEW_APP={start,next,choose,submit,save,attach,observation:()=>current};
-if(launch.projectHandle)try{await attach(launch.projectHandle);}catch(e){notice('Open the project folder to save: '+e.message);}
-$('DASV_APP_READY').textContent=JSON.stringify({ok:true,app:'cell_review',scene:null});
+if(!readOnly&&launch.projectHandle)try{await attach(launch.projectHandle);}catch(e){notice('Open the project folder to save: '+e.message);}
+let ready={ok:true,app:'cell_review',scene:null};
+if(readOnly){
+ let error=null;busy=true;controls();try{await start(config);}catch(e){error=e.message;}finally{busy=false;controls();}
+ const readyCount=previewCases.filter(c=>c.ready).length,ok=previewCases.length>0&&readyCount===previewCases.length;
+ notice('READ-ONLY SMOKE: '+readyCount+'/'+previewCases.length+' cases ready. No judgments published; task outputs exist only in memory.'+(error?' Error: '+error:''));
+ const canvas=$('stage').querySelector('canvas');
+ ready={...ready,ok:ok&&!error,review_preview:true,read_only:true,counts,warnings,blocked_pairs:blockedPairs,case_count:previewCases.length,ready_count:readyCount,blocked_count:previewCases.length-readyCount,cases:previewCases,base_layers:baseLayers,judgments_published:0,
+  capture:{kind:'human_page',presentation_id:current?.presentation_id||null,choice:'no_call',canvas_size:canvas?[canvas.width,canvas.height]:null,engine_grid_capture:false},
+  ...((ok&&!error)?{}:{error:error||(previewCases.length?'Review evidence is blocked':'No eligible two-way cases to preview')})};
+ // Let the actual workspace paint before app_pilot captures its ready page.
+ await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+}
+$('DASV_APP_READY').textContent=JSON.stringify(ready);
 })().catch(e=>{document.getElementById('notice').textContent='Error: '+e.message;document.getElementById('DASV_APP_READY').textContent=JSON.stringify({ok:false,error:e.message});});

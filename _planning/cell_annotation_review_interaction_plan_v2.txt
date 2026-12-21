@@ -20,7 +20,7 @@ USER DECISIONS
    It is an explicit reviewed/unusable-for-validation outcome. Skip leaves
    review missing. Neither can never reappear as an unanswered case.
 5. Presets contain {labels:[exact spellings], markers:[channel names]}.
-   Built-ins, project and recipe contributions are ADDITIVE. Matching two
+   Ship NO built-in presets. Project and recipe contributions are ADDITIVE. Matching two
    differing presets is a setup error. Report ALL missing label presets at once.
    Preset aliases select channels only; they do NOT collapse annotation labels.
 6. Worker observation/results contain no source names, votes or source revisions.
@@ -33,7 +33,7 @@ page and pilot commands use it. Reuse render/geometry, records, project grant,
 mailbox, project configuration, sessions and recording player. No new service.
 
 Settings: columns, output_column, consensus_column, reviewer, seed, presets,
-styles (one color/gain per channel), schema_confirmed, padding, pixels.
+styles (gain per channel only), nuclear_channel, schema_confirmed, padding, pixels.
 Python defaults live only in viewer/cell_review.py; setup resolves/saves through
 support.project_config and writes cell_review_settings.js for the human page.
 Recipes expose home.viewer_cell_review with a settings mapping and optional
@@ -52,14 +52,16 @@ a distinct nonmissing string. Existing public mail behavior remains explicit.
 Commands (shared human/pilot):
   review.start {settings}: inventory/validate; stage both output columns; setup
     report may show source/vocabulary warnings. No scientific majority inference.
-  review.next {count}: issue up to 8 small ready/blocked cases. Each public case
+  review.next {count,base_layers?}: issue up to 8 small ready/blocked cases. Each public case
     has opaque case/presentation IDs, two labels in display order and actions.
     Return a recorded grid capture, rows=cases, columns=Neither/left/right,
     with IDs/labels drawn on it. Public results omit source identities/obs IDs.
     The human app uses capture:false and current+2 prepared cases, avoiding PNG
     encoding and an unbounded bitmap archive during rapid manual decisions.
-  review.preview {presentation_id,choice}: changes selection only; use already
-    rendered canvases. No I/O or per-hover query on the human path.
+  review.preview {presentation_id,choice?,base_layers?}: select an existing
+    preview or toggle base layers. Toggle-only requests preserve selection,
+    case and presentation. Ordinary hover uses cached canvases; toggling layers
+    re-renders the current crop through this same recorded command.
   review.submit {decisions:[{presentation_id,choice}]}: actual label, no_call or
     skip. Per-case accepted/refused receipts; stale/unready/invented choices fail
     without shifting other cases. Duplicate submissions cannot advance twice.
@@ -68,9 +70,15 @@ Commands (shared human/pilot):
   store.save and existing native export/mail retain their usual ownership.
 
 Rendering derives padded crop from geometry.cell bounds, not dfxy. Prepared
-images show segmentation outlines and a distinct target, same camera and fixed
-channel styling across all previews. Lift the renderer's artificial four-slot
-restriction for explicit presets; do not change other apps' four controls.
+images use the same camera for all previews. Each preset has at most 3 markers;
+reject larger presets, never truncate. Remove channels shared by both candidates.
+Block a case if either side has no distinguishing markers, and list the affected
+label pairs/counts in the private setup report. Require presets for queued labels.
+Colors follow randomized SIDE: left warm, right cool, neutral their union.
+The white nuclear_channel is separate from colored presets. Three default-on
+base_layers (nuclear, target, neighbors) toggle white nuclear stain, thin white
+target outline and thin gray OTHER-cell outlines. Page and agent can toggle them.
+The explicit renderer accepts at most 16 slots; other apps keep four controls.
 Prepare bounded current/batch canvases, no entire-task image cache. Missing
 channels/masks block the case visibly; allow skip/retry, not negative fallbacks.
 Small agent batches amortize pilot browser startup. The worker need not imitate
@@ -107,8 +115,11 @@ held Enter; save errors; native save/reopen/mail/DAS missing-value roundtrip.
 Keep original viewer/ROI/threshold tests passing.
 
 Real read-only setup smoke: bcc_018268ROI12_gating_20261216,
-viewer_v2_final_4roi; Subtype: Gating, truth_population, predicted_class.
+viewer_v2_final_4roi; Subtype: Gating and truth_population ONLY (no CNN).
 Expect vocabulary warnings (e.g. NL/T/NOT_IMMUNE_NOT_EPI). Do NOT silently map
 hierarchies or make real human judgments. Use fresh output names and do not
-publish real decisions for the user. Report exact setup blockers, sample queue
+publish real decisions for the user. Test outputs: test_review/test_consensus,
+reviewer test, fixed seed, nuclear_channel DSDNA, schema_confirmed true. Keep
+editable test-only project settings; the eventual gold standard is not based
+on these demonstration labels. Report exact setup blockers, sample queue
 counts and sample images. Claude will judge the actual queue after code review.

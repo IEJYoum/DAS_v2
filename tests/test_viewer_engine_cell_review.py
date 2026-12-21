@@ -17,7 +17,7 @@ from viewer.render_build import write_runtime
 
 def settings(columns=None):
     return dict(columns=columns or ['Source 0','Source 1','Source 2'],output_column='Reviewed',consensus_column='Consensus',reviewer='human',seed=31,
-        presets=[{'labels':['B','X','unlabelled','nan','skip'],'markers':['Red']},{'labels':['T'],'markers':['Green']}],styles={},schema_confirmed=True,padding=1,pixels=96)
+        presets=[{'labels':['B','X','unlabelled','nan','skip'],'markers':['Red']},{'labels':['T'],'markers':['Green']}],styles={},schema_confirmed=True,padding=1,pixels=96,nuclear_channel='Nuclear')
 
 
 def source_records(context,count=3):
@@ -30,6 +30,8 @@ class CellReviewTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
         self.bundle,_=fixture(self.root);self.index=self.bundle['index'];self.out=Path(self.bundle['out']);self.store=self.root/'store'
+        self.index['scenes']['A']['channels']['Nuclear']=self.index['scenes']['A']['channels']['Red']
+        (self.out/'index.json').write_text(json.dumps(self.index))
         self.sources=source_records(self.index['context'])
         for r in self.sources:write_record(self.store,r,self.index['context'])
 
@@ -69,7 +71,8 @@ class CellReviewTests(unittest.TestCase):
             # New per-source edits make A_1 multiway and A_2 incomplete; placeholder A_3 is real.
             change={'A_1':['B','T','X'][i],'A_2':'' if i==1 else 'B','A_3':'unlabelled' if i!=1 else 'T'}
             self.call([self.cmd('cells.label',{'column':r['name'],'changes':change},'change'+str(i))])
-        ok=self.start();self.assertEqual(ok['commands'][0]['result']['counts'],{'eligible':1,'consensus':0,'multiway':1,'incomplete':1})
+        s=settings();s['presets'][0]['labels']=['unlabelled']
+        ok=self.start(s);self.assertEqual(ok['commands'][0]['result']['counts'],{'eligible':1,'consensus':0,'multiway':1,'incomplete':1})
 
     def test_overlap_no_call_collision_and_schema_confirmation_do_not_stage_outputs(self):
         for label,mutate in [('overlap',lambda s:s['presets'].append({'labels':['B'],'markers':['Green']})),('schema',lambda s:s.update(schema_confirmed=False))]:
@@ -96,7 +99,7 @@ class CellReviewTests(unittest.TestCase):
         self.assertEqual(stale['commands'][0]['result']['receipts'][0]['status'],'refused')
 
     def test_five_channel_union_and_resume_from_saved_outputs_preserve_calls(self):
-        self.index['scenes']['A']['channels']={name:self.index['scenes']['A']['channels']['Red'] for name in ['C1','C2','C3','C4','C5']}
+        self.index['scenes']['A']['channels']={name:self.index['scenes']['A']['channels']['Red'] for name in ['C1','C2','C3','C4','C5','Nuclear']}
         (self.out/'index.json').write_text(json.dumps(self.index))
         s=settings();s['presets']=[{'labels':['B','X'],'markers':['C1','C2','C3']},{'labels':['T'],'markers':['C4','C5']}]
         self.start(s);next_result=self.call([self.cmd('review.next',{'count':2},'five')]);self.assertTrue(next_result['ok'],next_result)
@@ -124,6 +127,98 @@ class CellReviewTests(unittest.TestCase):
     def test_scratch_resume_rejects_changed_mask_mapping(self):
         self.start();self.index['scenes']['A']['labels']=[2,1,3];(self.out/'index.json').write_text(json.dumps(self.index))
         result=self.call([self.cmd('review.next',{},'changed-mask')]);self.assertFalse(result['ok']);self.assertIn('mapping changed',result['commands'][0]['error'])
+
+    def test_marker_cap_and_gain_only_styles_are_enforced_by_engine(self):
+        for label,mutate,expected in [
+            ('cap',lambda s:s['presets'][0].update(markers=['a','b','c','d']),'at most 3'),
+            ('color',lambda s:s['styles'].update(Red={'gain':1,'color':'#ffffff'}),'channel style'),
+            ('nuclear',lambda s:s['presets'][0].update(markers=['Nuclear']),'white base layer')]:
+            s=settings();mutate(s);result=self.call([self.cmd('review.start',{'settings':s},label)])
+            self.assertFalse(result['ok'],result);self.assertIn(expected,result['commands'][0]['error']);self.assertFalse(result['snapshot']['pending'])
+
+    def test_shared_markers_excluded_and_colours_follow_side(self):
+        s=settings();s['presets'][0]['markers']=['Shared','Red'];s['presets'][1]['markers']=['Shared','Green']
+        self.start(s);result=self.call([self.cmd('review.next',{'count':2},'shared')]);self.assertTrue(result['ok'],result)
+        for case in result['commands'][0]['result']['cases']:
+            self.assertTrue(case['ready'],case)
+            self.assertEqual(case['previews'][1],[{'channel':'Red' if case['candidates'][0]!='T' else 'Green','color':'#ff6347','gain':1}])
+            self.assertEqual(case['previews'][2],[{'channel':'Red' if case['candidates'][1]!='T' else 'Green','color':'#38bdf8','gain':1}])
+            self.assertEqual(case['previews'][0],case['previews'][1]+case['previews'][2])
+            self.assertNotIn('Shared',json.dumps(case))
+
+    def test_no_distinguishing_markers_blocks_and_reports_pairs(self):
+        s=settings();s['presets'][1]['markers']=['Red']
+        started=self.start(s);pairs=started['commands'][0]['result']['blocked_pairs']
+        self.assertEqual(sum(p['count'] for p in pairs),2)
+        result=self.call([self.cmd('review.next',{'count':2},'identical')]);cases=result['commands'][0]['result']['cases']
+        for case in cases:
+            self.assertFalse(case['ready']);self.assertIn('No distinguishing markers',case['missing_evidence']);self.assertEqual(case['actions'],['skip'])
+
+    def test_one_side_without_distinguishing_markers_also_blocks(self):
+        s=settings();s['presets'][1]['markers']=['Red','Green']
+        started=self.start(s);pairs=started['commands'][0]['result']['blocked_pairs']
+        self.assertEqual({tuple(p['no_distinguishing']) for p in pairs},{('B',),('X',)})
+        result=self.call([self.cmd('review.next',{'count':2},'subset-markers')])
+        self.assertTrue(all(not c['ready'] for c in result['commands'][0]['result']['cases']))
+
+    def test_base_toggles_preserve_case_selection_and_replay(self):
+        self.start();result=self.call([self.cmd('review.next',{'count':1},'layers-first')]);case=result['commands'][0]['result']['cases'][0]
+        pid=case['presentation_id'];choice=case['candidates'][0]
+        self.call([self.cmd('review.preview',{'presentation_id':pid,'choice':choice},'select')])
+        for i,key in enumerate(['nuclear','target','neighbors']):
+            flags={'nuclear':True,'target':True,'neighbors':True};flags[key]=False
+            result=self.call([self.cmd('review.preview',{'presentation_id':pid,'base_layers':flags},'toggle'+str(i)),self.cmd('review.next',{'base_layers':flags},'recapture'+str(i))])
+            self.assertTrue(result['ok'],result);updated=result['commands'][0]['result']
+            self.assertEqual(updated['presentation_id'],pid);self.assertEqual(updated['case_id'],case['case_id']);self.assertEqual(updated['selected'],choice)
+            self.assertEqual(updated['base_layers'],flags);self.assertEqual(updated['nuclear_channel'],'Nuclear')
+            self.assertEqual(result['snapshot']['review']['history'],[])
+        checked=replay(self.root/'transcript.json',bundle=self.out,browser=browsers.BROWSER);self.assertEqual(checked['status'],'CLEAN',checked)
+
+    def test_renderer_slot_bound(self):
+        result=browsers.BrowserCoreTests().probe(self.index,r"""
+const r=DASV.render.create(INPUT.context,INPUT.scenes);
+const panel={id:'p',scene:'A',region:[0,0,4,4],size:[96,96],slots:Array.from({length:16},()=>({channel:null,color:'#ffffff',gain:1})),overlay:null,highlight:null};
+r.validate(panel);let message='';try{r.validate({...panel,slots:[...panel.slots,panel.slots[0]]});}catch(e){message=e.message;}
+output.textContent=JSON.stringify({message});
+""")
+        self.assertIn('at most 16',result['message'])
+
+    def test_layer_changes_invalidate_other_issued_evidence_until_rerendered(self):
+        self.start();batch=self.call([self.cmd('review.next',{'count':2},'two-cases')]);first,second=batch['commands'][0]['result']['cases']
+        result=self.call([self.cmd('review.preview',{'presentation_id':first['presentation_id'],'base_layers':{'nuclear':False,'target':True,'neighbors':True}},'toggle-batch'),
+            self.cmd('review.submit',{'decisions':[{'presentation_id':second['presentation_id'],'choice':'no_call'}]},'stale-evidence')])
+        self.assertTrue(result['ok'],result);receipt=result['commands'][1]['result']['receipts'][0]
+        self.assertEqual(receipt['status'],'refused');self.assertIn('not ready',receipt['reason'])
+        result=self.call([self.cmd('review.next',{'count':2},'refresh-batch')]);self.assertTrue(all(c['ready'] for c in result['commands'][0]['result']['cases']))
+        self.assertEqual([c['presentation_id'] for c in result['commands'][0]['result']['cases']],[first['presentation_id'],second['presentation_id']])
+
+    def test_preview_refuses_changed_source_revisions(self):
+        self.start();batch=self.call([self.cmd('review.next',{},'before-edit')]);case=batch['commands'][0]['result']['cases'][0]
+        result=self.call([self.cmd('cells.label',{'column':'Source 0','changes':{'A_1':'new'}},'source-edit'),
+            self.cmd('review.preview',{'presentation_id':case['presentation_id'],'choice':'no_call'},'stale-preview')])
+        self.assertFalse(result['ok']);self.assertIn('inputs changed',result['commands'][-1]['error'])
+
+    def test_base_layers_reach_shared_renderer_as_white_nuclear_and_separate_outlines(self):
+        data={'index':self.index,'records':self.sources,'settings':settings(),'base':self.out.as_uri()+'/'}
+        result=browsers.BrowserCoreTests().probe(data,r"""
+const original=DASV.render.create,seen=[];
+DASV.render.create=(...args)=>{const r=original(...args);return {...r,renderPanel:async(spec,styles,highlights)=>{
+seen.push({spec,highlights});return {canvas:document.createElement('canvas')};}};};
+const index=INPUT.index,engine=DASV.createSession(index.context,{records:INPUT.records,columns:index.columns||[],scenes:index.scenes,columnRoot:INPUT.base});
+check((await engine.do('review.start',{settings:INPUT.settings},{operation:'start'})).ok,'start');
+const batch=await engine.do('review.next',{capture:false},{operation:'next'});check(batch.ok,batch.error);
+const c=batch.result.cases[0];check(c.ready,c.missing_evidence);const normal=seen.slice();seen.length=0;
+check((await engine.do('review.preview',{presentation_id:c.presentation_id,base_layers:{nuclear:false,target:false,neighbors:false}},{operation:'off'})).ok,'toggle');
+output.textContent=JSON.stringify({normal,off:seen});
+""")
+        self.assertEqual(len(result['normal']),3);self.assertEqual(len(result['off']),3)
+        for normal,off in zip(result['normal'],result['off']):
+            self.assertEqual(normal['spec']['slots'][0],{'channel':'Nuclear','color':'#ffffff','gain':1})
+            self.assertEqual([s['selection'] for s in normal['spec']['highlight']],['neighbors','target'])
+            self.assertEqual([s['style'] for s in normal['spec']['highlight']],['outline','outline'])
+            self.assertEqual([s['color'] for s in normal['spec']['highlight']],['#666666','#ffffff'])
+            target=normal['highlights'][1][0]['label'];self.assertNotIn(target,[s['label'] for s in normal['highlights'][0]])
+            self.assertNotIn('Nuclear',[s['channel'] for s in off['spec']['slots']]);self.assertIsNone(off['spec']['highlight']);self.assertEqual(off['highlights'],[])
 
     def test_forked_outputs_cannot_silently_pick_one_alias(self):
         started=self.start();root=next(r for r in started['snapshot']['pending'] if r['name']=='Reviewed')

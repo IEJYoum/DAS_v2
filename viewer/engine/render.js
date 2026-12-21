@@ -62,6 +62,7 @@
       const region=panel.region==='full'?[0,0,...scenes[panel.scene].size]:panel.region;
       camera(region,panel.size);
       if(!Array.isArray(panel.slots)) throw new Error('panel requires explicit channel slots');
+      if(panel.slots.length>16) throw new Error('panel supports at most 16 channel slots');
       const seen=new Set();
       for(const slot of panel.slots){
         C.fields(slot,['channel','color','gain'],'channel slot');color(slot.color);
