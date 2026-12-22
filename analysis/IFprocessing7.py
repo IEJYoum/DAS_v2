@@ -1161,13 +1161,6 @@ def _prompt_rank_markers(df):
     return {marker: _prompt_recipe_column(df, "reference for " + marker + ": ") for marker in markers}
 
 
-def _prompt_autotype_resolution():
-    try:
-        return float(input("standard deviations above mean (non-number for per-celltype cutoffs): "))
-    except ValueError:
-        types = ["1: endothelial", "2: immune", "3: epithelial",
-                 "4: active fibroblast", "secondary markers (e.g. ki67)"]
-        return [float(input("standard deviations for " + name + ": ")) for name in types]
 
 
 def _prompt_sam_path(index):
@@ -1274,38 +1267,6 @@ def aggregateUnits(dfs, cat="", unit_column=None, fractions=None, max_levels=Non
     return [adf, aobs, axy], []
 
 
-def clauto(dfs, cat="", column=None, resolution=None):
-    column = recipe.ask("column", column, lambda: _prompt_recipe_column(dfs[1], "obs category to auto-annotate cell types: "))
-    resolution = recipe.ask("resolution", resolution, lambda: float(input("resolution:")))
-    if recipe.collecting():
-        return [], []
-    df, obs, dfxy = dfs
-    ch = list(obs.columns).index(recipe.resolve_columns(obs, [column])[0])
-    res = resolution
-    obs = obs.astype(str)
-    print(obs.shape)
-    oobs = obs.copy()
-    chs, uchs = [ch],[obs.iloc[:,ch].unique()]
-    for i,ch in enumerate(chs):
-        uch = uchs[i]
-        adf,aobs,axy = clag(df,obs,dfxy,ch,uch)
-        result, _ = recipe.invoke("ifp.autotype", [adf, aobs, axy],
-                                  {"do": "ifp.autotype", "with": {"resolution": res, "compare_thresholds": "n"}},
-                                  cat=cat, name=obs.columns[ch]+"cluster autotype")
-        dfs = result[0]
-        aobs = dfs[1]
-        #x,aobs,xx = autotype(adf,aobs,axy,chanT=False,name=obs.columns[ch]+"cluster autotype",res=res)
-        print(obs.shape)
-        for col in aobs.columns:
-            if obs.columns[ch]+"cluster autotype" in col:
-                print(col,aobs.loc[:,col].unique(),"!!")
-                obs[col] = ""
-                for uc in aobs.index:
-                    key = obs.iloc[:,ch] == uc
-                    obs.loc[key,col] = aobs.loc[uc,col]
-        print(obs.shape,df.shape)
-        #print(obs,df)
-    return([df,obs,dfxy],[])
 
 def clag(df,obs,dfxy,ch=None,uch=None,z=True):
     if ch is None:
@@ -2050,103 +2011,66 @@ def vectorType(dfs, cat="", weights_path=None, orientation=None, confidence=None
     return([df,obs,dfxy],[])
 
 
-def autotype(dfs, cat="", compare_thresholds=None, resolution=None,
-             name="autoCellType res: ", clean=True):
-    compare_thresholds = recipe.ask("compare_thresholds", compare_thresholds, "compare to channel threshold? (y)")
-    resolution = recipe.ask("resolution", resolution, _prompt_autotype_resolution)
+def autotype(dfs, cat="", cluster_columns=None, reference_column=None,
+             output_suffix=None, summary_csv=None):
+    """Assign strict reference-label majorities within the current processing group."""
+    cluster_columns = recipe.ask("cluster_columns", cluster_columns,
+                                 lambda: ifv.getCats(dfs[1], title="cluster columns to label"))
+    reference_column = recipe.ask("reference_column", reference_column,
+                                  lambda: _prompt_recipe_column(dfs[1], "reference annotation column: "))
+    output_suffix = recipe.ask("output_suffix", output_suffix,
+                               lambda: logInput("new label column suffix [__majority]: ", default="__majority"))
+    summary_csv = recipe.ask("summary_csv", summary_csv, "cluster majority summary CSV (blank = skip): ")
     if recipe.collecting():
         return [], []
-    if clean:
-        print(dfs[0].shape,dfs[0].columns,'... cleaning')
-        dfs,n = ifv.autoClean(dfs)
-        print(dfs[0].shape,dfs[0].columns)
-    res = resolution
-    chanT = compare_thresholds == "y"
-    df,obs,dfxy = dfs[0],dfs[1],dfs[2]
-    roundThresh = [1500,1250,1000,750]
-    biomRounds = [['CAV1', 'CK17', 'CK5', 'CK7', 'CK8', 'H3K27', 'MUC1', 'PCNA', 'R0c2', 'R6Qc2', 'Vim', 'aSMA', 'pHH3'],
-                  ['AR', 'CCND1', 'CD68', 'CD8', 'CK14', 'CoxIV', 'EGFR', 'H3K4', 'HER2', 'PDPN', 'R0c3', 'R6Qc3', 'pS6RP'],
-                  ['BCL2', 'CD31', 'CD4', 'CD45', 'ColIV', 'ER', 'Ki67', 'PD1', 'PgR', 'R0c4', 'R6Qc4', 'gH2AX', 'pRB'],
-                  ['CD20', 'CD3', 'CD44', 'CK19', 'CSF1R', 'ColI', 'Ecad', 'FoxP3', 'GRNZB', 'LamAC', 'R0c5', 'R6Qc5', 'RAD51']]
-
-    nbr = [['H3K27', 'PCNA', 'R6Qc2', 'LamB1', 'R0c2', 'pHH3', 'FN', 'R1Qc2', 'GFAP', 'Myelin', 'S100A', 'CAV1', 'Glut1', 'Vim', 'NeuN', 'aSMA', 'panCK'],
-        ['H3K4', 'TUBB3', 'R6Qc3', 'CD68', 'R0c3', 'pMYC', 'CD11b', 'R1Qc3', 'CTNNB', 'PDL1', 'CD56', 'CD11c', 'CD133', 'HLA-DR', 'CD90', 'CD8', 'p53'],
-        ['ColIV', 'CD163', 'R6Qc4', 'CD45', 'R0c4', 'Ki67', 'gH2AX', 'R1Qc4', 'IBA1', 'p63', 'BCL2', 'PD1', 'pMYCab', 'MSH6', 'CD31', 'CD4', 'pRPA'],
-        ['ColI', 'BMP2', 'R6Qc5', 'CD20', 'R0c5', 'CD3', 'CD44', 'R1Qc5', 'LamAC', 'GRNZB', 'Rad51', 'CGA', 'CSF1R', '53BP1', 'YAP1', 'FoxP3', 'ZEB1']]
-    for i in range(len(nbr)):
-        biomRounds[i] += nbr[i]
-    odf = df.copy()
-
-    #chanT = False
-    if chanT:
-        #key2 = pd.DataFrame(data=np.zeros_like(odf),columns=odf.columns,index=odf.index)
-        key2 = pd.DataFrame(data=np.ones_like(df),columns=df.columns,index=df.index)
-        #means = df.mean(axis=0)
-        #sds = df.std(axis=0)
-        #zSer = pd.Series(index = df.columns,data=means+sds*res)
-        #print(zSer)
-        for i,roun in enumerate(biomRounds):
-            rawThresh = roundThresh[i]
-            for bIm in roun:
-                for bim in df.columns:
-                    if bIm+"_" in bim:
-                        #key2.loc[odf.loc[:,bim]>rawThresh,bim] = 1
-                        key2.loc[df.loc[:,bim]<=rawThresh,bim] = 0
-                        #bimT = zSer.loc[bim]
-                        #key2.loc[odf.loc[:,bim]>bimT,bim] = 1
-                        #print("ding")
-    if type(res) == list:
-        resN = "multi"
-    else:
-        resN = str(res)
-    #print(list(key2.iloc[:,0]),"ar key")
-    obs[name+resN] = " "
-    df,obs,dfxy = zscore1(df,obs,dfxy,ax=0)
-    #print(df)
-    mapp = {}
-    toThresh = []
-    for biom in df.columns:
-        if "neigh" in biom:
-            continue
-        cType = fillMap(biom)
-        if cType != None:
-            mapp[biom]=cType
-    toThresh = list(mapp.keys())
-    #others = ["Ki67", "PCNA", "pHH3","pRB","ER","PgR","AR","HER2","Fox","GRNZB","aSMA","Vim","VIM","ColI","PD1"] #CAV
-    others = list(df.columns)
-    for biom in df.columns:
-        for o in others:
-            if o in biom:
-                toThresh.append(biom)
-    for biom in tqdm(toThresh,'extracting markers'):
-        obs[biom+'+'] = 'no'
-        if type(res) == list:
-            typs = ["1: endothelial","2: immune","3: epithelial","4: active fibroblast"]
-            btype = fillMap(biom)
-            if btype in typs:
-                res1 = res[typs.index(btype)]
-            else:
-                res1 = res[-1]
-        else:
-            res1 = res
-        if chanT:
-            key3 = key2[biom] == 1
-            key = df[biom]>res1
-            print(biom,any(key),any(key3),any(key & key3))
-            obs.loc[key & key3,name+resN] += biom + " "
-            obs.loc[key,biom+'+'] = 'yes'
-        else:
-            key = df[biom]>res1
-            obs.loc[key,name+resN] += biom + " "
-            obs.loc[key,biom+'+'] = 'yes'
-
-    obs = parseTypes(df,obs,dfxy,column=name+resN)
-    #print(obs[name+resN].unique(),"uobs")
-    obs = parseSecondary(df,obs,dfxy,column=name+resN)
-    #if input("keep z-scoring?") == "y":
-        #return(df,obs,dfxy)
-    dfs = [odf,obs,dfxy]
-    return(dfs,[])
+    df, obs, dfxy = dfs
+    if not isinstance(cluster_columns, list) or not cluster_columns or len(set(cluster_columns)) != len(cluster_columns):
+        raise ValueError("Choose one or more distinct cluster columns")
+    recipe.resolve_columns(obs, cluster_columns + [reference_column])
+    if reference_column in cluster_columns:
+        raise ValueError("Reference annotations cannot also be a cluster column")
+    if not isinstance(output_suffix, str) or not output_suffix.strip():
+        raise ValueError("A nonempty output suffix is required")
+    outputs = [column + output_suffix for column in cluster_columns]
+    if any(column in obs.columns for column in outputs):
+        raise ValueError("Majority output already exists; choose another suffix")
+    if obs.empty or not obs.index.is_unique:
+        raise ValueError("Majority assignment requires nonempty observations with unique indexes")
+    for column in cluster_columns:
+        if obs[column].isna().any() or obs[column].astype(str).str.strip().eq("").any():
+            raise ValueError("Missing cluster IDs in " + column)
+    obs = obs.copy()
+    reports = []
+    for column, output in zip(cluster_columns, outputs):
+        assignments = {}
+        for cluster, rows in obs.groupby(column, sort=False, observed=True):
+            labels = rows[reference_column].dropna()
+            counts = labels[labels.astype(str).str.strip().ne("")].value_counts()
+            size = len(rows)
+            winner = counts.index[0] if len(counts) else ""
+            votes = int(counts.iloc[0]) if len(counts) else 0
+            runner_up = int(counts.iloc[1]) if len(counts) > 1 else 0
+            # Missing references do not vote, but still count in the denominator.
+            assigned = winner if votes > size / 2 else "unlabelled"
+            assignments[cluster] = assigned
+            reports.append(dict(group=str(cat), cluster_column=column, cluster=cluster,
+                                n_cells=size, top_label=winner, top_count=votes,
+                                top_fraction=votes / size, runner_up_count=runner_up,
+                                margin_fraction=(votes - runner_up) / size, assigned_label=assigned))
+        obs[output] = obs[column].map(assignments).astype(object)
+        print("Cluster majority:", column, "->", output, "|", len(assignments), "clusters;",
+              sum(value == "unlabelled" for value in assignments.values()), "assigned unlabelled")
+    if summary_csv:
+        path = Path(summary_csv)
+        if cat and cat != "all data":
+            path = path.with_name(path.stem + "_" + _safe_token(cat) + (path.suffix or ".csv"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(reports).to_csv(path, index=False)
+        step = recipe.current_step()
+        if step is not None:
+            step.outputs.append(str(path.resolve()))
+        print("Cluster majority summary:", path)
+    return [df, obs, dfxy], []
 
 
 def fillMap(biom,TONLY=False):

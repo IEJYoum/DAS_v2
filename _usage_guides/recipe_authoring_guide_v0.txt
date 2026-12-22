@@ -153,6 +153,22 @@ lowering an unreachable target. These are preserved behaviors, not new policies.
 Leiden requires the optional Scanpy stack; its real-engine numerical check is
 still pending, separate from the tested wrapper/request boundary.
 
+ifp.autotype (celltyping menu) now assigns clusters from a reference annotation,
+not the retired expression/SD heuristic. Supply cluster_columns (list),
+reference_column, output_suffix and summary_csv (empty string skips the CSV).
+Each new column is <cluster_column><output_suffix>; inputs are never replaced.
+A label must cover MORE than 50% of all cells in that cluster. Ties, pluralities
+and insufficient reference coverage become the literal label "unlabelled".
+Blank/NaN references do not vote but count in the denominator. Literal labels,
+including "unlabelled", retain their meaning; no biological labels are merged.
+The summary records cluster size, winning fraction, runner-up count and margin.
+Use repeat_column=slide_scene on home.analysis to cluster AND assign labels per
+ROI. normalize=y on each clustering method z-scores only its temporary feature
+view; returned measurements are unchanged. Explicitly select marker columns,
+not CNN probabilities or other numeric metadata. The old ifp.clauto entry was
+removed; use ifp.celltyping -> ifp.autotype. Old SD-type recipes are not retained.
+prefab_recipes/proof_cluster_majority.json is a small structural example.
+
 Storage and evidence
 --------------------
 Project recipes are <explicit project>/recipes/*.json, with no parent lookup.

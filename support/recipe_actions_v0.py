@@ -169,10 +169,6 @@ MENUS = {
         Action("ifp.batch_correction", "batch-correction", "IFprocessing7:batchCorrection", "Redirect notice: use scaling.", {}),
         Action("ifp.celltyping", "celltyping", "IFprocessing7:celltyping", "Cell typing commands.", {}, "ifp.celltyping"),
         Action("ifp.neighborhood", "neighborhood analysis", "IFprocessing7:neighborhoodAnalysis", "Neighborhood commands.", {}, "ifp.neighborhood"),
-        Action("ifp.clauto", "apply celltype labels to other labels", "IFprocessing7:clauto",
-               "apply celltype labels to other labels", {
-                   "column": ("column", "Observation column to auto-annotate."),
-                   "resolution": ("number", "Standard-deviation threshold for auto-typing.")}),
         Action("ifp.visualize", "visualize", "IFprocessing7:visu", "Plots repeated inside a processing group.",
                PLOT_CONTEXT, "ifv.main"),
     ],
@@ -269,10 +265,12 @@ MENUS = {
                 "normalize": ("yes_no", "y = additionally z-score the wrapper's temporary view before the engine.")}),
     ],
     "ifp.celltyping": [
-        Action("ifp.autotype", "SD-type", "IFprocessing7:autotype",
-               "SD-type", {
-                   "compare_thresholds": ("yes_no", "Compare against the existing channel thresholds."),
-                   "resolution": ("values", "One SD cutoff, or the five existing celltype-specific cutoffs in order.")}),
+        Action("ifp.autotype", "label clusters by annotation majority", "IFprocessing7:autotype",
+               "Assign a reference label only when it covers more than half of all cells in the cluster; otherwise unlabelled. Runs within the current processing group.", {
+                   "cluster_columns": ("columns", "Existing cluster columns to label; input columns stay unchanged."),
+                   "reference_column": ("column", "Reference annotation column, e.g. truth_population."),
+                   "output_suffix": ("text", "Nonempty suffix for new label columns, e.g. __human_majority; existing outputs are refused."),
+                   "summary_csv": ("path", "Cluster sizes, winning fractions and runner-up counts; empty string skips. Repeat groups get separate suffixed files.")}),
         Action("ifp.label_phenotype", "add labels to existing biomarker phenotype", "IFprocessing7:labelPhenotype",
                "add labels to existing biomarker phenotype", {
                    "column": ("column", "Observation column containing phenotype labels.")}),

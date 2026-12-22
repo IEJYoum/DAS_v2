@@ -1,0 +1,17 @@
+{
+  "name": "proof_cluster_majority",
+  "description": "Synthetic example: per-scene z-scored KMeans, GMM and Leiden, then reference-label majorities. Replace fixture inputs, marker list and resolutions for real data.",
+  "steps": [
+    {"do": "home.load_prepared_data", "with": {"stem": "recipe_fixture"}},
+    {"do": "home.analysis", "with": {"repeat_column": "slide_scene", "key_strings": []}, "steps": [
+      {"do": "ifp.clustering", "with": {"subset": {"mode": "include", "keys": ["marker_A!"], "prefix": "markers"}}, "steps": [
+        {"do": "ifp.kmeans", "with": {"n_clusters": [2], "normalize": "y"}},
+        {"do": "ifp.gmm", "with": {"n_clusters": [2], "normalize": "y"}},
+        {"do": "ifp.leiden", "with": {"resolution": 1.0, "primary_only": "n", "normalize": "y"}}
+      ]},
+      {"do": "ifp.celltyping", "with": {}, "steps": [
+        {"do": "ifp.autotype", "with": {"cluster_columns": ["markers_Kmeans_2__slide_scene", "markers_GMM_2__slide_scene", "markers_Leiden_1.0__slide_scene"], "reference_column": "Primary Celltype", "output_suffix": "__human_majority", "summary_csv": "outputs/cluster_majority.csv"}}
+      ]}
+    ]}
+  ]
+}

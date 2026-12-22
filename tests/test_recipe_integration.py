@@ -105,6 +105,32 @@ class RecipeIntegrationTests(unittest.TestCase):
         self.assertFalse((self.root / "machine").exists())
         self.assertFalse((self.root / "recipes").exists())
 
+    def test_cluster_majority_recipe_uses_real_engines_and_controller_writeback(self):
+        io.init_headless()
+        state = self.state()
+        payload = recipe.load_recipe(ROOT / "prefab_recipes/proof_cluster_majority.json")
+        analysis = payload["steps"][1]["steps"]
+        # Leiden's optional engine is covered at the four-ROI boundary separately.
+        analysis[0]["steps"] = analysis[0]["steps"][:2]
+        settings = analysis[1]["steps"][0]["with"]
+        settings["cluster_columns"] = settings["cluster_columns"][:2]
+        settings["summary_csv"] = str(self.root / "majority.csv")
+        run = controler.replay_recipe(state, payload)
+        self.assertEqual(run.metadata["status"], "ok")
+        original = pd.read_csv(FIXTURE / "recipe_fixture_df.csv", index_col=0)
+        pd.testing.assert_frame_equal(state.df.sort_index(), original.sort_index())
+        self.assertEqual(state.obs.shape[0], len(original))
+        for column in settings["cluster_columns"]:
+            for _, rows in state.obs.groupby(column):
+                counts = rows["Primary Celltype"].value_counts()
+                expected = counts.index[0] if counts.iloc[0] > len(rows) / 2 else "unlabelled"
+                self.assertTrue(rows[column + settings["output_suffix"]].eq(expected).all())
+        self.assertEqual(len(list(self.root.glob("majority_scene*.csv"))), 2)
+        events = [json.loads(line) for line in (run.folder / "steps.jsonl").read_text().splitlines()]
+        votes = [event for event in events if event["id"] == "ifp.autotype"]
+        self.assertEqual(len(votes), 2)
+        self.assertEqual({event["scope"]["processing_group"] for event in votes}, {"scene_A", "scene_B"})
+
     def test_gui_record_save_then_headless_replay_has_equivalent_results(self):
         replies = [
             "2",                                    # startup: load prepared
