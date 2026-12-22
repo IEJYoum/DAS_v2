@@ -1,0 +1,340 @@
+{
+  "name": "01_cluster_review",
+  "description": "Held-out BCC four-ROI internal validation. Per-ROI z-scored KMeans/GMM (100), human-majority assignment in the same loop, saved triplet, full-panel viewer reusing the shared immutable image cache, and a fresh three-input review task.",
+  "steps": [
+    {
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_v3_heldout_cluster_review_20261222",
+        "stem": "bcc_test_input"
+      }
+    },
+    {
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "slide_scene",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.clustering",
+          "with": {
+            "subset": {
+              "mode": "include",
+              "keys": [
+                "CCR2_Cell_Intensity_Average!",
+                "CD11C_Cell_Intensity_Average!",
+                "CD163_Cell_Intensity_Average!",
+                "CD20_Cell_Intensity_Average!",
+                "CD3_Cell_Intensity_Average!",
+                "CD45_Cell_Intensity_Average!",
+                "CD66B_Cell_Intensity_Average!",
+                "CD68_Cell_Intensity_Average!",
+                "HLAII_Cell_Intensity_Average!",
+                "PANCK_Cell_Intensity_Average!",
+                "SMA_Cell_Intensity_Average!"
+              ],
+              "prefix": "markers"
+            }
+          },
+          "steps": [
+            {
+              "do": "ifp.kmeans",
+              "with": {
+                "n_clusters": [
+                  100
+                ],
+                "normalize": "y"
+              }
+            },
+            {
+              "do": "ifp.gmm",
+              "with": {
+                "n_clusters": [
+                  100
+                ],
+                "normalize": "y"
+              }
+            }
+          ]
+        },
+        {
+          "do": "ifp.celltyping",
+          "with": {},
+          "steps": [
+            {
+              "do": "ifp.autotype",
+              "with": {
+                "cluster_columns": [
+                  "markers_Kmeans_100__slide_scene__human_majority",
+                  "markers_GMM_100__slide_scene__human_majority"
+                ],
+                "reference_column": "validation_truth",
+                "output_suffix": "__human_majority",
+                "summary_csv": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_v3_heldout_cluster_review_20261222\\resources\\cluster_majorities.csv"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "do": "home.analysis",
+      "with": {
+        "repeat_column": "all data",
+        "key_strings": []
+      },
+      "steps": [
+        {
+          "do": "ifp.selection",
+          "with": {},
+          "steps": [
+            {
+              "do": "ifp.save",
+              "with": {
+                "filename": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_v3_heldout_cluster_review_20261222\\bcc_test_cluster_review"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "do": "home.viewer",
+      "with": {
+        "scenes": [
+          "018268ROI12",
+          "018268ROI03",
+          "015475ROI01",
+          "015475ROI25"
+        ],
+        "markers": [
+          "CCR2",
+          "CD11B",
+          "CD11C",
+          "CD163",
+          "CD169_C09R2",
+          "CD169_C14R1",
+          "CD20",
+          "CD3",
+          "CD45",
+          "CD66B",
+          "CD68",
+          "CD8",
+          "DCLAMP",
+          "DSDNA",
+          "EOMES",
+          "FOXP3",
+          "GRZB",
+          "HLAII",
+          "KI67",
+          "PANCK",
+          "PD1",
+          "PDL1",
+          "PLECTIN",
+          "SMA",
+          "TBET"
+        ],
+        "dataset": "bcc_v3_heldout_cluster_review_20261222",
+        "output_folder": "viewer_validation",
+        "preview_only": "n"
+      }
+    },
+    {
+      "do": "home.viewer_cell_review",
+      "with": {
+        "bundle": "viewer_validation",
+        "settings": {
+          "columns": [
+            "markers_Kmeans_100__slide_scene__human_majority",
+            "markers_GMM_100__slide_scene__human_majority",
+            "validation_truth"
+          ],
+          "output_column": "human_validation",
+          "consensus_column": "cluster_consensus",
+          "reviewer": "youm",
+          "seed": 20261222,
+          "presets": [
+            {
+              "labels": [
+                "T"
+              ],
+              "markers": [
+                "CD45",
+                "CD3"
+              ]
+            },
+            {
+              "labels": [
+                "B"
+              ],
+              "markers": [
+                "CD45",
+                "CD20"
+              ]
+            },
+            {
+              "labels": [
+                "EPI"
+              ],
+              "markers": [
+                "PANCK"
+              ]
+            },
+            {
+              "labels": [
+                "SMA_STROMAL"
+              ],
+              "markers": [
+                "SMA"
+              ]
+            },
+            {
+              "labels": [
+                "IMMUNE_OTHER"
+              ],
+              "markers": [
+                "CD45"
+              ]
+            },
+            {
+              "labels": [
+                "MACROPHAGE"
+              ],
+              "markers": [
+                "CD45",
+                "CD163",
+                "CD68"
+              ]
+            },
+            {
+              "labels": [
+                "MONOCYTE"
+              ],
+              "markers": [
+                "CD45",
+                "CCR2"
+              ]
+            },
+            {
+              "labels": [
+                "NEUTROPHIL"
+              ],
+              "markers": [
+                "CD45",
+                "CD66B"
+              ]
+            },
+            {
+              "labels": [
+                "DC"
+              ],
+              "markers": [
+                "CD45",
+                "CD11C",
+                "HLAII"
+              ]
+            },
+            {
+              "labels": [
+                "unlabelled"
+              ],
+              "markers": [
+                "PANCK",
+                "CD45",
+                "SMA",
+                "CD3",
+                "CD20",
+                "CD163",
+                "CD68"
+              ],
+              "context": true
+            }
+          ],
+          "styles": {
+            "CCR2": {
+              "gain": 1
+            },
+            "CD11B": {
+              "gain": 1
+            },
+            "CD11C": {
+              "gain": 1
+            },
+            "CD163": {
+              "gain": 1
+            },
+            "CD169_C09R2": {
+              "gain": 1
+            },
+            "CD169_C14R1": {
+              "gain": 1
+            },
+            "CD20": {
+              "gain": 1
+            },
+            "CD3": {
+              "gain": 1
+            },
+            "CD45": {
+              "gain": 1
+            },
+            "CD66B": {
+              "gain": 1
+            },
+            "CD68": {
+              "gain": 1
+            },
+            "CD8": {
+              "gain": 1
+            },
+            "DCLAMP": {
+              "gain": 1
+            },
+            "DSDNA": {
+              "gain": 1
+            },
+            "EOMES": {
+              "gain": 1
+            },
+            "FOXP3": {
+              "gain": 1
+            },
+            "GRZB": {
+              "gain": 1
+            },
+            "HLAII": {
+              "gain": 1
+            },
+            "KI67": {
+              "gain": 1
+            },
+            "PANCK": {
+              "gain": 1
+            },
+            "PD1": {
+              "gain": 1
+            },
+            "PDL1": {
+              "gain": 1
+            },
+            "PLECTIN": {
+              "gain": 1
+            },
+            "SMA": {
+              "gain": 1
+            },
+            "TBET": {
+              "gain": 1
+            }
+          },
+          "nuclear_channel": "DSDNA",
+          "show_shared": false,
+          "schema_confirmed": true,
+          "padding": 40,
+          "pixels": 256
+        }
+      }
+    }
+  ]
+}
