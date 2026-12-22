@@ -169,6 +169,17 @@ not CNN probabilities or other numeric metadata. The old ifp.clauto entry was
 removed; use ifp.celltyping -> ifp.autotype. Old SD-type recipes are not retained.
 prefab_recipes/proof_cluster_majority.json is a small structural example.
 
+Order: one home.analysis repeat loop over slide_scene, with ifp.clustering
+BEFORE ifp.celltyping -> ifp.autotype inside that SAME loop. Each ROI gets its
+cluster IDs and then its majority labels before processing moves to the next.
+autotype.cluster_columns must name the existing ID columns, for example
+markers_Kmeans_100__slide_scene, NOT the future __human_majority outputs.
+Review settings subsequently name those suffixed label outputs plus the human
+reference. A separate later all-data save step persists the combined triplet;
+home.viewer then reads that saved stem. It does not consume unsaved live obs.
+Collection happens before execution, so recipe arguments must explicitly name
+columns created by earlier steps; the collection-time menu cannot discover them.
+
 Storage and evidence
 --------------------
 Project recipes are <explicit project>/recipes/*.json, with no parent lookup.
