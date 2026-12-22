@@ -87,6 +87,19 @@ class ClusterMajorityTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Missing cluster IDs"):
                 self.ns["autotype"](self.frames, **self.args)
 
+    def test_real_bcc_recipe_cluster_inputs_and_review_outputs_are_not_confused(self):
+        payload = json.loads((ROOT / 'prefab_recipes/misc recipes/bcc_v3_heldout_cluster_review_20261222.json').read_text())
+        recipe.check(payload)
+        analysis = payload['steps'][1]
+        self.assertEqual(analysis['with']['repeat_column'], 'slide_scene')
+        clustering, typing = analysis['steps']
+        prefix = clustering['with']['subset']['prefix']
+        expected = [f'{prefix}_{family}_100__slide_scene' for family in ('Kmeans', 'GMM')]
+        majority = typing['steps'][0]['with']
+        self.assertEqual(majority['cluster_columns'], expected)
+        review = payload['steps'][-1]['with']['settings']
+        self.assertEqual(review['columns'], [c + majority['output_suffix'] for c in expected] + ['validation_truth'])
+
     def test_collection_records_named_answers_without_running_or_writing(self):
         io.init_terminal()
         self.ns["ifv"] = SimpleNamespace(getCats=Mock(return_value=["cluster"]))

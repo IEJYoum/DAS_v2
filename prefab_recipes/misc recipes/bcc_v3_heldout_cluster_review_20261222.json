@@ -66,8 +66,8 @@
               "do": "ifp.autotype",
               "with": {
                 "cluster_columns": [
-                  "markers_Kmeans_100__slide_scene__human_majority",
-                  "markers_GMM_100__slide_scene__human_majority"
+                  "markers_Kmeans_100__slide_scene",
+                  "markers_GMM_100__slide_scene"
                 ],
                 "reference_column": "validation_truth",
                 "output_suffix": "__human_majority",
