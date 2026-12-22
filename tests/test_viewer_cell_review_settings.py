@@ -35,7 +35,7 @@ class SettingsTests(unittest.TestCase):
                                             **(settings or {})},
                                             self.index, saved=saved)
 
-    def test_bcc_future_immune_other_covers_all_cd_channels_within_slot_limit(self):
+    def test_bcc_future_immune_other_covers_immune_class_fingerprints_within_slot_limit(self):
         root = Path(__file__).resolve().parents[1]
         payload = json.loads((root / 'prefab_recipes/misc recipes/bcc_v3_heldout_cluster_review_20261222.json').read_text())
         channels = payload['steps'][-2]['with']['markers']
@@ -43,7 +43,12 @@ class SettingsTests(unittest.TestCase):
         index = {'columns': [], 'scenes': {'scene': {'channels': dict.fromkeys(channels)}}}
         resolved = cell_review.resolve_settings(settings, index)
         immune = next(p for p in resolved['presets'] if 'IMMUNE_OTHER' in p['labels'])
-        self.assertEqual(set(immune['markers']), {c for c in channels if c.startswith('CD')})
+        immune_classes = {'T', 'B', 'MACROPHAGE', 'MONOCYTE', 'NEUTROPHIL', 'DC'}
+        expected = {m for p in resolved['presets'] if immune_classes.intersection(p['labels']) for m in p['markers']}
+        self.assertEqual(set(immune['markers']), expected)
+        self.assertTrue({'CCR2', 'HLAII'} <= expected)
+        self.assertNotIn('CD8', expected)
+        self.assertTrue(expected <= set(channels))
         self.assertFalse(immune.get('context', False))
         for other in resolved['presets']:
             self.assertLessEqual(len(set(immune['markers']) | set(other['markers'])) + 1, 16)
