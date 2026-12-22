@@ -125,7 +125,11 @@ class CellReviewTests(unittest.TestCase):
         self.assertEqual(status,1);self.assertEqual(json.loads(stream.getvalue())['captures'],{})
 
     def test_scratch_resume_rejects_changed_mask_mapping(self):
-        self.start();self.index['scenes']['A']['labels']=[2,1,3];(self.out/'index.json').write_text(json.dumps(self.index))
+        self.start();case=self.call([self.cmd('review.next',{'capture':False},'before-mask-change')])['commands'][0]['result']['cases'][0]
+        self.index['scenes']['A']['labels']=[2,1,3];(self.out/'index.json').write_text(json.dumps(self.index))
+        hidden=self.call([self.cmd('review.preview',{'presentation_id':case['presentation_id'],'hidden_markers':['Red']},'changed-mask-hide')])
+        self.assertFalse(hidden['ok']);self.assertIn('mapping changed',hidden['commands'][0]['error'])
+        self.assertEqual(hidden['snapshot']['review']['issued'][case['presentation_id']]['hidden_markers'],[])
         result=self.call([self.cmd('review.next',{},'changed-mask')]);self.assertFalse(result['ok']);self.assertIn('mapping changed',result['commands'][0]['error'])
 
     def test_gain_only_styles_and_nuclear_exclusion_are_enforced_by_engine(self):
@@ -146,6 +150,196 @@ class CellReviewTests(unittest.TestCase):
             self.assertFalse(case['show_shared']);self.assertEqual(case['shared_markers'],['Shared'])
             self.assertEqual(case['absent_markers'],['Shared'])
             self.assertNotIn('Shared',json.dumps(case['previews']))
+
+    def test_context_ownership_both_sides_shared_flags_and_ordinary_regression(self):
+        index=json.loads(json.dumps(self.index));index['scenes']['A']['channels']['CD45']=index['scenes']['A']['channels']['Red']
+        data={'index':index,'records':self.sources,'settings':settings(),'base':self.out.as_uri()+'/'}
+        result=browsers.BrowserCoreTests().probe(data,r"""
+const index=INPUT.index,namedSides=new Set();
+for(const roles of [[true,false],[false,true],[false,false],[true,true]])for(const show_shared of [false,true]){
+ const s=structuredClone(INPUT.settings);s.presets[0].markers=['CD45','Red'];s.presets[1].markers=['CD45','Green'];
+ s.presets.forEach((p,i)=>p.context=roles[i]);
+ const engine=DASV.createSession(index.context,{records:INPUT.records,scenes:index.scenes,columnRoot:INPUT.base});
+ const start=await engine.do('review.start',{settings:s},{operation:'start'});check(start.ok,start.error);
+ check(start.result.blocked_pairs.length===0,'Context blocked setup');
+ const next=await engine.do('review.next',{count:2,capture:false,show_shared},{operation:'next'});check(next.ok,next.error);
+ for(const c of next.result.cases){
+  check(c.ready,c.missing_evidence);check(!JSON.stringify(c).includes('Source')&&!JSON.stringify(c).includes('A_'),'Source leaked');
+  const one=roles[0]!==roles[1];check(JSON.stringify(c.shared_markers)===JSON.stringify(one?[]:['CD45']),'Shared resolver disagreed');
+  for(let side=0;side<2;side++){
+   const role=roles[c.candidates[side]==='T'?1:0],own=c.candidates[side]==='T'?'Green':'Red',panel=c.previews[side+1];
+   const expected=one?(role?[own]:['CD45',own]):(show_shared?[own,'CD45']:[own]);
+   check(JSON.stringify(panel.map(s=>s.channel))===JSON.stringify(expected),'Overlap ownership wrong');
+   const shared=panel.find(s=>s.channel==='CD45');
+   if(shared)check(shared.color===(one?(side?'#38bdf8':'#ff6347'):'#999999'),'Overlap color wrong');
+   if(one&&!role)namedSides.add(side);
+  }
+  check(c.previews[0].filter(s=>s.channel==='CD45').length===(one||show_shared?1:0),'Union duplicated overlap');
+ }
+}
+// An identical fingerprint is usable only when exactly one candidate is context.
+for(const both of [false,true]){
+ const s=structuredClone(INPUT.settings);s.presets.forEach((p,i)=>{p.markers=['CD45'];p.context=both||i===0;});
+ const engine=DASV.createSession(index.context,{records:INPUT.records,scenes:index.scenes,columnRoot:INPUT.base});
+ const start=await engine.do('review.start',{settings:s},{operation:'start'});check(start.ok,start.error);
+ check((start.result.blocked_pairs.length>0)===both,'Setup and rendering use different comparison rules');
+ const next=await engine.do('review.next',{capture:false,show_shared:true},{operation:'next'}),c=next.result.cases[0];
+ check(c.ready===!both,'Identical fingerprints had wrong readiness');
+ check(c.marker_controls.length===1,'Complete configured controls missing');
+}
+output.textContent=JSON.stringify({namedSides:[...namedSides].sort()});
+""")
+        self.assertEqual(result['namedSides'],[0,1])
+
+    def test_context_validation_role_conflicts_and_false_normalization(self):
+        data={'index':self.index,'records':self.sources,'settings':settings(),'base':self.out.as_uri()+'/'}
+        result=browsers.BrowserCoreTests().probe(data,r"""
+const index=INPUT.index,create=()=>DASV.createSession(index.context,{records:INPUT.records,scenes:index.scenes,columnRoot:INPUT.base});
+for(const value of [undefined,null,0,1,'true',[],{}]){
+ const engine=create(),s=structuredClone(INPUT.settings);s.presets[0].context=value;
+ const start=await engine.do('review.start',{settings:s},{operation:'bad-context'});
+ check(!start.ok&&start.error.includes('context must be boolean'),'Invalid context accepted');
+ check(engine.pending().length===0&&!engine.snapshot().review,'Invalid context mutated task');
+}
+const conflict=create(),s=structuredClone(INPUT.settings);s.presets.push({...s.presets[0],context:true});
+const refused=await conflict.do('review.start',{settings:s},{operation:'conflict'});
+check(!refused.ok&&refused.error.includes('multiple presets')&&conflict.pending().length===0,'Conflicting roles merged');
+const ids=[];
+for(const explicit of [false,true]){
+ const engine=create(),s=structuredClone(INPUT.settings);if(explicit)s.presets.forEach(p=>p.context=false);
+ const before=JSON.stringify(s),start=await engine.do('review.start',{settings:s},{operation:'start'});check(start.ok,start.error);
+ check(JSON.stringify(s)===before,'Caller settings mutated');ids.push(start.result.task_id);
+ check(engine.snapshot().review.settings.presets.every(p=>!Object.hasOwn(p,'context')),'False context not normalized');
+}
+check(ids[0]===ids[1],'False context changed task identity');
+output.textContent=JSON.stringify({ok:true});
+""")
+        self.assertTrue(result['ok'])
+
+    def test_marker_controls_stable_colors_current_frame_only_and_nested_display_states(self):
+        index=json.loads(json.dumps(self.index))
+        for name in ['Extra','Other','Shared']:index['scenes']['A']['channels'][name]=index['scenes']['A']['channels']['Red']
+        s=settings();s['presets'][0]['markers']=['Shared','Red','Extra'];s['presets'][1]['markers']=['Shared','Green','Other'];s['styles']={'Extra':{'gain':2}}
+        data={'index':index,'records':self.sources,'settings':s,'base':self.out.as_uri()+'/'}
+        result=browsers.BrowserCoreTests().probe(data,r"""
+const original=DASV.render.create,seen=[];let active=0,peak=0;
+DASV.render.create=(...args)=>{const r=original(...args);return {...r,renderPanel:async(spec,styles,highlights)=>{
+ active++;peak=Math.max(peak,active);seen.push(structuredClone(spec));await new Promise(resolve=>setTimeout(resolve,1));
+ const result=await r.renderPanel(spec,styles,highlights);active--;return result;
+}};};
+const index=INPUT.index,engine=DASV.createSession(index.context,{records:INPUT.records,scenes:index.scenes,columnRoot:INPUT.base});
+check((await engine.do('review.start',{settings:INPUT.settings},{operation:'start'})).ok,'start');
+const batch=await engine.do('review.next',{count:2,capture:false,show_shared:true},{operation:'batch'});check(batch.ok,batch.error);
+const [first,second]=batch.result.cases,pid=first.presentation_id,choice=first.candidates[0],initial=engine.snapshot();
+const hidden=[first.marker_controls[0].channel,'Shared'],other=engine.reviewCanvas(second.presentation_id,'no_call');
+check(first.marker_controls.length===5&&first.hidden_markers.length===0,'Initial controls incomplete');
+check(first.marker_controls.every(s=>s.visible&&Object.keys(s).join(',')==='channel,color,gain,visible'),'Control contract wrong');
+check(!first.marker_controls.some(s=>s.channel==='Nuclear'),'Nuclear mixed into markers');
+let before=seen.length;
+const hide=await engine.do('review.preview',{presentation_id:pid,choice,hidden_markers:hidden},{operation:'hide'});check(hide.ok,hide.error);
+const c=hide.result;
+check(seen.length===before+4,'Hide must preflight full assets then render three visible frames');
+check(JSON.stringify(seen[before].slots.slice(1))===JSON.stringify(first.previews[0]),'Preflight omitted hidden assets');
+check(c.selected===choice&&c.case_id===first.case_id&&c.presentation_id===pid,'Hide changed identity/selection');
+check(JSON.stringify(c.marker_controls)===JSON.stringify(first.marker_controls.map(s=>({...s,visible:!hidden.includes(s.channel)}))),'Hide shifted colors/order/gains');
+for(let i=0;i<3;i++)check(JSON.stringify(c.previews[i])===JSON.stringify(first.previews[i].filter(s=>!hidden.includes(s.channel))),'Preview not filtered');
+check(engine.reviewCanvas(second.presentation_id,'no_call')===other&&engine.snapshot().review.issued[second.presentation_id].ready,'Hide flushed lookahead');
+check(JSON.stringify(engine.snapshot().review.settings)===JSON.stringify(initial.review.settings),'Hide changed scientific settings');
+check(JSON.stringify(engine.pending())===JSON.stringify(initial.pending),'Hide staged labels');
+check(JSON.stringify(c.discriminating_markers)===JSON.stringify(first.discriminating_markers),'Hide changed evidence definition');
+before=seen.length;
+await engine.do('review.next',{count:2,capture:false},{operation:'cached'});check(seen.length===before,'Hide evicted other frames');
+for(const show_shared of [false,true]){
+ const toggle=await engine.do('review.preview',{presentation_id:pid,show_shared,base_layers:{nuclear:false,target:false,neighbors:true}},{operation:'shared-'+show_shared});
+ check(toggle.ok&&toggle.result.ready,'Display toggle failed');const c=toggle.result;
+ check(c.selected===choice&&JSON.stringify(c.hidden_markers)===JSON.stringify(hidden),'Display toggle lost case state');
+ check(c.marker_controls.some(s=>s.channel==='Shared')===show_shared,'Gray control ignored show_shared');
+ for(const control of c.marker_controls){const old=first.marker_controls.find(s=>s.channel===control.channel);check(control.color===old.color&&control.gain===old.gain,'Toggle shifted styles');}
+ check(!engine.snapshot().review.issued[second.presentation_id].ready,'Task-wide appearance no longer invalidates lookahead');
+}
+const restored=await engine.do('review.preview',{presentation_id:pid,hidden_markers:[]},{operation:'restore'});
+check(restored.ok&&restored.result.marker_controls.every(s=>s.visible),'Unhide failed');
+check(restored.result.selected===choice&&restored.result.presentation_id===pid,'Unhide changed selection/ID');
+check(peak===1,'Nested display changes raced renderer');
+output.textContent=JSON.stringify({peak});
+""")
+        self.assertEqual(result['peak'],1)
+
+    def test_hidden_markers_reject_invalid_values_without_any_presentation_mutation(self):
+        data={'index':self.index,'records':self.sources,'settings':settings(),'base':self.out.as_uri()+'/'}
+        result=browsers.BrowserCoreTests().probe(data,r"""
+const index=INPUT.index,engine=DASV.createSession(index.context,{records:INPUT.records,scenes:index.scenes,columnRoot:INPUT.base});
+check((await engine.do('review.start',{settings:INPUT.settings},{operation:'start'})).ok,'start');
+const next=await engine.do('review.next',{capture:false},{operation:'next'}),c=next.result.cases[0],canvas=engine.reviewCanvas(c.presentation_id,'no_call');
+let serial=0;
+for(const hidden_markers of [undefined,null,false,0,'Red',{},['Red','Red'],['Nuclear'],['red'],[' Red'],['Unavailable'],[null],[1]]){
+ const before=engine.snapshot(),args={presentation_id:c.presentation_id,choice:c.candidates[0],show_shared:true,base_layers:{nuclear:false,target:false,neighbors:false},hidden_markers};
+ const bad=await engine.do('review.preview',args,{operation:'bad-'+serial++});
+ check(!bad.ok,'Invalid hidden markers accepted: '+JSON.stringify(hidden_markers));
+ check(JSON.stringify(engine.snapshot().review)===JSON.stringify(before.review),'Invalid hide mutated review');
+ check(JSON.stringify(engine.pending())===JSON.stringify(before.pending),'Invalid hide staged labels');
+ check(engine.reviewCanvas(c.presentation_id,'no_call')===canvas,'Invalid hide evicted frame');
+}
+output.textContent=JSON.stringify({ok:true});
+""")
+        self.assertTrue(result['ok'])
+
+    def test_hidden_missing_required_metadata_and_assets_cannot_enable_judgment(self):
+        data={'index':self.index,'records':self.sources,'settings':settings(),'base':self.out.as_uri()+'/'}
+        result=browsers.BrowserCoreTests().probe(data,r"""
+for(const asset of [false,true]){
+ const index=structuredClone(INPUT.index),s=structuredClone(INPUT.settings);s.presets[0].markers=['Red','Required'];
+ if(asset)index.scenes.A.channels.Required={...index.scenes.A.channels.Red,sha256:'0'.repeat(64)};
+ const engine=DASV.createSession(index.context,{records:INPUT.records,scenes:index.scenes,columnRoot:INPUT.base});
+ check((await engine.do('review.start',{settings:s},{operation:'start'})).ok,'start');
+ const next=await engine.do('review.next',{capture:false},{operation:'next'}),c=next.result.cases[0];check(!c.ready,'Missing evidence initially ready');
+ const hidden=await engine.do('review.preview',{presentation_id:c.presentation_id,hidden_markers:['Red','Required','Green']},{operation:'hide'});
+ check(hidden.ok&&!hidden.result.ready&&hidden.result.missing_evidence,'Hiding bypassed unavailable evidence');
+ check(hidden.result.previews.every(p=>p.length===0),'Required markers not visually hidden');
+ check(JSON.stringify(hidden.result.actions)===JSON.stringify(['skip']),'Hidden missing evidence allowed judgment');
+ const submit=await engine.do('review.submit',{decisions:[{presentation_id:c.presentation_id,choice:'no_call'}]},{operation:'judge'});
+ check(submit.result.receipts[0].status==='refused','Missing hidden evidence accepted judgment');
+}
+output.textContent=JSON.stringify({ok:true});
+""")
+        self.assertTrue(result['ok'])
+
+    def test_hidden_optional_shared_controls_follow_shared_availability_policy(self):
+        s=settings();s['presets'][0]['markers']=['Shared','Red'];s['presets'][1]['markers']=['Shared','Green'];self.start(s)
+        case=self.call([self.cmd('review.next',{'capture':False},'first')])['commands'][0]['result']['cases'][0]
+        pid=case['presentation_id'];self.assertNotIn('Shared',[s['channel'] for s in case['marker_controls']])
+        result=self.call([self.cmd('review.preview',{'presentation_id':pid,'hidden_markers':['Shared']},'hide-common')])
+        self.assertTrue(result['commands'][0]['result']['ready'])
+        result=self.call([self.cmd('review.preview',{'presentation_id':pid,'show_shared':True},'show-common')])
+        shown=result['commands'][0]['result'];self.assertFalse(shown['ready']);self.assertIn('Shared',shown['missing_evidence'])
+        self.assertIn({'channel':'Shared','color':'#999999','gain':1,'visible':False},shown['marker_controls'])
+        self.assertNotIn('Shared',json.dumps(shown['previews']))
+        result=self.call([self.cmd('review.preview',{'presentation_id':pid,'show_shared':False},'common-off')])
+        self.assertTrue(result['commands'][0]['result']['ready']);self.assertEqual(result['commands'][0]['result']['hidden_markers'],['Shared'])
+        checked=replay(self.root/'transcript.json',bundle=self.out,browser=browsers.BROWSER);self.assertEqual(checked['status'],'CLEAN',checked)
+
+    def test_presentation_hides_restore_replay_and_reset_on_previous_and_deferred_fresh_ids(self):
+        s=settings();s['presets'][0].update(context=True,markers=['Red','Green'])
+        self.start(s);batch=self.call([self.cmd('review.next',{'count':2,'capture':False},'batch')]);first,second=batch['commands'][0]['result']['cases']
+        initial=batch['snapshot']['review'];pid=first['presentation_id'];choice=first['candidates'][1]
+        commands=[self.cmd('review.preview',{'presentation_id':c['presentation_id'],'choice':choice if c==first else 'no_call','hidden_markers':['Red']},'hide-'+str(i)) for i,c in enumerate([first,second])]
+        hidden=self.call(commands);self.assertTrue(hidden['ok'],hidden)
+        restored=self.call([self.cmd('review.next',{'count':2},'restored')]);cases=restored['commands'][0]['result']['cases']
+        for old,current in zip([first,second],cases):
+            self.assertEqual(current['presentation_id'],old['presentation_id']);self.assertEqual(current['case_id'],old['case_id']);self.assertEqual(current['hidden_markers'],['Red'])
+        self.assertEqual(cases[0]['selected'],choice);self.assertEqual(restored['snapshot']['review']['settings'],initial['settings'])
+        self.assertEqual(restored['snapshot']['pending'],batch['snapshot']['pending'])
+        submitted=self.call([self.cmd('review.submit',{'decisions':[{'presentation_id':pid,'choice':choice}]},'submit-hidden'),self.cmd('review.previous',{},'edit')])
+        self.assertTrue(submitted['ok'],submitted);amended=submitted['commands'][1]['result']['cases'][0]
+        self.assertEqual(amended['case_id'],first['case_id']);self.assertNotEqual(amended['presentation_id'],pid)
+        self.assertEqual(amended['hidden_markers'],[]);self.assertTrue(all(s['visible'] for s in amended['marker_controls']));self.assertEqual(amended['previous_choice'],choice)
+        following=self.call([self.cmd('review.submit',{'decisions':[{'presentation_id':amended['presentation_id'],'choice':'no_call'}]},'amend'),self.cmd('review.next',{},'deferred')])
+        self.assertTrue(following['ok'],following);fresh=following['commands'][1]['result']['cases'][0]
+        self.assertEqual(fresh['case_id'],second['case_id']);self.assertNotEqual(fresh['presentation_id'],second['presentation_id'])
+        self.assertEqual(fresh['hidden_markers'],[]);self.assertEqual(fresh['selected'],'no_call');self.assertTrue(all(s['visible'] for s in fresh['marker_controls']))
+        stale=self.call([self.cmd('review.preview',{'presentation_id':second['presentation_id'],'hidden_markers':['Red']},'stale-hide')])
+        self.assertFalse(stale['ok']);self.assertIn('stale presentation',stale['commands'][0]['error'])
+        checked=replay(self.root/'transcript.json',bundle=self.out,browser=browsers.BROWSER);self.assertEqual(checked['status'],'CLEAN',checked)
 
     def test_no_distinguishing_markers_blocks_and_reports_pairs(self):
         s=settings();s['presets'][1]['markers']=['Red']
@@ -232,6 +426,9 @@ for(const side of [0,1])for(let count=4;count<=16;count++){
   }else{
    check(!c.ready&&c.missing_evidence.includes('16 total channel slots (17)'),'Global bound not enforced');
    check(JSON.stringify(c.actions)===JSON.stringify(['skip']),'Overflow allowed judgment');
+   const hidden=await engine.do('review.preview',{presentation_id:c.presentation_id,hidden_markers:markers,base_layers:{nuclear:true,target:true,neighbors:true}},{operation:'hide-overflow-'+c.case_id});
+   check(hidden.ok&&!hidden.result.ready&&hidden.result.missing_evidence.includes('16 total channel slots (17)'),'Visibility bypassed full configured slot guard');
+   check(hidden.result.previews.every(p=>p.length===0)&&hidden.result.marker_controls.length===16,'Overflow controls truncated');
    const off=await engine.do('review.preview',{presentation_id:c.presentation_id,base_layers:{nuclear:false,target:true,neighbors:true}},{operation:'off-'+c.case_id});
    check(off.ok&&off.result.ready,'Exactly sixteen slots should render with nuclear off');
   }
@@ -350,8 +547,9 @@ output.textContent=JSON.stringify({message});
     def test_preview_refuses_changed_source_revisions(self):
         self.start();batch=self.call([self.cmd('review.next',{},'before-edit')]);case=batch['commands'][0]['result']['cases'][0]
         result=self.call([self.cmd('cells.label',{'column':'Source 0','changes':{'A_1':'new'}},'source-edit'),
-            self.cmd('review.preview',{'presentation_id':case['presentation_id'],'choice':'no_call'},'stale-preview')])
+            self.cmd('review.preview',{'presentation_id':case['presentation_id'],'choice':'no_call','hidden_markers':['Red']},'stale-preview')])
         self.assertFalse(result['ok']);self.assertIn('inputs changed',result['commands'][-1]['error'])
+        self.assertEqual(result['snapshot']['review']['issued'][case['presentation_id']]['hidden_markers'],[])
 
     def test_column_order_and_aliases_canonicalize_before_task_hash_without_adopting_old_outputs(self):
         data={'index':self.index,'records':self.sources,'settings':settings(),'base':self.out.as_uri()+'/'}

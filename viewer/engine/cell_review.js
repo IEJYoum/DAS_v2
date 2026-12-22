@@ -9,7 +9,12 @@ function sideColor(side,index){
  const n=index-3,bright=224+Math.floor(n/6)%3*15,rgb=side?[48,80+n%6*28,bright]:[bright,60+n%6*28,48];
  return '#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join('');
 }
-function distinguishing(options,mapping){const sets=options.map(l=>mapping.get(l));return sets.map((markers,i)=>markers.filter(m=>!sets[1-i].includes(m)));}
+function comparison(options,mapping){
+ const presets=options.map(l=>mapping.get(l)),markers=presets.map(p=>p.markers),oneContext=presets[0].context!==presets[1].context;
+ const sets=markers.map((list,i)=>oneContext&&!presets[i].context?list.slice():list.filter(m=>!markers[1-i].includes(m)));
+ const shared=oneContext?[]:markers[0].filter(m=>markers[1].includes(m));
+ return {sets,shared,problem:markerProblem(options,sets)};
+}
 function markerProblem(options,sets){
  if(sets.every(m=>!m.length))return 'No distinguishing markers after shared-marker exclusion: '+options.join(', ');
  return null;
@@ -32,10 +37,13 @@ function install(api,env,initial){
   if(!Number.isFinite(s.padding)||s.padding<0||s.padding>4096||!Number.isInteger(s.pixels)||s.pixels<96||s.pixels>768)throw new Error('Invalid review crop/pixel settings');
   if(!Array.isArray(s.presets)||!C.dictionary(s.styles))throw new Error('Review presets/styles must be explicit');
   const map=new Map();for(const p of s.presets){
-   C.fields(p,['labels','markers'],'preset');
+   C.fields(p,['labels','markers',...(C.dictionary(p)&&C.own(p,'context')?['context']:[])],'preset');
+   if(C.own(p,'context')&&typeof p.context!=='boolean')throw new Error('Preset context must be boolean');
+   const context=p.context??false;if(!context)delete p.context;
    if(!Array.isArray(p.labels)||!p.labels.length||!Array.isArray(p.markers)||!p.markers.length||new Set(p.markers).size!==p.markers.length)throw new Error('Preset needs spellings and distinct markers');
    if(p.markers.includes(s.nuclear_channel))throw new Error('Nuclear channel belongs to the white base layer, not a marker preset');
-   p.markers.forEach(m=>C.text(m,'marker'));for(const spelling of p.labels){C.text(spelling,'label spelling');if(map.has(spelling)&&JSON.stringify(map.get(spelling))!==JSON.stringify(p.markers))throw new Error('Label matches multiple presets: '+spelling);map.set(spelling,p.markers.slice());}
+   const metadata={markers:p.markers.slice(),context};
+   p.markers.forEach(m=>C.text(m,'marker'));for(const spelling of p.labels){C.text(spelling,'label spelling');if(map.has(spelling)&&JSON.stringify(map.get(spelling))!==JSON.stringify(metadata))throw new Error('Label matches multiple presets: '+spelling);map.set(spelling,metadata);}
   }
   for(const style of Object.values(s.styles)){C.fields(style,['gain'],'channel style');if(!Number.isFinite(style.gain)||style.gain<0||style.gain>100)throw new Error('Invalid channel gain');}
   return map;
@@ -77,16 +85,22 @@ function install(api,env,initial){
   const edits=[];if(outputs.some(m=>m.length)){
    if(outputs.some(m=>m.length!==1)||outputs.some(m=>m[0].value_type!=='text'||rootRecord(m[0])?.by!==owner))throw new Error('Review output already exists or belongs to another task');
   }else{edits.push(makeLabel(s.output_column,review,await V.files.hash(operation+':review'),owner),makeLabel(s.consensus_column,consensus,await V.files.hash(operation+':consensus'),owner));}
-  const pairs=new Map();for(const c of queue){const labels=c.options.slice().sort(C.compare),key=JSON.stringify(labels);if(!pairs.has(key)){const sets=distinguishing(labels,mapping),reason=markerProblem(labels,sets);if(reason)pairs.set(key,{labels,no_distinguishing:sets.flatMap((m,i)=>m.length?[]:[labels[i]]),reason,count:0});}if(pairs.has(key))pairs.get(key).count++;}
+  const pairs=new Map();for(const c of queue){const labels=c.options.slice().sort(C.compare),key=JSON.stringify(labels);if(!pairs.has(key)){const {sets,problem:reason}=comparison(labels,mapping);if(reason)pairs.set(key,{labels,no_distinguishing:sets.flatMap((m,i)=>m.length?[]:[labels[i]]),reason,count:0});}if(pairs.has(key))pairs.get(key).count++;}
   const t={id,input_hash,owner,settings:copy(s),sources:refs,queue,counts,warnings,blocked_pairs:Array.from(pairs.values()),show_shared:s.show_shared??false,base_layers:{nuclear:true,target:true,neighbors:true},cursor:0,serial:0,issued:{},receipts:{},history:[],deferred:[]};
   return {task:t,edits};
  }
  function getIssued(id){if(!task||!C.own(task.issued,id))throw new Error('Unknown/stale presentation');return task.issued[id];}
- function evidence(c){const mapping=settings(task.settings),sets=distinguishing(c.options,mapping),shared=mapping.get(c.options[0]).filter(m=>mapping.get(c.options[1]).includes(m));return {sets,shared,problem:markerProblem(c.options,sets)};}
+ function evidence(c){return comparison(c.options,settings(task.settings));}
  function slots(c){
-  const {sets,shared,problem}=evidence(c);if(problem)return [[],[],[]];
+  const {sets,shared}=evidence(c);
   const slot=(channel,color)=>({channel,color,gain:task.settings.styles[channel]?.gain??1}),sides=sets.map((markers,i)=>markers.map((channel,j)=>slot(channel,sideColor(i,j)))),neutral=task.show_shared?shared.map(m=>slot(m,'#999999')):[];
   return [[...sides.flat(),...neutral],...sides.map(side=>[...side,...neutral])];
+ }
+ function visibleSlots(p,configured=slots(task.queue[p.index])){const hidden=new Set(p.hidden_markers||[]);return configured.map(panel=>panel.filter(slot=>!hidden.has(slot.channel)));}
+ function hiddenMarkers(value,p){
+  const {sets,shared}=evidence(task.queue[p.index]),allowed=new Set([...sets.flat(),...shared]);
+  if(!Array.isArray(value)||new Set(value).size!==value.length||value.some(m=>typeof m!=='string'||!allowed.has(m)))throw new Error('hidden_markers must be distinct exact candidate marker names (not the nuclear channel)');
+  return value.slice();
  }
  function layers(value){if(value===undefined)return null;C.fields(value,['nuclear','target','neighbors'],'base layers');if(Object.values(value).some(v=>typeof v!=='boolean'))throw new Error('Base layer toggles must be boolean');return copy(value);}
  function sharedFlag(value){if(value!==undefined&&typeof value!=='boolean')throw new Error('show_shared must be boolean');return value;}
@@ -96,26 +110,27 @@ function install(api,env,initial){
  }
  function publicCase(p){const c=task.queue[p.index],{sets,shared}=evidence(c),channels=scenes[c.scene]?.channels||{};return {case_id:c.id,presentation_id:p.id,candidates:c.options.slice(),ready:p.ready,missing_evidence:p.error||null,selected:p.selected,
   show_shared:Boolean(task.show_shared),shared_markers:shared,discriminating_markers:sets,absent_markers:[...sets.flat(),...shared].filter(m=>!C.own(channels,m)),
-  previews:slots(c),base_layers:copy(task.base_layers),nuclear_channel:task.settings.nuclear_channel,region:frames.get(p.id)?.region||null,size:[task.settings.pixels,task.settings.pixels],target:task.base_layers.target?'white outline':'off',
+  hidden_markers:(p.hidden_markers||[]).slice(),marker_controls:slots(c)[0].map(slot=>({...slot,visible:!(p.hidden_markers||[]).includes(slot.channel)})),
+  previews:visibleSlots(p),base_layers:copy(task.base_layers),nuclear_channel:task.settings.nuclear_channel,region:frames.get(p.id)?.region||null,size:[task.settings.pixels,task.settings.pixels],target:task.base_layers.target?'white outline':'off',
   previous_choice:p.previous??null,actions:p.ready?[...c.options,NO_CALL,'skip']:['skip']};}
- function issue(index){const c=task.queue[index],id='p'+task.id+'_'+index+'_'+task.serial++;const p={id,index,ready:false,selected:NO_CALL,error:null};task.issued[id]=p;return p;}
+ function issue(index){const c=task.queue[index],id='p'+task.id+'_'+index+'_'+task.serial++;const p={id,index,ready:false,selected:NO_CALL,error:null,hidden_markers:[]};task.issued[id]=p;return p;}
  async function renderCase(p){
   if(frames.has(p.id))return frames.get(p.id);
-  const c=task.queue[p.index],s=task.settings,previews=slots(c),base=task.base_layers;
+  const c=task.queue[p.index],s=task.settings,configured=slots(c),previews=visibleSlots(p,configured),base=task.base_layers;
   try{
    const problem=evidence(c).problem;if(problem)throw new Error(problem);
-   const total=previews[0].length+Number(base.nuclear);if(total>16)throw new Error('Review preview exceeds 16 total channel slots ('+total+'); '+(task.show_shared?'disable show_shared or use a smaller fingerprint':'reduce visible channels'));
-   const markers=previews[0].map(slot=>slot.channel);if(base.nuclear)markers.push(s.nuclear_channel);const missing=markers.filter(m=>!C.own(scenes[c.scene]?.channels||{},m));
+   const total=configured[0].length+Number(base.nuclear);if(total>16)throw new Error('Review preview exceeds 16 total channel slots ('+total+'); '+(task.show_shared?'disable show_shared or use a smaller fingerprint':'use a smaller configured fingerprint'));
+   const markers=configured[0].map(slot=>slot.channel);if(base.nuclear)markers.push(s.nuclear_channel);const missing=markers.filter(m=>!C.own(scenes[c.scene]?.channels||{},m));
    if(missing.length)throw new Error('Unavailable channels: '+missing.join(', '));
    const geometry=await renderer.geometry(c.scene),b=V.geometry.cell(geometry,c.label).bounds;
    const [W,H]=scenes[c.scene].size,pad=s.padding,x=Math.max(0,b[0]-pad),y=Math.max(0,b[1]-pad),x1=Math.min(W,b[2]+pad),y1=Math.min(H,b[3]+pad),region=[x,y,x1-x,y1-y];
    const neighbors=base.neighbors?geometry.labels.filter((label,i)=>{const v=geometry.bounds[i];return label!==c.label&&v[2]>x&&v[0]<x1&&v[3]>y&&v[1]<y1;}).map(label=>({label,color:'#666666'})):[];
    const highlight=[],highlightCells=[];if(base.neighbors){highlight.push({selection:'neighbors',color:'#666666',opacity:.7,style:'outline'});highlightCells.push(neighbors);}if(base.target){highlight.push({selection:'target',color:'#ffffff',opacity:1,style:'outline'});highlightCells.push([{label:c.label,color:'#ffffff'}]);}
-   const images=[];for(const chosen of previews){
-    const baseSlots=base.nuclear?[{channel:s.nuclear_channel,color:'#ffffff',gain:s.styles[s.nuclear_channel]?.gain??1}]:[];
-    const spec={id:'review',scene:c.scene,region,size:[s.pixels,s.pixels],slots:[...baseSlots,...chosen],overlay:null,highlight:highlight.length?highlight:null};
-    const result=await renderer.renderPanel(spec,[],highlightCells);images.push(result.canvas);
-   }
+   const baseSlots=base.nuclear?[{channel:s.nuclear_channel,color:'#ffffff',gain:s.styles[s.nuclear_channel]?.gain??1}]:[];
+   const panel=chosen=>({id:'review',scene:c.scene,region,size:[s.pixels,s.pixels],slots:[...baseSlots,...chosen],overlay:null,highlight:highlight.length?highlight:null});
+   // Hidden required channels must still pass the renderer's asset/hash checks.
+   if(previews[0].length!==configured[0].length)await renderer.renderPanel(panel(configured[0]),[],highlightCells);
+   const images=[];for(const chosen of previews){const result=await renderer.renderPanel(panel(chosen),[],highlightCells);images.push(result.canvas);}
    p.ready=true;p.error=null;const frame={images,region};frames.set(p.id,frame);
    while(frames.size>8)frames.delete(frames.keys().next().value);return frame;
   }catch(e){p.ready=false;p.error=String(e.message||e);return null;}
@@ -139,9 +154,9 @@ function install(api,env,initial){
   async({count,capture,base_layers,show_shared},operation)=>{applyLayers(base_layers,show_shared);const cols=await sources(),output=V.query.resolve(cols,task.settings.output_column),list=Object.values(task.issued).slice(0,count);
    while(list.length<count&&(task.deferred.length||task.cursor<task.queue.length)){const index=task.deferred.length?task.deferred.shift():task.cursor++,c=task.queue[index];if(!blank(built.value(output,c.obs).value))continue;list.push(issue(index));}
    for(const p of list)await renderCase(p);return {cases:list.map(publicCase),remaining:task.queue.length-task.cursor,...(list.length&&capture?grid(list,operation):{})};},{});
- register('review.preview',['presentation_id','choice','base_layers','show_shared'],['presentation_id'],'Select a preview or toggle full base_layers/show_shared without labelling or changing presentation; shared markers use neutral gray.',
-  async a=>{await sources();const p=getIssued(a.presentation_id);if(a.choice!==undefined&&![...task.queue[p.index].options,NO_CALL].includes(a.choice))throw new Error('Invalid preview');return {p,choice:a.choice,base_layers:layers(a.base_layers),show_shared:sharedFlag(a.show_shared)};},
-  async r=>{applyLayers(r.base_layers,r.show_shared);if(r.choice!==undefined)r.p.selected=r.choice;await renderCase(r.p);return publicCase(r.p);},{presentation_id:'presentation',choice:NO_CALL});
+ register('review.preview',['presentation_id','choice','base_layers','show_shared','hidden_markers'],['presentation_id'],'Select a preview, toggle task-wide base_layers/show_shared, or set presentation-only hidden_markers without labelling; marker colors stay stable.',
+  async a=>{await sources();const p=getIssued(a.presentation_id);if(a.choice!==undefined&&![...task.queue[p.index].options,NO_CALL].includes(a.choice))throw new Error('Invalid preview');return {p,choice:a.choice,base_layers:layers(a.base_layers),show_shared:sharedFlag(a.show_shared),hidden_markers:C.own(a,'hidden_markers')?hiddenMarkers(a.hidden_markers,p):undefined};},
+  async r=>{applyLayers(r.base_layers,r.show_shared);if(r.hidden_markers!==undefined&&JSON.stringify(r.hidden_markers)!==JSON.stringify(r.p.hidden_markers||[])){r.p.hidden_markers=r.hidden_markers;frames.delete(r.p.id);}if(r.choice!==undefined)r.p.selected=r.choice;await renderCase(r.p);return publicCase(r.p);},{presentation_id:'presentation',choice:NO_CALL});
  register('review.submit',['decisions'],['decisions'],'Stage exact labels/no_call or skip; return an independent receipt per presentation.',
   async a=>{await sources();if(!Array.isArray(a.decisions)||!a.decisions.length||a.decisions.length>8)throw new Error('Submit 1..8 decisions');return copy(a.decisions);},
   (decisions,operation)=>{

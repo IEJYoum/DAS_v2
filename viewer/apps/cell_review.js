@@ -5,7 +5,8 @@ const readOnly=launch.review_preview===true,store=readOnly?null:V.folder.create(
 let config=structuredClone(launch.review_settings||window.DASV_CELL_REVIEW_SETTINGS||{}),current=null,selected=1,busy=false,project=null,pointerDown=null,lastPointer=null,prepared=[],lookahead=null,lookaheadError=null,lookaheadVersion=0,pendingAdvance=false,zoom=1,showShared=false,baseLayers={nuclear:true,target:true,neighbors:true},counts=null,warnings=[],blockedPairs=[],previewCases=[];
 const buttons=Array.from(document.querySelectorAll('#choices button')),notice=t=>$('notice').textContent=t;
 const drawState=()=>{$('DASV_CELL_REVIEW_STATE').textContent=JSON.stringify({case:current,selected,busy,base_layers:baseLayers,show_shared:showShared,read_only:readOnly,counts,warnings,blocked_pairs:blockedPairs,save_pending:engine.pendingCount(),pending_advance:pendingAdvance,prefetching:!!lookahead,prepared:prepared.map(c=>c.presentation_id)});};
-function controls(){for(const b of buttons)b.disabled=busy||pendingAdvance||!current?.ready||readOnly;for(const id of ['grant','skip','previous','start','save','mail-review','mail-consensus','export'])$(id).disabled=busy||readOnly;for(const id of ['skip','previous'])$(id).disabled=busy||pendingAdvance||readOnly;$('operator-report').disabled=busy;for(const key of Object.keys(baseLayers))$('layer-'+key).disabled=busy||pendingAdvance||!current;$('show-shared').disabled=busy||pendingAdvance||!current;drawState();}
+function markerControls(){for(const input of $('channels').querySelectorAll('input[data-marker]'))input.disabled=busy||pendingAdvance||!current;}
+function controls(){for(const b of buttons)b.disabled=busy||pendingAdvance||!current?.ready||readOnly;for(const id of ['grant','skip','previous','start','save','mail-review','mail-consensus','export'])$(id).disabled=busy||readOnly;for(const id of ['skip','previous'])$(id).disabled=busy||pendingAdvance||readOnly;$('operator-report').disabled=busy;for(const key of Object.keys(baseLayers))$('layer-'+key).disabled=busy||pendingAdvance||!current;$('show-shared').disabled=busy||pendingAdvance||!current;markerControls();drawState();}
 async function command(name,args){if(readOnly&&!['review.start','review.next','review.preview'].includes(name))throw new Error('Read-only preview: publishing and decisions are disabled');const r=await engine.do(name,args,{operation:crypto.randomUUID()});if(!r.ok)throw new Error(r.error);return r.result;}
 const afterPaint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
 async function waitLookahead(){if(lookahead)await lookahead;}
@@ -27,18 +28,35 @@ function topUp(){
 async function run(fn){if(busy)return;busy=true;controls();try{await waitLookahead();return await fn();}catch(e){notice('Error: '+e.message);return null;}finally{busy=false;controls();topUp();}}
 function fillColumns(){const names=config.columns||Array.from($('columns').selectedOptions,o=>o.value);$('columns').replaceChildren();for(const c of engine.read().columns.filter(c=>c.value_type==='text')){const o=document.createElement('option');o.value=c.name;o.textContent=c.name;o.selected=names.includes(c.name);$('columns').append(o);}}
 function drawPreview(){
- if(!current?.ready){$('stage').replaceChildren();$('channels').replaceChildren();drawState();return;}
+ if(!current){$('stage').replaceChildren();$('channels').replaceChildren();drawState();return;}
  buttons.forEach((b,i)=>{b.classList.toggle('selected',i===selected);b.setAttribute('aria-pressed',String(i===selected));});
- const choice=selected===1?'no_call':current.candidates[selected===0?0:1],canvas=engine.reviewCanvas(current.presentation_id,choice);
- if(canvas)$('stage').replaceChildren(canvas);
- const layers=current.base_layers||baseLayers,shown=[...(layers.nuclear?[{channel:current.nuclear_channel||config.nuclear_channel,gain:config.styles?.[config.nuclear_channel]?.gain??1,color:'#ffffff'}]:[]),...current.previews[selected===1?0:selected===0?1:2]];
- $('channels').replaceChildren();for(const slot of shown){const span=document.createElement('span');span.textContent=slot.channel+' x'+slot.gain+' ';span.style.color=slot.color;$('channels').append(span);}
- $('channels').append(document.createTextNode('| target outline: '+(layers.target?'white':'off')+' | neighbor outlines: '+(layers.neighbors?'on':'off')+' | nuclear: '+(layers.nuclear?'white':'off')));drawState();
+ const id=current.presentation_id,choice=selected===1?'no_call':current.candidates[selected===0?0:1],canvas=current.ready?engine.reviewCanvas(id,choice):null;
+ $('stage').replaceChildren(...(canvas?[canvas]:[]));
+ const layers=current.base_layers||baseLayers,slots=current.marker_controls||[];
+ V.markerControls.render($('channels'),slots,(channel,visible)=>changeMarker(id,channel,visible));
+ if(layers.nuclear){const span=document.createElement('span');span.textContent=(current.nuclear_channel||config.nuclear_channel)+' x'+(config.styles?.[config.nuclear_channel]?.gain??1);span.style.color='#ffffff';$('channels').prepend(span);}
+ const summary=document.createElement('span');summary.textContent='target outline: '+(layers.target?'white':'off')+' | neighbor outlines: '+(layers.neighbors?'on':'off')+' | nuclear: '+(layers.nuclear?'white':'off');$('channels').append(summary);markerControls();drawState();
 }
 function choose(side,record=true){
  if(busy||pendingAdvance||!current?.ready)return;const next=Math.max(0,Math.min(2,side));if(record&&next===selected)return;selected=next;drawPreview();
  const choice=selected===1?'no_call':current.candidates[selected===0?0:1];
  if(record)command('review.preview',{presentation_id:current.presentation_id,choice}).catch(e=>notice(e.message));
+}
+async function changeMarker(id,channel,visible){
+ if(busy||pendingAdvance){drawPreview();return;}
+ const slot=current?.marker_controls?.find(slot=>slot.channel===channel);
+ if(id!==current?.presentation_id||!slot||typeof visible!=='boolean'){notice('Error: Unknown or stale marker control');drawPreview();return;}
+ if(slot.visible===visible){drawPreview();return;}
+ const hidden=new Set(current.hidden_markers||[]);if(visible)hidden.delete(channel);else hidden.add(channel);
+ const caseID=current.case_id;
+ // Marker visibility is presentation-local: retain all prepared future observations.
+ return run(async()=>{
+  if(id!==current?.presentation_id)throw new Error('Marker preview no longer belongs to the active case');
+  const result=await command('review.preview',{presentation_id:id,hidden_markers:Array.from(hidden)});
+  if(result.presentation_id!==id||result.case_id!==caseID)throw new Error('Marker preview changed the active case');
+  current=result;previewCases=structuredClone([current,...prepared]);
+  notice(current.ready?'Ready. Preview does not make a call.':'Blocked: '+current.missing_evidence+'. Retry or skip; no judgment was made.');
+ }).finally(()=>drawPreview());
 }
 async function changeAppearance(shared=false){
  const requested=Object.fromEntries(Object.keys(baseLayers).map(key=>[key,$('layer-'+key).checked]));
@@ -54,7 +72,7 @@ async function changeAppearance(shared=false){
 }
 async function show(result){
  lookaheadVersion++;current=result.cases[0]||null;pendingAdvance=false;pointerDown=null;setZoom(1);
- if(!current){$('stage').replaceChildren();buttons.forEach(b=>b.disabled=true);$('progress').textContent='No more unanswered two-way cases';notice('Review complete for the available queue. Skipped cells remain blank.');drawState();return;}
+ if(!current){$('stage').replaceChildren();$('channels').replaceChildren();buttons.forEach(b=>b.disabled=true);$('progress').textContent='No more unanswered two-way cases';notice('Review complete for the available queue. Skipped cells remain blank.');drawState();return;}
  buttons[0].textContent=current.candidates[0];buttons[2].textContent=current.candidates[1];$('progress').textContent=current.case_id;
  showShared=current.show_shared??showShared;$('show-shared').checked=showShared;selected=1;drawPreview();
  if(!current.ready){$('stage').replaceChildren();notice('Blocked: '+current.missing_evidence+'. Retry or skip; no judgment was made.');}
@@ -108,7 +126,9 @@ buttons.forEach((button,i)=>{
  button.onclick=e=>{if(e.detail>1||pointerDown!==current?.presentation_id||busy)return;pointerDown=null;submit(i===1?'no_call':current.candidates[i===0?0:1]);};
 });
 document.addEventListener('keydown',e=>{
- if(e.ctrlKey||e.metaKey||e.altKey||/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)||!current?.ready||busy||pendingAdvance||$('workspace').hidden)return;
+ const marker=e.target.matches?.('#channels input[data-marker]');
+ if(e.ctrlKey||e.metaKey||e.altKey||(/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)&&!marker)||!current?.ready||busy||pendingAdvance||$('workspace').hidden)return;
+ if(marker&&e.key==='Enter'){e.preventDefault();return;}
  if(e.key==='Enter'&&e.target.tagName==='BUTTON')return;
  const key=e.key.toLowerCase();if(['a','arrowleft','d','arrowright'].includes(key)){e.preventDefault();choose(selected+(['a','arrowleft'].includes(key)?-1:1));}
  else if(e.key==='Enter'){e.preventDefault();if(!e.repeat&&!readOnly)submit(selected===1?'no_call':current.candidates[selected===0?0:1]);}

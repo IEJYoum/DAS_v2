@@ -9,7 +9,7 @@
     }},
     {"do": "home.viewer_cell_review", "with": {"bundle": "viewer_v2_full_panel_review_4roi", "settings": {
       "columns": ["review_truth", "review_gating"], "output_column": "panel_review", "consensus_column": "panel_consensus", "reviewer": "test", "seed": 20261221, "schema_confirmed": true, "nuclear_channel": "DSDNA", "show_shared": true, "padding": 40, "pixels": 256, "styles": {},
-      "presets": [{"labels": ["T"], "markers": ["CD45", "CD3"]}, {"labels": ["B"], "markers": ["CD45", "CD20"]}, {"labels": ["EPI"], "markers": ["PANCK"]}, {"labels": ["NOT_IMMUNE_NOT_EPI"], "markers": ["SMA"]}, {"labels": ["IMMUNE_OTHER"], "markers": ["CD45"]}, {"labels": ["MACROPHAGE"], "markers": ["CD45", "CD163", "CD68"]}, {"labels": ["MONOCYTE"], "markers": ["CD45", "CCR2"]}, {"labels": ["NEUTROPHIL"], "markers": ["CD45", "CD66B"]}, {"labels": ["DC"], "markers": ["CD45", "CD11C", "HLAII"]}, {"labels": ["unlabelled", "Artifact"], "markers": ["PANCK", "CD45", "SMA", "CD3", "CD20", "CD163", "CD68"]}]
+      "presets": [{"labels": ["T"], "markers": ["CD45", "CD3"]}, {"labels": ["B"], "markers": ["CD45", "CD20"]}, {"labels": ["EPI"], "markers": ["PANCK"]}, {"labels": ["NOT_IMMUNE_NOT_EPI"], "markers": ["SMA"]}, {"labels": ["IMMUNE_OTHER"], "markers": ["CD45"]}, {"labels": ["MACROPHAGE"], "markers": ["CD45", "CD163", "CD68"]}, {"labels": ["MONOCYTE"], "markers": ["CD45", "CCR2"]}, {"labels": ["NEUTROPHIL"], "markers": ["CD45", "CD66B"]}, {"labels": ["DC"], "markers": ["CD45", "CD11C", "HLAII"]}, {"labels": ["unlabelled"], "context": true, "markers": ["PANCK", "CD45", "SMA", "CD3", "CD20", "CD163", "CD68"]}, {"labels": ["Artifact"], "markers": ["PANCK", "CD45", "SMA", "CD3", "CD20", "CD163", "CD68"]}]
     }}}
   ]
 }

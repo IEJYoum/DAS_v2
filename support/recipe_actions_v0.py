@@ -157,7 +157,7 @@ MENUS = {
                }),
         Action('home.viewer_cell_review', 'set up cell annotation review', 'controler:startup_cell_review',
                'Refresh an existing viewer and save resolved review settings. Does not edit scientific data or start a review task.', {
-                   'settings': ('mapping', 'Cell review settings: columns (2..999 exact text names), output_column, consensus_column, reviewer, seed, additive fingerprint presets [{labels, markers}], gain-only styles {channel: {gain}}, nuclear_channel, show_shared (initial display, default false), schema_confirmed, padding and pixels. {} reuses project settings.'),
+                   'settings': ('mapping', 'Cell review settings: columns (2..999 exact text names), output_column, consensus_column, reviewer, seed, additive fingerprint presets [{labels, markers, context?: boolean}], gain-only styles {channel: {gain}}, nuclear_channel, show_shared (initial display, default false), schema_confirmed, padding and pixels. Context presets yield overlapping markers to the named class. {} reuses project settings.'),
                    'bundle?': ('path', 'Optional existing project viewer bundle; omitted/empty uses the configured viewer.')
                }),
     ],

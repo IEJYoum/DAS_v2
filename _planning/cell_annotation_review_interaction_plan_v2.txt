@@ -80,6 +80,12 @@ The side palettes extend to the renderer's 16-slot bound without truncating.
 Fingerprints and distinguishing sides have no separate three-marker limit.
 Optional show_shared displays intersections in neutral gray in all previews;
 its initial value can be saved with the task settings (default false).
+Optional preset context:true marks diagnostic context, not a named class.
+With exactly one context candidate, the named class owns every one of its
+markers; remove those markers from context instead of treating them as shared.
+Resolve ownership once for rendering, controls and agent observations. Ordinary
+class comparisons keep symmetric shared-marker handling. Context is explicit
+per exact preset spelling, not inferred from a literal label name.
 Unavailable required channels still block a case, never become negative evidence.
 Require presets for queued labels and list blocked pairs in the setup report.
 Colors follow randomized SIDE: left warm, right cool, neutral their union.
@@ -87,6 +93,12 @@ The white nuclear_channel is separate from colored presets. Three default-on
 base_layers (nuclear, target, neighbors) toggle white nuclear stain, thin white
 target outline and thin gray OTHER-cell outlines. Page and agent can toggle them.
 The explicit renderer accepts at most 16 slots; other apps keep four controls.
+Marker visibility is recorded per presentation via review.preview hidden_markers.
+Assign colors before filtering; preserve presentation/case/selection and all
+labels. New presentations start with all markers visible. Hiding a missing
+required marker must not make unavailable evidence eligible for a judgment.
+Recompose cached, bounded cropped grayscale planes in the shared renderer;
+do not reread original TIFFs or enumerate all combinations of enabled markers.
 Repeated reads/previews reuse materialized annotation state until a record mutation.
 Keep validation/quarantine/source-revision checks, not stale independent caches.
 After showing the first case, fill the bounded next-case buffer in the background;

@@ -64,8 +64,12 @@ def resolve_settings(settings, index, *, saved=None):
         if not isinstance(additions, list):
             raise ValueError('presets must be a list of labels/markers mappings')
         for entry in additions:
-            if not isinstance(entry, Mapping) or set(entry) != {'labels', 'markers'}:
-                raise ValueError('each preset needs exactly labels and markers')
+            if (not isinstance(entry, Mapping) or not {'labels', 'markers'} <= set(entry)
+                    or set(entry) - {'labels', 'markers', 'context'}):
+                raise ValueError('each preset needs labels, markers and optional context')
+            context = entry.get('context', False)
+            if type(context) is not bool:
+                raise ValueError('preset context must be a boolean')
             for key in ('labels', 'markers'):
                 values = entry[key]
                 if not isinstance(values, list) or not values:
@@ -75,14 +79,18 @@ def resolve_settings(settings, index, *, saved=None):
                 if len(set(values)) != len(values):
                     raise ValueError('duplicate preset ' + key)
             markers = entry['markers']
-            target = next((p for p in presets if p['markers'] == markers), None)
+            target = next((p for p in presets if p['markers'] == markers
+                           and p.get('context', False) == context), None)
             if target is None:
                 target = {'labels': [], 'markers': list(markers)}
+                if context:
+                    target['context'] = True
                 presets.append(target)
             for label in entry['labels']:
-                if label in spellings and spellings[label] != markers:
-                    raise ValueError('preset spelling maps to different marker lists: ' + label)
-                spellings[label] = list(markers)
+                signature = (list(markers), context)
+                if label in spellings and spellings[label] != signature:
+                    raise ValueError('preset spelling maps to different marker lists or context roles: ' + label)
+                spellings[label] = signature
                 if label not in target['labels']:
                     target['labels'].append(label)
     resolved['presets'] = presets

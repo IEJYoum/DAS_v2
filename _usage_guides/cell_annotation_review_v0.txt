@@ -60,16 +60,29 @@ with its configured gain, and cannot also appear in preset marker lists.
 Presets and schema
 There are NO built-in presets. Each preset contains one labels list and one
 ordered fingerprint of distinct marker channel names, not a three-marker list.
-Long fingerprints are allowed; the per-comparison limit is applied AFTER shared
-markers are removed. Configure all
+Long fingerprints are allowed; the total rendered-slot limit is applied AFTER
+comparison roles are resolved. Configure all
 literal labels reaching the two-way queue; consensus-only labels need no preset.
 Project and recipe presets can extend spellings for the same marker list or add
 new presets. A spelling assigned to different marker lists is an error.
 Matching is exact: no case folding, fuzzy matching,
 trimming or placeholder interpretation. Aliases ONLY choose display channels;
 they never rename, collapse or merge candidate labels.
+Optional preset context is a boolean, default false. Set context:true explicitly
+for a broad-context fingerprint; it is not inferred from a label spelling such
+as "unlabelled". With exactly one context preset in a pair, the other (named)
+preset keeps its FULL fingerprint in its own side colors; the context side keeps
+only markers not owned by the named preset. For example, context PANCK/CD45/CD3
+versus named CD3/CD45 displays PANCK on the context side and CD3/CD45 on the named
+side, even with Show shared markers off. CD45 belongs to the named side here,
+not neutral shared evidence. Neither displays their union. If neither or both
+presets have context:true, the ordinary shared-intersection rule below applies.
+Use context:false for a scientific class that should use the ordinary comparison
+rule, regardless of its name. Context is scientific preset configuration and
+participates in task identity; it is not a runtime display toggle.
 For each candidate pair, markers shared by both fingerprints are excluded from
-BOTH distinguishing sides. There is no per-side distinguishing-marker cap;
+BOTH distinguishing sides under the ordinary rule. There is no per-side
+distinguishing-marker cap;
 fingerprint order is preserved with deterministic warm left/cool right colors,
 including up to 15 distinguishing markers with the nuclear layer enabled. The
 first three colors on each side are unchanged. Nothing is silently truncated or
@@ -92,7 +105,7 @@ markers; switching sides does not change their appearance. The nuclear channel
 cannot also occur in a marker fingerprint. Gains remain the configured gains.
 The renderer's total visible channel-slot limit still applies (16 including an
 enabled nuclear layer); excessive visible evidence blocks rather than truncates.
-For example, an eight-marker unlabelled fingerprint containing PANCK, CD45, SMA,
+For example, an ordinary eight-marker fingerprint containing PANCK, CD45, SMA,
 CD3, CD20 and three myeloid markers versus CD3/CD45 has six distinguishing
 markers versus zero. All six render; the shared CD3/CD45 appear only when Show
 shared markers is enabled, and then only in neutral gray.
@@ -271,6 +284,39 @@ wait for existing lookahead, discard stale future frames and refresh the SAME
 presentation; a post-paint count:3 call rebuilds its two future frames using the
 active appearance. They never reuse an invalidated next-case canvas.
 
+The colored marker legend is also a checkbox row, with exact channel names,
+configured xgain labels and stable preassigned colors. It uses the current
+public case.marker_controls slots {channel,color,gain,visible}; the page does
+not infer marker roles from labels or colors. Standard shared markers have
+controls only when shared display is enabled; named-context markers follow
+their assigned side instead. Nuclear remains its separate white base toggle.
+Uncheck/check a marker to change only the current presentation's visible image:
+  review.preview {presentation_id: ID, hidden_markers: ["CD20"]}
+hidden_markers is the COMPLETE list of currently hidden markers, not a delta;
+use [] to restore them all. Unknown marker controls are refused. Each accepted
+checkbox change records exactly one command, with no choice argument, and
+preserves case/presentation IDs, selected side, crop, zoom, gains and colors.
+It rerenders from cached source planes, without detecting sources or
+rematerializing obs. Switching sides or changing base/shared toggles preserves
+the current presentation's hidden list. A NEW presentation resets visibility;
+marker hiding is not a task-wide style or a judgment and never changes presets,
+thresholds, source annotations or task identity.
+Hiding a required marker does not bypass missing/corrupt prepared assets or the
+configured channel-slot limit: blocked evidence remains blocked, not negative.
+Marker changes wait for in-flight lookahead and disable foreground controls
+until complete; rapid duplicate clicks do not issue overlapping commands. Unlike
+base/shared toggles, a marker-only change retains the two prepared observations
+and their canvases in the same order: only the current frame is invalidated.
+On failure the checkbox returns to the accepted public state. An old checkbox
+callback cannot apply its marker list to a different presentation. Checkbox
+clicks never submit a judgment; Enter on a focused marker checkbox is ignored,
+while A/D and arrows still compare. Space toggles a keyboard-focused checkbox.
+The reusable plain-DOM helper is apps/marker_controls.js, packaged alongside the
+review app; it has no engine or scientific state and is not mounted in Main.
+Transcript replay replays the recorded hidden_markers lists against their exact
+presentation IDs, reproducing hidden/re-enabled evidence and selection. Keep the
+normal command ordering and operation IDs; do not turn appearance into a call.
+
 Human review.next/previous calls use capture:false: no PNG compression or growing
 bitmap archive on each hover/decision. Export Transcript retains the command
 record; requested screenshots use app_pilot or the normal image attachment path.
@@ -311,8 +357,9 @@ Caching and identity
 Only the bounded frame cache is retained (up to eight presentations, each with
 three prepared canvases); the human UI buffers at most two future observations.
 Neither/left/right switches reuse prepared canvases without reading tiles or
-rendering anew. Appearance changes invalidate frames; revisiting older cases may
-reuse cached geometry/tiles but can require rendering. No unbounded per-case PNG
+rendering anew. Marker-only changes invalidate only the current frame and reuse
+cached channel planes; base/shared changes invalidate all prepared frames.
+Revisiting older cases may reuse cached geometry/tiles but can require rendering. No unbounded per-case PNG
 archive is created by human lookahead. The engine caches materialized column
 state until edits/store operations invalidate it; UI status requires the current
 runtime's pendingCount() API without cloning pending record payloads. Refresh
@@ -358,6 +405,13 @@ Use fresh outputs and scientifically appropriate presets for a real task.
 
 Use one coordinator per task/output pair, or distinct reviewer output columns;
 the existing native store exposes concurrent forks rather than merging judgments.
+Runtime-only marker-control check (2026-12-21): the full-panel viewer's actual
+unlabelled-versus-IMMUNE_OTHER pair was rendered with a diagnostic seed (23),
+without changing the saved task seed or publishing judgments. CD45 was cool on
+the named right side and absent from the context side. Four visibility changes
+took 23-42 ms with zero new cropped-plane builds; case/presentation/selection and
+pending records stayed unchanged. Evidence lives in the project's
+cell_review_marker_controls_smoke/{result.json,context_ownership.png}.
 Large-history save/materialization costs are inherited from the record engine.
 No long-session throughput or real 74k-cell latency claim is made by the synthetic
 interaction tests. Measure that during the real-queue review before scaling up.

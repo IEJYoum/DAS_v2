@@ -132,6 +132,28 @@ class SettingsTests(unittest.TestCase):
             {'labels': ['b', ' B '], 'markers': ['CD3']},
         ])
 
+    def test_context_role_is_explicit_and_additive_without_marker_list_merging(self):
+        ordinary = {'labels': ['Artifact'], 'markers': ['CD20', 'CD3']}
+        context = {'labels': ['unlabelled'], 'markers': ['CD20', 'CD3'], 'context': True}
+        saved = {'presets': [ordinary, context]}
+        result = self.resolve({'presets': [{'labels': ['unknown'], 'markers': ['CD20', 'CD3'], 'context': True}]}, saved)
+        self.assertEqual(result['presets'], [ordinary, {**context, 'labels': ['unlabelled', 'unknown']}])
+        self.assertEqual(cell_review.resolve_settings(result, self.index, saved=result), result)
+        false = self.resolve({'presets': [{**ordinary, 'context': False}]})
+        self.assertEqual(false['presets'], [ordinary])
+
+    def test_conflicting_context_role_and_non_boolean_flags_are_rejected(self):
+        base = {'labels': ['unknown'], 'markers': ['CD20']}
+        for flag in (None, 0, 1, 'true', [], {}):
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, 'context'):
+                self.resolve({'presets': [{**base, 'context': flag}]})
+        for settings, saved in [
+            ({'presets': [base, {**base, 'context': True}]}, None),
+            ({'presets': [{**base, 'context': True}]}, {'presets': [base]}),
+        ]:
+            with self.assertRaisesRegex(ValueError, 'context roles'):
+                self.resolve(settings, saved)
+
     def test_former_builtin_aliases_have_no_special_meaning(self):
         result = self.resolve({'presets': [
             {'labels': ['B', 'B cell', 'B_Cell'], 'markers': ['CD8']},

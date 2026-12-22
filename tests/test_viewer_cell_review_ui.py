@@ -109,6 +109,162 @@ out.textContent=JSON.stringify({ok:true});}catch(e){out.textContent=JSON.stringi
                                                              for obs in ids}, record_id='r_source_'+str(i))
                         for i, label in enumerate(['B', 'T'])]
 
+    def test_plain_marker_helper_has_no_engine_or_label_policy(self):
+        self.page(r"""
+const container=document.createElement('div'),changes=[],slots=[
+ {channel:'literal <marker>',color:'#999999',gain:2.5,visible:false},
+ {channel:'Other',color:'#ff6347',gain:1,visible:true}];
+DASV.markerControls.render(container,slots,(channel,visible)=>changes.push({channel,visible}));
+document.body.append(container);
+const inputs=container.querySelectorAll('input');
+check(inputs.length===2&&!inputs[0].checked&&inputs[1].checked,'Helper interpreted slots or colors');
+check(container.textContent==='literal <marker> x2.5Other x1'&&!container.querySelector('marker'),'Helper changed literal label/gain');
+inputs[0].click();check(changes.length===1&&changes[0].channel===slots[0].channel&&changes[0].visible,'Callback contract');
+const enter=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});inputs[0].dispatchEvent(enter);
+check(enter.defaultPrevented&&changes.length===1,'Enter activated marker');
+check(!slots[0].visible,'Helper mutated source slots');
+DASV.markerControls.render(container,[],()=>{});check(!container.childNodes.length,'Render appended stale controls');
+container.remove();
+check((await DASV_SESSION.transcript()).entries.length===0&&PUBLICATIONS===0,'Helper called engine');
+""")
+
+    def test_markers_reuse_planes_preserve_colors_selection_and_prepared_frames(self):
+        self.five_cases()
+        self.page(r"""
+$('start').click();await wait(()=>app.observation()&&!state().busy&&!state().prefetching);
+app.choose(2);await wait(()=>DASV_SESSION.snapshot().review.issued[app.observation().presentation_id].selected===app.observation().candidates[1]);
+$('inspect').click();
+const initial=structuredClone(app.observation()),buffer=state().prepared.slice(),zoom=$('stage').style.getPropertyValue('--review-zoom');
+const future=buffer.map(id=>DASV_SESSION.reviewCanvas(id,'no_call'));
+const channel=initial.discriminating_markers[1][0],input=()=>Array.from($('channels').querySelectorAll('input')).find(i=>i.dataset.marker===channel);
+check(input()&&input().checked&&!$('channels').querySelector('[data-marker="DNA"]'),'Marker/nuclear controls mixed');
+check($('channels').textContent.includes(channel+' x1'),'Legend lost gain');
+const before=(await DASV_SESSION.transcript()).entries.length,stats=RENDERERS.at(-1).stats(),read=DASV.files.read,materialize=DASV.records.materialize;
+DASV.files.read=()=>{throw new Error('Marker change reread source');};
+DASV.records.materialize=()=>{throw new Error('Marker change rematerialized annotations');};
+input().checked=false;await input().onchange();
+check(app.observation().hidden_markers.join(',')===channel&&!input().checked,'Marker checkbox did not persist unchecked');
+check(app.observation().previews.every(slots=>slots.every(s=>s.channel!==channel)),'Hidden marker still rendered');
+check(state().prepared.join(',')===buffer.join(',')&&buffer.every((id,i)=>DASV_SESSION.reviewCanvas(id,'no_call')===future[i]),'Marker change dropped/reordered/rerendered future frames');
+check(app.observation().presentation_id===initial.presentation_id&&app.observation().case_id===initial.case_id&&state().selected===2&&app.observation().selected===initial.candidates[1],'Marker change changed case/choice');
+check(JSON.stringify(app.observation().region)===JSON.stringify(initial.region)&&$('stage').style.getPropertyValue('--review-zoom')===zoom,'Marker change changed crop/zoom');
+for(const side of [0,1,2]){app.choose(side,false);check(!input().checked,'Switching side reset marker visibility');}
+input().checked=true;await input().onchange();
+check(!app.observation().hidden_markers.length&&JSON.stringify(app.observation().marker_controls)===JSON.stringify(initial.marker_controls),'Re-enable changed slot colors/gains/order');
+check(RENDERERS.at(-1).stats().plane_builds===stats.plane_builds,'Marker toggle rebuilt source planes');
+const entries=(await DASV_SESSION.transcript()).entries.slice(before);
+check(entries.length===2&&entries.every(e=>e.ok&&e.name==='review.preview'&&Object.keys(e.args).sort().join(',')==='hidden_markers,presentation_id'),'Marker event did not record exactly one presentation-only command');
+check(PUBLICATIONS===1,'Marker change published edits');
+DASV.files.read=read;DASV.records.materialize=materialize;
+input().checked=false;await input().onchange();await app.submit('no_call');await wait(()=>!state().prefetching);
+check(app.observation().presentation_id===buffer[0]&&!app.observation().hidden_markers.length,'New presentation inherited hidden markers or reordered queue');
+check(Array.from($('channels').querySelectorAll('input')).every(i=>i.checked),'New case checkbox visibility did not reset');
+""", bootstrap=r"""
+window.RENDERERS=[];const createRenderer=DASV.render.create;
+DASV.render.create=(...args)=>{const renderer=createRenderer(...args);RENDERERS.push(renderer);return renderer;};
+""")
+
+    def test_marker_waits_for_lookahead_and_disables_rapid_changes(self):
+        self.five_cases()
+        self.page(GATED_LOOKAHEAD + r"""
+$('start').click();await wait(()=>releaseTopup);
+const id=app.observation().presentation_id,inputs=Array.from($('channels').querySelectorAll('input'));
+inputs[0].checked=false;const changing=inputs[0].onchange();
+check(state().busy&&Array.from($('channels').querySelectorAll('input')).every(i=>i.disabled),'Marker change did not disable controls');
+check(!reviewEvents.some(e=>'hidden_markers' in e.args),'Marker command overtook lookahead');
+inputs[1].checked=false;await inputs[1].onchange();await app.submit('no_call');await $('show-shared').onchange();await $('save').onclick();
+releaseTopup();await changing;
+check(app.observation().presentation_id===id&&state().prepared.join(',')===batches[0].slice(1).join(','),'Marker change invalidated prepared buffer');
+check(reviewEvents.filter(e=>'hidden_markers' in e.args).length===1&&!reviewEvents.some(e=>e.name==='review.submit'),'Rapid actions raced busy marker change');
+check(!state().busy&&PUBLICATIONS===1&&maxTopups===1,'Marker completion saved or overlapped work');
+await app.submit('no_call');await wait(()=>!state().prefetching);
+check(app.observation().presentation_id===batches[0][1]&&!app.observation().hidden_markers.length,'Marker action lost/reset future presentation');
+""")
+
+    def test_marker_failure_restores_checkbox_and_stale_callbacks_are_refused(self):
+        self.page(r"""
+$('start').click();await wait(()=>app.observation()&&!state().busy&&!state().prefetching);
+const original=DASV_SESSION.do;let attempts=0;
+DASV_SESSION.do=async(name,args,options)=>{
+ if('hidden_markers' in args){attempts++;return {ok:false,error:'Injected marker refusal'};}
+ return original(name,args,options);
+};
+const input=$('channels').querySelector('input'),channel=input.dataset.marker;
+input.checked=false;await input.onchange();
+check(attempts===1&&!app.observation().hidden_markers.length,'Failed change committed hidden markers');
+check(Array.from($('channels').querySelectorAll('input')).find(i=>i.dataset.marker===channel).checked&&!state().busy,'Failed change did not restore checked/enabled state');
+check($('notice').textContent.includes('Injected marker refusal'),'Failure was not visible');
+const unknown=$('channels').querySelector('input');app.observation().marker_controls=[];unknown.checked=false;await unknown.onchange();
+check(attempts===1&&$('notice').textContent.includes('Unknown or stale'),'Unknown control reached engine');
+await app.next();await wait(()=>!state().prefetching);input.checked=false;await input.onchange();
+check(attempts===1&&!app.observation().hidden_markers.length&&$('notice').textContent.includes('Unknown or stale'),'Stale callback changed a different presentation');
+""")
+
+    def test_marker_keyboard_does_not_submit_and_arrows_still_compare(self):
+        self.page(r"""
+$('start').click();await wait(()=>app.observation()&&!state().busy&&!state().prefetching);
+let input=$('channels').querySelector('input');input.focus();
+input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+check(state().selected===1&&!state().busy,'Enter on checkbox submitted a judgment');
+input.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
+check(state().selected===2,'Checkbox focus stole arrow navigation');
+input=$('channels').querySelector('input');input.focus();
+input.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
+await wait(()=>!state().busy&&!state().prefetching);
+check(document.activeElement?.dataset?.marker===undefined,'Pointer marker click stole keyboard focus');
+check(PUBLICATIONS===1&&(await DASV_SESSION.transcript()).entries.every(e=>e.name!=='review.submit'),'Checkbox click/Enter made a call');
+document.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}));
+check(state().selected===1,'Navigation lost after checkbox click');
+""")
+
+    def test_shared_and_context_slots_follow_public_controls_not_label_or_color_policy(self):
+        self.page(r"""
+$('start').click();await wait(()=>app.observation()&&!state().busy&&!state().prefetching);
+const marker=channel=>Array.from($('channels').querySelectorAll('input')).find(i=>i.dataset.marker===channel);
+check(!marker('Shared'),'Standard shared marker shown while disabled');
+$('show-shared').checked=true;await $('show-shared').onchange();await wait(()=>!state().prefetching);
+check(marker('Shared')?.checked,'Enabled shared marker has no checkbox');
+marker('Shared').checked=false;await marker('Shared').onchange();
+check(marker('Shared')&&!marker('Shared').checked,'Hidden shared checkbox disappeared');
+$('layer-nuclear').checked=false;await $('layer-nuclear').onchange();await wait(()=>!state().prefetching);
+check(!marker('Shared').checked&&app.observation().hidden_markers.includes('Shared'),'Base layer change reset marker visibility');
+const stale=marker('Shared');$('show-shared').checked=false;await $('show-shared').onchange();await wait(()=>!state().prefetching);
+const before=(await DASV_SESSION.transcript()).entries.length;stale.checked=true;await stale.onchange();
+check(!marker('Shared')&&(await DASV_SESSION.transcript()).entries.length===before,'Stale shared checkbox sent unknown control');
+""")
+        self.page(r"""
+const current=app.observation(),inputs=Array.from($('channels').querySelectorAll('input'));
+check(JSON.parse($('DASV_APP_READY').textContent).ok,'Context smoke blocked');
+check(!current.show_shared&&inputs.some(i=>i.dataset.marker==='Shared'),'Named-context common marker hidden by shared policy');
+check(inputs.length===current.marker_controls.length,'UI reinterpreted public marker controls');
+check(!current.shared_markers.length&&current.marker_controls.every(s=>s.color!=='#999999'),'Named preset did not own its common marker');
+""", smoke=True, settings={**self.settings, 'presets': [
+            {'labels': ['B'], 'markers': ['Red', 'Green', 'Shared'], 'context': True},
+            {'labels': ['T'], 'markers': ['Green', 'Shared']}]})
+
+    def test_marker_legend_keeps_desktop_choices_visible_and_mobile_width_contained(self):
+        left = ['Context marker '+str(i) for i in range(7)]
+        right = ['Named marker '+str(i) for i in range(7)]
+        for scene in self.index['scenes'].values():
+            for marker in left + right:
+                scene['channels'][marker] = scene['channels']['Red']
+        write_runtime(self.bundle, self.index)
+        self.page(r"""
+check($('channels').querySelectorAll('input').length===14,'Full panel layout was not exercised');
+const content=document.querySelector('header').outerHTML+$('workspace').outerHTML;
+for(const [width,height]of [[1366,768],[1920,1080],[390,844]]){
+ const frame=document.createElement('iframe');frame.style.width=width+'px';frame.style.height=height+'px';frame.style.border='0';
+ const loaded=new Promise(resolve=>frame.onload=resolve);
+ frame.srcdoc='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+document.querySelector('style').textContent+'</style><body>'+content+'</body>';
+ document.body.append(frame);await loaded;
+ const doc=frame.contentDocument,choices=doc.getElementById('choices').getBoundingClientRect();
+ check(doc.documentElement.scrollWidth<=width,'Marker labels overflow '+width+'px viewport');
+ if(width>650)check(choices.bottom<=height,'Marker labels pushed choices below desktop viewport');
+ frame.remove();
+}
+""", smoke=True, settings={**self.settings, 'presets': [
+            {'labels': ['B'], 'markers': left}, {'labels': ['T'], 'markers': right}]})
+
     def test_first_frame_is_fast_and_submit_waits_for_single_background_topup(self):
         self.five_cases()
         self.page(GATED_LOOKAHEAD + r"""
@@ -195,6 +351,7 @@ await $('save').onclick();await wait(()=>!state().prefetching);
 check(app.observation().presentation_id===first&&!state().pending_advance,'Ordinary Save abandoned an unanswered case');
 window.FAIL_SAVE=true;await app.submit('no_call');
 check(app.observation().presentation_id===first&&state().pending_advance&&state().save_pending===1,'Failed save lost the staged decision');
+check(Array.from($('channels').querySelectorAll('input')).every(i=>i.disabled),'Failed save left marker controls enabled');
 check(!state().busy&&!state().prefetching&&$('show-shared').disabled&&document.querySelector('#choices button').disabled,'Unsaved decision allowed more work');
 const publications=PUBLICATIONS;await app.submit('no_call');check(PUBLICATIONS===publications,'Duplicate decision retried instead of save');
 await app.next();
