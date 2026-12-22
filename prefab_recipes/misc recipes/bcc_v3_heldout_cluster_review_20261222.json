@@ -194,7 +194,17 @@
                 "IMMUNE_OTHER"
               ],
               "markers": [
-                "CD45"
+                "CD45",
+                "CD3",
+                "CD20",
+                "CD8",
+                "CD11B",
+                "CD11C",
+                "CD66B",
+                "CD68",
+                "CD163",
+                "CD169_C09R2",
+                "CD169_C14R1"
               ]
             },
             {

@@ -35,6 +35,19 @@ class SettingsTests(unittest.TestCase):
                                             **(settings or {})},
                                             self.index, saved=saved)
 
+    def test_bcc_future_immune_other_covers_all_cd_channels_within_slot_limit(self):
+        root = Path(__file__).resolve().parents[1]
+        payload = json.loads((root / 'prefab_recipes/misc recipes/bcc_v3_heldout_cluster_review_20261222.json').read_text())
+        channels = payload['steps'][-2]['with']['markers']
+        settings = payload['steps'][-1]['with']['settings']
+        index = {'columns': [], 'scenes': {'scene': {'channels': dict.fromkeys(channels)}}}
+        resolved = cell_review.resolve_settings(settings, index)
+        immune = next(p for p in resolved['presets'] if 'IMMUNE_OTHER' in p['labels'])
+        self.assertEqual(set(immune['markers']), {c for c in channels if c.startswith('CD')})
+        self.assertFalse(immune.get('context', False))
+        for other in resolved['presets']:
+            self.assertLessEqual(len(set(immune['markers']) | set(other['markers'])) + 1, 16)
+
     def test_exact_resolved_contract_and_defaults_are_not_mutated(self):
         original = deepcopy(cell_review.DEFAULT_SETTINGS)
         resolved = self.resolve()
