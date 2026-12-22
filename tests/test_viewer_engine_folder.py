@@ -41,7 +41,9 @@ class FolderTests(unittest.TestCase):
  const [parent,child]=start.pending(),parentName=DASV.folder.name(parent,await DASV.records.encode(parent,INPUT.context)),childName=DASV.folder.name(child,await DASV.records.encode(child,INPUT.context));
  const snapshot=start.snapshot();snapshot.pending.reverse();
  const engine=DASV.createSession(INPUT.context,{snapshot,publish:folder.publish});disk.failClose.add(parentName);
- check(!(await engine.do('store.save',{}, {operation:'save'})).ok,'Failed parent reported success');
+ const failed=await engine.do('store.save',{}, {operation:'save'});
+ check(!failed.ok,'Failed parent reported success');
+ check(failed.error.includes('"stage":"close"')&&failed.error.includes(parentName),'Save error omitted the failing API stage / file');
  check(!disk.files.has(childName)&&engine.pending().length===2,'Child published without parent or work lost');
  check(!(await folder.read()).records.length,'A fresh reader saw a stranded child');
  disk.failClose.clear();check((await engine.do('store.save',{}, {operation:'save'})).ok,'Retry did not complete parent then child');

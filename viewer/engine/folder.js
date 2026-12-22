@@ -26,20 +26,20 @@
     async function publish(records){
       if(!folder)throw new Error('Choose an annotation store folder first');
       const ids=[],errors=[];
-      for(const record of records)try{
-        const encoded=await V.records.encode(record,context),filename=name(record,encoded);
+      for(const record of records){let stage='encode',filename=null;try{
+        const encoded=await V.records.encode(record,context);filename=name(record,encoded);stage='open record';
         let file;
         try{file=await folder.getFileHandle(filename);}
         catch(e){if(e.name!=='NotFoundError')throw e;file=await folder.getFileHandle(filename,{create:true});}
-        const previous=await(await file.getFile()).text();
+        stage='read existing record';const previous=await(await file.getFile()).text();
         if(previous){if(!C.equal(await V.records.decode(previous,context),record)||name(record,previous)!==filename)throw new Error('record content differs from addressed file');}
         else{
-          const stream=await file.createWritable();
-          try{await stream.write(encoded);await stream.close();}catch(e){await stream.abort().catch(()=>{});throw e;}
+          stage='create writable';const stream=await file.createWritable();
+          try{stage='write';await stream.write(encoded);stage='close';await stream.close();}catch(e){await stream.abort().catch(()=>{});throw e;}
         }
         // Do not acknowledge a rejected/failed close, missing file, or corrupt readback.
-        const saved=await(await file.getFile()).text();if(!C.equal(await V.records.decode(saved,context),record)||name(record,saved)!==filename)throw new Error('record readback differs');ids.push(record.id);
-      }catch(e){errors.push({id:record.id,error:e.message});break;}
+        stage='readback';const saved=await(await file.getFile()).text();if(!C.equal(await V.records.decode(saved,context),record)||name(record,saved)!==filename)throw new Error('record readback differs');ids.push(record.id);
+      }catch(e){errors.push({id:record.id,file:filename,stage,name:e.name,error:e.message});break;}}
       if(errors.length)throw new Error('Some records were not saved; pending edits retained. '+JSON.stringify({saved:ids,errors}));
       return {status:'written',ids};
     }
