@@ -286,7 +286,8 @@ active appearance. They never reuse an invalidated next-case canvas.
 
 The colored marker legend is also a checkbox row, with exact channel names,
 configured xgain labels and stable preassigned colors. It uses the current
-public case.marker_controls slots {channel,color,gain,visible}; the page does
+public case.marker_controls slots {channel,color,gain,visible,role}; role is
+candidate or extra, assigned by the engine, not inferred by the page. The page does
 not infer marker roles from labels or colors. Standard shared markers have
 controls only when shared display is enabled; named-context markers follow
 their assigned side instead. Nuclear remains its separate white base toggle.
@@ -311,9 +312,22 @@ On failure the checkbox returns to the accepted public state. An old checkbox
 callback cannot apply its marker list to a different presentation. Checkbox
 clicks never submit a judgment; Enter on a focused marker checkbox is ignored,
 while A/D and arrows still compare. Space toggles a keyboard-focused checkbox.
+Every other prepared channel in the current scene also gets a green, unchecked
+control. Enable optional context through the same recorded command:
+  review.preview {presentation_id: ID, extra_markers: ["CCR2", "CD20"]}
+extra_markers is the COMPLETE list of enabled unrelated channels, not a delta.
+It cannot include a candidate/shared marker, an unprepared channel, or the
+nuclear channel (which keeps its separate white toggle). Enabled extras appear
+green in Neither, left and right; side colors and shared-marker behavior stay
+unchanged. Extras start off for each new presentation, survive switching sides,
+and preserve the current choice, cell, crop, zoom and future prepared frames.
+They do not change presets, queue order, labels or publication rules. Hidden
+required fingerprint channels still undergo asset checks. The 16-visible-channel
+limit includes nucleus and extras; excessive selections block labeling visibly
+until channels are turned off. No truncation or raw-TIFF discovery occurs.
 The reusable plain-DOM helper is apps/marker_controls.js, packaged alongside the
 review app; it has no engine or scientific state and is not mounted in Main.
-Transcript replay replays the recorded hidden_markers lists against their exact
+Transcript replay replays recorded hidden_markers and extra_markers lists against their exact
 presentation IDs, reproducing hidden/re-enabled evidence and selection. Keep the
 normal command ordering and operation IDs; do not turn appearance into a call.
 

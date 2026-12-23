@@ -164,6 +164,32 @@ window.RENDERERS=[];const createRenderer=DASV.render.create;
 DASV.render.create=(...args)=>{const renderer=createRenderer(...args);RENDERERS.push(renderer);return renderer;};
 """)
 
+    def test_optional_marker_checkbox_is_green_and_resets_without_losing_lookahead(self):
+        for scene in self.index['scenes'].values():scene['channels']['Aux']=scene['channels']['Red']
+        write_runtime(self.bundle,self.index)
+        self.five_cases()
+        self.page(r"""
+$('start').click();await wait(()=>app.observation()&&!state().busy&&!state().prefetching);
+app.choose(2);await wait(()=>DASV_SESSION.snapshot().review.issued[app.observation().presentation_id].selected===app.observation().candidates[1]);
+const initial=structuredClone(app.observation()),buffer=state().prepared.slice(),future=buffer.map(id=>DASV_SESSION.reviewCanvas(id,'no_call'));
+const input=()=>Array.from($('channels').querySelectorAll('input')).find(i=>i.dataset.marker==='Aux');
+check(input()&&!input().checked&&input().parentElement.style.color==='rgb(34, 197, 94)','Extra not green / off by default');
+const pending=JSON.stringify(DASV_SESSION.pending()),before=(await DASV_SESSION.transcript()).entries.length;
+input().checked=true;await input().onchange();
+const current=app.observation();
+check(current.extra_markers.join(',')==='Aux'&&input().checked,'Extra checkbox did not enable channel');
+check(current.previews.every(p=>p.filter(s=>s.channel==='Aux'&&s.color==='#22c55e').length===1),'Extra not present in all three images');
+check(current.presentation_id===initial.presentation_id&&current.selected===initial.candidates[1]&&state().selected===2,'Extra changed case or selection');
+check(state().prepared.join(',')===buffer.join(',')&&buffer.every((id,i)=>DASV_SESSION.reviewCanvas(id,'no_call')===future[i]),'Extra invalidated future cases');
+check(JSON.stringify(DASV_SESSION.pending())===pending,'Extra wrote annotations');
+input().checked=false;await input().onchange();
+check(!app.observation().extra_markers.length&&!input().checked,'Extra off failed');
+const events=(await DASV_SESSION.transcript()).entries.slice(before).filter(e=>'extra_markers' in e.args);
+check(events.length===2&&events.every(e=>e.ok&&e.name==='review.preview'&&!('choice' in e.args)),'Extra checkbox did not use recorded preview path');
+input().checked=true;await input().onchange();await app.submit('no_call');await wait(()=>!state().prefetching);
+check(app.observation().presentation_id===buffer[0]&&!app.observation().extra_markers.length&&!input().checked,'Extra leaked into the next cell');
+""")
+
     def test_marker_waits_for_lookahead_and_disables_rapid_changes(self):
         self.five_cases()
         self.page(GATED_LOOKAHEAD + r"""
@@ -250,7 +276,7 @@ check(!current.shared_markers.length&&current.marker_controls.every(s=>s.color!=
                 scene['channels'][marker] = scene['channels']['Red']
         write_runtime(self.bundle, self.index)
         self.page(r"""
-check($('channels').querySelectorAll('input').length===14,'Full panel layout was not exercised');
+check(app.observation().marker_controls.filter(s=>s.role==='candidate').length===14&&$('channels').querySelectorAll('input').length===17,'Full panel plus optional controls layout was not exercised');
 const content=document.querySelector('header').outerHTML+$('workspace').outerHTML;
 for(const [width,height]of [[1366,768],[1920,1080],[390,844]]){
  const frame=document.createElement('iframe');frame.style.width=width+'px';frame.style.height=height+'px';frame.style.border='0';

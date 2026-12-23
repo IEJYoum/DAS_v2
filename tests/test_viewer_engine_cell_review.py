@@ -185,7 +185,8 @@ for(const both of [false,true]){
  check((start.result.blocked_pairs.length>0)===both,'Setup and rendering use different comparison rules');
  const next=await engine.do('review.next',{capture:false,show_shared:true},{operation:'next'}),c=next.result.cases[0];
  check(c.ready===!both,'Identical fingerprints had wrong readiness');
- check(c.marker_controls.length===1,'Complete configured controls missing');
+ check(c.marker_controls.filter(s=>s.role==='candidate').length===1,'Complete configured controls missing');
+ check(c.marker_controls.filter(s=>s.role==='extra').every(s=>!s.visible),'Optional channels enabled by default');
 }
 output.textContent=JSON.stringify({namedSides:[...namedSides].sort()});
 """)
@@ -233,7 +234,7 @@ const batch=await engine.do('review.next',{count:2,capture:false,show_shared:tru
 const [first,second]=batch.result.cases,pid=first.presentation_id,choice=first.candidates[0],initial=engine.snapshot();
 const hidden=[first.marker_controls[0].channel,'Shared'],other=engine.reviewCanvas(second.presentation_id,'no_call');
 check(first.marker_controls.length===5&&first.hidden_markers.length===0,'Initial controls incomplete');
-check(first.marker_controls.every(s=>s.visible&&Object.keys(s).join(',')==='channel,color,gain,visible'),'Control contract wrong');
+check(first.marker_controls.every(s=>s.visible&&Object.keys(s).join(',')==='channel,color,gain,visible,role'&&s.role==='candidate'),'Control contract wrong');
 check(!first.marker_controls.some(s=>s.channel==='Nuclear'),'Nuclear mixed into markers');
 let before=seen.length;
 const hide=await engine.do('review.preview',{presentation_id:pid,choice,hidden_markers:hidden},{operation:'hide'});check(hide.ok,hide.error);
@@ -264,6 +265,78 @@ check(peak===1,'Nested display changes raced renderer');
 output.textContent=JSON.stringify({peak});
 """)
         self.assertEqual(result['peak'],1)
+
+    def test_optional_markers_are_green_off_by_default_and_do_not_mutate_review(self):
+        index=json.loads(json.dumps(self.index))
+        index['scenes']['A']['channels']['Aux']=index['scenes']['A']['channels']['Red']
+        s=settings();s['styles']={'Aux':{'gain':2}}
+        data={'index':index,'records':self.sources,'settings':s,'base':self.out.as_uri()+'/'}
+        result=browsers.BrowserCoreTests().probe(data,r"""
+const original=DASV.render.create,seen=[];
+DASV.render.create=(...a)=>{const renderer=original(...a);return {...renderer,renderPanel:async(spec,...rest)=>{seen.push(structuredClone(spec));return renderer.renderPanel(spec,...rest);}};};
+const index=INPUT.index,engine=DASV.createSession(index.context,{records:INPUT.records,scenes:index.scenes,columnRoot:INPUT.base});
+check((await engine.do('review.start',{settings:INPUT.settings},{operation:'start'})).ok,'start');
+const next=await engine.do('review.next',{count:2,capture:false},{operation:'next'});check(next.ok,next.error);
+const [first,second]=next.result.cases,pid=first.presentation_id,choice=first.candidates[0],pending=JSON.stringify(engine.pending()),settings=JSON.stringify(engine.snapshot().review.settings);
+const optional=first.marker_controls.find(s=>s.channel==='Aux');
+check(optional&&optional.role==='extra'&&!optional.visible&&optional.color==='#22c55e'&&optional.gain===2,'Optional control contract');
+check(first.extra_markers.length===0&&seen.every(s=>!s.slots.some(v=>v.channel==='Aux')),'Default preview read an optional channel');
+const other=engine.reviewCanvas(second.presentation_id,'no_call'),before=seen.length;
+const enabled=await engine.do('review.preview',{presentation_id:pid,choice,extra_markers:['Aux'],hidden_markers:['Red']},{operation:'enable'});check(enabled.ok&&enabled.result.ready,enabled.error||enabled.result?.missing_evidence);
+const c=enabled.result;
+check(c.presentation_id===pid&&c.case_id===first.case_id&&c.selected===choice,'Extra changed case/selection');
+check(c.extra_markers.join(',')==='Aux'&&c.marker_controls.find(s=>s.channel==='Aux').visible,'Extra not selected');
+for(const panel of c.previews)check(panel.filter(v=>v.channel==='Aux'&&v.color==='#22c55e'&&v.gain===2).length===1,'Extra missing/duplicated in a preview');
+check(seen.length===before+4&&seen[before].slots.some(s=>s.channel==='Red'),'Extra bypassed validation of a hidden required channel');
+check(engine.reviewCanvas(second.presentation_id,'no_call')===other&&engine.snapshot().review.issued[second.presentation_id].ready,'Extra invalidated future frame');
+check(JSON.stringify(engine.pending())===pending&&JSON.stringify(engine.snapshot().review.settings)===settings,'Extra changed scientific state');
+let serial=0;
+for(const extra_markers of [undefined,null,{},'Aux',['Aux','Aux'],['Red'],['Green'],['Nuclear'],['Unavailable'],[null],[1]]){
+ const before=JSON.stringify(engine.snapshot().review);
+ const bad=await engine.do('review.preview',{presentation_id:pid,extra_markers,choice:'no_call',show_shared:true},{operation:'bad-'+serial++});
+ check(!bad.ok&&JSON.stringify(engine.snapshot().review)===before,'Invalid optional channel mutated review');
+}
+const off=await engine.do('review.preview',{presentation_id:pid,extra_markers:[]},{operation:'off'});check(off.ok&&off.result.ready,'Extra off');
+check(off.result.previews.every(p=>p.every(s=>s.channel!=='Aux'))&&off.result.selected===choice,'Extra off changed choice or left channel visible');
+const reopened=await engine.do('review.previous',{}, {operation:'empty-history'});check(!reopened.ok,'Unexpected review judgment');
+output.textContent=JSON.stringify({ok:true});
+""")
+        self.assertTrue(result['ok'])
+
+    def test_optional_markers_enforce_slot_bound_and_can_be_disabled_to_recover(self):
+        index=json.loads(json.dumps(self.index))
+        for i in range(14):index['scenes']['A']['channels']['Aux'+str(i)]=index['scenes']['A']['channels']['Red']
+        data={'index':index,'records':self.sources,'settings':settings(),'base':self.out.as_uri()+'/'}
+        result=browsers.BrowserCoreTests().probe(data,r"""
+const index=INPUT.index,engine=DASV.createSession(index.context,{records:INPUT.records,scenes:index.scenes,columnRoot:INPUT.base});
+check((await engine.do('review.start',{settings:INPUT.settings},{operation:'start'})).ok,'start');
+const next=await engine.do('review.next',{capture:false},{operation:'next'}),c=next.result.cases[0];
+const extras=c.marker_controls.filter(s=>s.role==='extra').map(s=>s.channel),pending=JSON.stringify(engine.pending());
+const full=await engine.do('review.preview',{presentation_id:c.presentation_id,extra_markers:extras},{operation:'overflow'});
+check(full.ok&&!full.result.ready&&full.result.missing_evidence.includes('16 visible channel slots'),'Extra slots silently truncated / unbounded');
+const refused=await engine.do('review.submit',{decisions:[{presentation_id:c.presentation_id,choice:c.candidates[0]}]},{operation:'blocked-vote'});
+check(refused.result.receipts[0].status==='refused'&&JSON.stringify(engine.pending())===pending,'Blocked extra preview allowed judgment');
+const hidden=await engine.do('review.preview',{presentation_id:c.presentation_id,hidden_markers:['Red']},{operation:'make-room'});
+check(hidden.ok&&hidden.result.ready&&hidden.result.previews[0].length===15,'Hiding a candidate did not free visible-slot capacity');
+const recovered=await engine.do('review.preview',{presentation_id:c.presentation_id,extra_markers:[],hidden_markers:[]},{operation:'recover'});
+check(recovered.ok&&recovered.result.ready&&recovered.result.extra_markers.length===0,'Extra overflow was not reversible');
+output.textContent=JSON.stringify({ok:true});
+""")
+        self.assertTrue(result['ok'])
+
+    def test_optional_markers_restore_and_replay_cleanly(self):
+        self.index['scenes']['A']['channels']['Aux']=self.index['scenes']['A']['channels']['Red']
+        (self.out/'index.json').write_text(json.dumps(self.index))
+        self.start()
+        next_result=self.call([self.cmd('review.next',{'count':2,'capture':False},'batch')])
+        first,second=next_result['commands'][0]['result']['cases']
+        changed=self.call([self.cmd('review.preview',{'presentation_id':first['presentation_id'],'extra_markers':['Aux']},'extra')])
+        self.assertTrue(changed['ok'],changed)
+        again=self.call([self.cmd('review.next',{'count':2,'capture':False},'restored')])
+        self.assertEqual(again['commands'][0]['result']['cases'][0]['extra_markers'],['Aux'])
+        self.assertEqual(again['commands'][0]['result']['cases'][1]['extra_markers'],[])
+        checked=replay(self.root/'transcript.json',bundle=self.out,browser=browsers.BROWSER)
+        self.assertEqual(checked['status'],'CLEAN',checked)
 
     def test_hidden_markers_reject_invalid_values_without_any_presentation_mutation(self):
         data={'index':self.index,'records':self.sources,'settings':settings(),'base':self.out.as_uri()+'/'}
@@ -312,7 +385,7 @@ output.textContent=JSON.stringify({ok:true});
         self.assertTrue(result['commands'][0]['result']['ready'])
         result=self.call([self.cmd('review.preview',{'presentation_id':pid,'show_shared':True},'show-common')])
         shown=result['commands'][0]['result'];self.assertFalse(shown['ready']);self.assertIn('Shared',shown['missing_evidence'])
-        self.assertIn({'channel':'Shared','color':'#999999','gain':1,'visible':False},shown['marker_controls'])
+        self.assertIn({'channel':'Shared','color':'#999999','gain':1,'visible':False,'role':'candidate'},shown['marker_controls'])
         self.assertNotIn('Shared',json.dumps(shown['previews']))
         result=self.call([self.cmd('review.preview',{'presentation_id':pid,'show_shared':False},'common-off')])
         self.assertTrue(result['commands'][0]['result']['ready']);self.assertEqual(result['commands'][0]['result']['hidden_markers'],['Shared'])

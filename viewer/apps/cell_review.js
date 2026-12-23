@@ -35,7 +35,7 @@ function drawPreview(){
  const layers=current.base_layers||baseLayers,slots=current.marker_controls||[];
  V.markerControls.render($('channels'),slots,(channel,visible)=>changeMarker(id,channel,visible));
  if(layers.nuclear){const span=document.createElement('span');span.textContent=(current.nuclear_channel||config.nuclear_channel)+' x'+(config.styles?.[config.nuclear_channel]?.gain??1);span.style.color='#ffffff';$('channels').prepend(span);}
- const summary=document.createElement('span');summary.textContent='target outline: '+(layers.target?'white':'off')+' | neighbor outlines: '+(layers.neighbors?'on':'off')+' | nuclear: '+(layers.nuclear?'white':'off');$('channels').append(summary);markerControls();drawState();
+ const summary=document.createElement('span');summary.textContent='target outline: '+(layers.target?'white':'off')+' | neighbor outlines: '+(layers.neighbors?'on':'off')+' | nuclear: '+(layers.nuclear?'white':'off')+' | green: optional markers';$('channels').append(summary);markerControls();drawState();
 }
 function choose(side,record=true){
  if(busy||pendingAdvance||!current?.ready)return;const next=Math.max(0,Math.min(2,side));if(record&&next===selected)return;selected=next;drawPreview();
@@ -47,12 +47,17 @@ async function changeMarker(id,channel,visible){
  const slot=current?.marker_controls?.find(slot=>slot.channel===channel);
  if(id!==current?.presentation_id||!slot||typeof visible!=='boolean'){notice('Error: Unknown or stale marker control');drawPreview();return;}
  if(slot.visible===visible){drawPreview();return;}
- const hidden=new Set(current.hidden_markers||[]);if(visible)hidden.delete(channel);else hidden.add(channel);
+ let visibility;
+ if(slot.role==='extra'){
+  const extra=new Set(current.extra_markers||[]);if(visible)extra.add(channel);else extra.delete(channel);visibility={extra_markers:Array.from(extra)};
+ }else{
+  const hidden=new Set(current.hidden_markers||[]);if(visible)hidden.delete(channel);else hidden.add(channel);visibility={hidden_markers:Array.from(hidden)};
+ }
  const caseID=current.case_id;
  // Marker visibility is presentation-local: retain all prepared future observations.
  return run(async()=>{
   if(id!==current?.presentation_id)throw new Error('Marker preview no longer belongs to the active case');
-  const result=await command('review.preview',{presentation_id:id,hidden_markers:Array.from(hidden)});
+  const result=await command('review.preview',{presentation_id:id,...visibility});
   if(result.presentation_id!==id||result.case_id!==caseID)throw new Error('Marker preview changed the active case');
   current=result;previewCases=structuredClone([current,...prepared]);
   notice(current.ready?'Ready. Preview does not make a call.':'Blocked: '+current.missing_evidence+'. Retry or skip; no judgment was made.');
