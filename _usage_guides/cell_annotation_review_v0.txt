@@ -164,6 +164,12 @@ the source columns. Existing arbitrary output columns must never be adopted or
 overwritten. Resuming a task uses its normal saved task/session identity, not
 another setup step with colliding output names.
 
+An ambiguous REVIEWED cell gets the explicit reserved value no_call, so its
+identity and rejection remain recorded. Blank means not reviewed (or explicitly
+skipped), not an ambiguous biological call. A project may define a literal
+candidate such as "unlabelled" as confirmed panel-negative; never use that label
+as a substitute for no_call. The engine does not infer these scientific meanings.
+
 The reviewer sees two labels in seeded side order without source column names,
 vote counts or source revisions. Hover/arrow selection is not submission; Enter
 or explicit confirmation makes the decision. Neither writes reserved "no_call";
@@ -232,6 +238,81 @@ their captures, not snapshots/source revisions/errors revealing private setup.
 It is an output/tool contract, NOT filesystem isolation. Give a blinded worker
 only the wrapper tools/returned captures, never operator artifacts or arbitrary
 project read access. pilot --replay remains an operator verification command.
+
+Agent curation runbook
+---------------------
+Read this guide plus viewer_recipes_v0.txt for sessions and requested-image logs.
+The thresholding guide is not required for categorical review. The operator must
+supply the project's label definitions, source columns, presets and stopping rule.
+
+Operator preparation (private, before the blinded worker starts):
+- Use fresh review AND consensus output names, e.g. claude_validation_r1 and
+  claude_consensus_r1, reviewer claude_r1. Never reuse the human's output column
+  or include its manual decisions among the task's source inputs.
+- Resolve explicit task settings with resolve_settings(settings, index,
+  saved=None), then pass them to review.start and store.save. Copying existing
+  settings is fine after replacing outputs/reviewer and checking presets/seed.
+  Do not run cell_review setup just to launch a parallel agent task: it also
+  changes the human page's default settings and project config.
+- If the bundle predates required controls, refresh its runtime ONCE first:
+    python -m viewer.refresh --project P --bundle B --backup FRESH_BACKUP_DIR
+  Choose an unused backup folder outside B. This does not regenerate images.
+  Do not refresh midway through a managed session.
+- Pause other writers to the shared native store while this session runs.
+  Even changes to another column intentionally invalidate continuation.
+- Give the worker only --review-agent observations/captures and permitted
+  commands. Source-bearing setup/session files remain private. A prompt alone
+  is procedural blinding, not filesystem/tool isolation.
+
+Worker loop:
+1. Request up to eight cases. OPEN AND INSPECT the returned grid before making
+   decisions. A capture request being logged does not mean it was inspected.
+2. Use shared/extra channels when needed; presets are viewing aids, not hard
+   AND gates. A dim or absent exclusive marker alone cannot prove negativity.
+   review.preview changes the image but returns no capture. To inspect it,
+   send review.preview followed by review.next {"count": SAME_BATCH_SIZE} in
+   the same request. Issued cases stay put; inspect that new grid before submit.
+   extra_markers is the complete desired list of green optional channels;
+   show_shared controls shared markers separately. Never submit in the same
+   request that first produces the evidence you need to judge.
+3. Submit only exact candidates or no_call. Use no_call for ready images with
+   ambiguous/conflicting biological evidence or neither supportable candidate.
+   Missing/broken required evidence is an operational failure: report it rather
+   than bypassing readiness checks or recording a biological judgment.
+4. Include store.save after EACH submitted batch. Check overall success AND
+   each accepted/refused receipt. Do not continue through a failed save. A
+   command-level note may briefly record reasons by presentation ID; per-case
+   decision objects accept only the documented fields, not a reason field.
+5. For a 200-cell first pass, count unique saved decisions INCLUDING no_call,
+   not just accepted class labels. Retries/refused receipts do not add cells.
+   Stop at 200 or queue exhaustion, not when 200 confident labels accumulate.
+
+Operator mail checkpoint (roughly every 50 reviewed cells and on stopping):
+    python -m viewer.mail --project P --bundle B --column claude_validation_r1
+With eight-case batches, checkpoints at 56/104/152/200 are fine. Check ok AND
+the errors list; an exported CSV alone does not certify a healthy source store.
+Mail is a numbered full-column snapshot, preserving original cell indexes,
+blanks and no_call. Native saves, not mail frequency, provide batch durability.
+Do not mail consensus as reviewed truth or merge agent and human outputs here.
+The CLI mails to the configured mailbox; DAS import remains a separate step.
+
+Example BCC task policy (operator-specified, NOT universal built-in defaults):
+- unlabelled: confidently negative across the specified lineage panel.
+- IMMUNE_OTHER: convincing target-cell CD45 expression, negative for the other
+  specified lineage markers; not a bin for conflicting CD3/CD20 or uncertainty.
+- no_call: reviewed but ambiguous; preserve this explicit rejection.
+- Judge target-cell expression, not brightness alone. Neighbor bleed,
+  background, spillover and registration/segmentation artifacts do not count.
+  Require roughly 90% subjective certainty for a named/negative call; this is
+  a review instruction, not a calibrated probability or computed confidence.
+- Inspect relevant exclusions before residual/negative calls. For this panel
+  they include CD45, PANCK, SMA, CD3, CD20, CD66B, CD68, CD163, CD11C, CCR2 and
+  HLAII. Verify prepared channels first; nuclear DSDNA is a separate base layer.
+  A narrow negative preset does not by itself display all these exclusions.
+- Historical source/consensus "unlabelled" values are NOT thereby confirmed
+  negative. The new rule applies to this reviewer's explicit decisions only.
+The queue is seeded/shuffled, not class-balanced. Report per-class yield and
+no_call counts without claiming the partial review is a representative benchmark.
 
 Human flow
 After setup, use Main's "Cell annotation review (loaded dataset)" button or

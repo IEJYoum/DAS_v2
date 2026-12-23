@@ -37,6 +37,9 @@ targeted inspection/editing, not as an alternate generation workflow. Browser
 folder permission is a human grant; Python commands use the configured store.
 Blinded cell-by-cell curation is prepared by home.viewer_cell_review; see
 cell_annotation_review_v0.txt for presets, seeded tasks and the worker boundary.
+Its "Agent curation runbook" covers separate agent outputs, visual inspection,
+explicit no_call rejections, per-batch saves and periodic mailbox snapshots.
+Do not confuse an ambiguous reviewed cell (no_call) with an untouched blank.
 
 Automatic agent sessions
 ------------------------
