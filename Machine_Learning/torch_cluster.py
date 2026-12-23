@@ -53,6 +53,25 @@ def _row_initialized_centroids(data: torch.Tensor, n_clusters: int, *, seed: Opt
     return data[order[:n_clusters], :].clone()
 
 
+def _kmeans_plus_plus(data: torch.Tensor, n_clusters: int, *, seed: Optional[int] = None) -> torch.Tensor:
+    if not 0 < n_clusters <= data.shape[0]:
+        raise ValueError("n_clusters must be positive and cannot exceed row count.")
+    generator = None if seed is None else torch.Generator().manual_seed(int(seed))
+    first = int(torch.randint(data.shape[0], (1,), generator=generator).item())
+    chosen = [first]
+    closest = ((data - data[first]) ** 2).sum(dim=1)
+    while len(chosen) < n_clusters:
+        weights = closest.clone()
+        weights[chosen] = 0
+        if float(weights.sum()) == 0:
+            weights.fill_(1)
+            weights[chosen] = 0
+        index = int(torch.multinomial(weights, 1, generator=generator).item())
+        chosen.append(index)
+        closest = torch.minimum(closest, ((data - data[index]) ** 2).sum(dim=1))
+    return data[chosen].clone()
+
+
 def _coerce_centroids(centroids: torch.Tensor, n_features: int) -> torch.Tensor:
     if centroids.dim() == 3:
         centroids = centroids.reshape(centroids.shape[-2], centroids.shape[-1])
@@ -111,18 +130,34 @@ def cluster_dataframe(
     max_iter: int = 1000,
     learning_rate: float = DEFAULT_LR,
     seed: Optional[int] = 0,
+    normalize: bool = True,
+    init: str = "k-means++",
+    n_init: int = 10,
 ) -> Tuple[pd.Series, pd.DataFrame, Dict[str, object]]:
+    if n_init < 1 or int(n_init) != n_init:
+        raise ValueError("n_init must be a positive integer.")
+    if init not in {"random", "k-means++"}:
+        raise ValueError("init must be 'random' or 'k-means++'.")
     work = _numeric_cluster_frame(df)
-    scaled = _standardize_frame(work)
-    if centroids is None:
-        data = torch.tensor(scaled.values).type(torch.float32)
-        centroids = _row_initialized_centroids(data, n_clusters, seed=seed).reshape(1, int(n_clusters), work.shape[1])
-    centroids, labels_tensor, _distances = solve_centroids(
-        scaled,
-        centroids,
-        max_iter=max_iter,
-        learning_rate=learning_rate,
-    )
+    scaled = _standardize_frame(work) if normalize else work
+    data = torch.tensor(scaled.values, dtype=torch.float32)
+    if not bool(torch.isfinite(data).all()):
+        raise ValueError("Torch clustering requires finite feature values.")
+    initializer = _kmeans_plus_plus if init == "k-means++" else _row_initialized_centroids
+    supplied = centroids
+    inertias = []
+    best = None
+    for start in range(1 if supplied is not None else int(n_init)):
+        start_seed = None if seed is None else int(seed) + start
+        centers = supplied if supplied is not None else initializer(data, n_clusters, seed=start_seed)
+        centers, trial_labels, distances = solve_centroids(
+            scaled, centers, max_iter=max_iter, learning_rate=learning_rate,
+        )
+        inertia = float(distances.min(dim=1).values.sum().item())
+        inertias.append(inertia)
+        if best is None or inertia < best[0]:
+            best = (inertia, trial_labels, start)
+    inertia, labels_tensor, best_start = best
     labels = pd.Series(labels_tensor.detach().numpy().astype(int), index=work.index, name="torch_cluster")
     centroid_rows = []
     for cluster_i in range(int(n_clusters)):
@@ -141,11 +176,50 @@ def cluster_dataframe(
         "max_iter": int(max_iter),
         "learning_rate": float(learning_rate),
         "convergence_tolerance": float(max(float(learning_rate), 0.0)),
-        "scaled_input": True,
+        "scaled_input": bool(normalize),
+        "init": "provided" if supplied is not None else init,
+        "n_init": len(inertias),
+        "seed": seed,
+        "inertia": inertia,
+        "start_inertias": inertias,
+        "best_start": best_start,
         "cluster_counts": cluster_counts,
         "empty_cluster_count": int(int(n_clusters) - len(cluster_counts)),
     }
     return labels, cent_df, meta
+
+
+def assign_nearest_centroid(
+    reference: pd.DataFrame,
+    labels: pd.Series,
+    targets: pd.DataFrame,
+    *,
+    normalize: bool = True,
+) -> pd.Series:
+    """Fit fixed class means on labeled cells; assign targets without moving those means."""
+    if reference.empty or reference.shape[1] == 0:
+        raise ValueError("No labeled reference cells/features in this repeat group.")
+    if not reference.index.equals(labels.index) or not reference.columns.equals(targets.columns):
+        raise ValueError("Reference labels and target features must align with reference cells/features.")
+    if labels.isna().any():
+        raise ValueError("Reference labels must not be missing.")
+    reference, targets = reference.astype(float), targets.astype(float)
+    if not bool(torch.isfinite(torch.tensor(reference.values)).all()):
+        raise ValueError("Nearest-centroid assignment requires finite feature values.")
+    if normalize:
+        means = reference.mean()
+        stds = reference.std().replace(0, 1).fillna(1)
+        reference, targets = (reference - means) / stds, (targets - means) / stds
+    centers = reference.groupby(labels, sort=False, observed=True).mean()
+    data = torch.tensor(targets.values, dtype=torch.float64)
+    cents = torch.tensor(centers.values, dtype=torch.float64)
+    if not bool(torch.isfinite(cents).all()) or not bool(torch.isfinite(data).all()):
+        raise ValueError("Nearest-centroid assignment requires finite feature values.")
+    # Bound the distance matrix, including when a large population needs assignment.
+    assignments = [torch.cdist(batch, cents, compute_mode="donot_use_mm_for_euclid_dist").argmin(dim=1)
+                   for batch in data.split(65536)]
+    indices = torch.cat(assignments).numpy() if assignments else []
+    return pd.Series(centers.index.take(indices), index=targets.index, name=labels.name)
 
 
 def aggregate_rows_by_cluster(df: pd.DataFrame, labels: pd.Series) -> pd.DataFrame:
@@ -175,6 +249,11 @@ def summary_lines(meta: Dict[str, object]) -> list:
         "max_iter: " + str(meta.get("max_iter", "")),
         "convergence_tolerance: " + str(meta.get("convergence_tolerance", "")),
         "scaled_input: " + str(meta.get("scaled_input", "")),
+        "init: " + str(meta.get("init", "")),
+        "n_init: " + str(meta.get("n_init", "")),
+        "seed: " + str(meta.get("seed", "")),
+        "inertia: " + str(meta.get("inertia", "")),
+        "best_start: " + str(meta.get("best_start", "")),
         "cluster_counts: " + str(meta.get("cluster_counts", "")),
         "empty_cluster_count: " + str(meta.get("empty_cluster_count", "")),
         "labels_path: " + str(meta.get("labels_path", "")),
@@ -192,6 +271,9 @@ def parse_args(argv: Optional[Sequence[str]] = None):
     parser.add_argument("--max-iter", type=int, default=1000)
     parser.add_argument("--learning-rate", type=float, default=DEFAULT_LR)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--normalize", choices=["y", "n"], default="y")
+    parser.add_argument("--init", choices=["random", "k-means++"], default="k-means++")
+    parser.add_argument("--n-init", type=int, default=10)
     parser.add_argument("--output-stem", default="torch_cluster")
     parser.add_argument("--aggregate-row-clusters", action="store_true")
     return parser.parse_args(argv)
@@ -208,6 +290,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         max_iter=args.max_iter,
         learning_rate=args.learning_rate,
         seed=args.seed,
+        normalize=args.normalize == "y",
+        init=args.init,
+        n_init=args.n_init,
     )
     stem = str(args.output_stem).strip() or "torch_cluster"
     labels_path = root / (stem + "_labels.csv")

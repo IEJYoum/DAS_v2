@@ -62,7 +62,7 @@ class ClusteringPortTests(unittest.TestCase):
                        for suffix in ("df", "obs", "dfxy")]
         namespace = {"np": np, "pd": pd, "ZSC": zscore, "Path": Path, "os": os,
                      "KMeans": KMeans, "GMM": BayesianGaussianMixture, "ml_tc": torch_cluster,
-                     "recipe": recipe, "print": Mock(), "LOG": [], "CLUSTER_PREFIX": "test_markers",
+                     "recipe": recipe, "io": io, "print": Mock(), "LOG": [], "CLUSTER_PREFIX": "test_markers",
                      "CATN": "slide_scene", "cm": SimpleNamespace(
                          onlyPrimaries=lambda df, obs, xy: (df[["marker_A"]].copy(), obs, xy))}
         current = ROOT / "analysis" / "IFprocessing7.py"
@@ -97,23 +97,29 @@ class ClusteringPortTests(unittest.TestCase):
                         self.assertIn("__slide_scene", name)
                         self.assertTrue(actual[1][name].str.startswith("scene_A_cl.").all())
 
-    def test_torch_engine_matches_frozen_labels_and_summary(self):
+    def test_torch_engine_obeys_requested_scale_and_preserves_summary_output(self):
         state = torch.get_rng_state()
         self.addCleanup(torch.set_rng_state, state)
         for normalize, output in (("n", ""), ("y", "custom_clusters")):
             with self.subTest(normalize=normalize, output=output):
-                expected, _ = self.old["torchCluster"](
-                    deepcopy(self.frames), ["old", 2, 8, 1e-4, output, normalize], "scene_A")
-                summary = next(self.root.glob("*.summary.txt"))
-                text = summary.read_text()
-                summary.unlink()
-                with recipe.step("ifp.torch_cluster") as step:
+                expected, _, meta = torch_cluster.cluster_dataframe(
+                    self.frames[0], n_clusters=2, max_iter=8, learning_rate=1e-4,
+                    normalize=normalize == "y", n_init=3, init="k-means++")
+                with patch.object(torch_cluster, "cluster_dataframe", wraps=torch_cluster.cluster_dataframe) as engine, \
+                     recipe.step("ifp.torch_cluster") as step:
                     actual, _ = self.new["torchCluster"](
                         deepcopy(self.frames), cat="scene_A", n_clusters=2, max_iter=8,
-                        tolerance=1e-4, output_column=output, normalize=normalize)
-                self.assert_frames_equal(actual, expected)
+                        tolerance=1e-4, output_column=output, normalize=normalize, n_init=3)
+                summary = next(self.root.glob("*.summary.txt"))
+                pd.testing.assert_frame_equal(engine.call_args.args[0], self.frames[0])
+                self.assertEqual(engine.call_args.kwargs["normalize"], normalize == "y")
+                name = self.new["_scoped_cluster_output_name"](output or "TorchCluster_2", "scene_A")
+                self.assertEqual(actual[1][name].tolist(), ["scene_A_cl." + str(i) for i in expected])
+                pd.testing.assert_frame_equal(actual[0], self.frames[0])
+                pd.testing.assert_frame_equal(actual[2], self.frames[2])
                 self.assertEqual(step.outputs, [str(summary)])
-                self.assertEqual(summary.read_text(), text)
+                self.assertIn("scaled_input: " + str(normalize == "y"), summary.read_text())
+                self.assertIn("n_init: 3", summary.read_text())
                 summary.unlink()
 
     def test_optional_leiden_boundary_receives_identical_frames_and_search_steps(self):
@@ -148,8 +154,9 @@ class ClusteringPortTests(unittest.TestCase):
              {"resolution": 0.5, "primary_only": "y", "normalize": "n"}),
             ("ifp.autoleiden", "autoleiden", ["3", "0.5", "y"], ["n"],
              {"target_clusters": 3, "start_resolution": 0.5, "primary_only": "n", "normalize": "y"}),
-            ("ifp.torch_cluster", "torchCluster", ["2", "8", "0.0001", "n"], [""],
-             {"n_clusters": 2, "max_iter": 8, "tolerance": 1e-4, "output_column": "", "normalize": "n"}),
+            ("ifp.torch_cluster", "torchCluster", ["2", "8", "0.0001", "n", ""], [""],
+             {"n_clusters": 2, "max_iter": 8, "tolerance": 1e-4, "output_column": "", "normalize": "n",
+              "n_init": 10, "init": "k-means++"}),
         ]
         io.init_terminal()
         before = deepcopy(self.frames)

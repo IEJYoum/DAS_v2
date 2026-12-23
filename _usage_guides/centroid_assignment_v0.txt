@@ -1,0 +1,51 @@
+NEAREST EUCLIDEAN CLASS ASSIGNMENT
+
+Analysis -> clustering -> assign class to nearest ED
+
+Use the usual analysis repeat selection (all cells, per patient, per slide, etc.).
+Each repeat group supplies its own labeled references and target cells.
+Select an existing class column (e.g. CNN labels), then the values to replace
+(e.g. unlabeled; blank ends the list after category-number selections).
+All other nonblank, nonmissing values define reference classes.
+
+If clustering already selected marker columns, the function asks whether to
+reuse them. No opens the normal multi-column picker against all features in
+this group. Recipe answers store the actual marker names, not transient indices.
+
+Z-score is user-directed. Yes fits mean/SD on labeled references and applies
+that same transformation to references and targets. No uses the supplied scale.
+Each reference class is represented by its mean feature vector. Targets take
+the nearest mean without moving the means or changing any known class label.
+There is no rejection threshold. An exact distance tie takes the first class
+encountered in the reference rows.
+
+The result is a new annotation column. Blank output name defaults to
+<reference column>__nearest_ED, with the usual clustering prefix/repeat suffix.
+Original measurements and source class labels are preserved. Existing output
+columns are refused. A group with no targets just copies the original labels;
+a group with targets but no labeled references fails explicitly.
+
+Recipe child inside ifp.clustering:
+{"do":"ifp.assign_nearest_ed","with":{"reference_column":"CNN",
+ "target_values":["unlabeled"],"markers":["CD3","CD20"],
+ "normalize":"y","output_column":"CNN_completed"}}
+
+TORCH K-MEANS
+
+Torch centroid clustering now uses k-means++ and 10 independent starts by
+default; lowest total squared Euclidean distance wins. The UI asks for the
+number of starts (Enter = 10). Z-score yes/no is honored once in the engine.
+These are standard Lloyd k-means operations implemented in-house with PyTorch,
+not a new clustering algorithm. Different initialization/scaling can change
+labels relative to previous runs.
+
+Recipe options: n_init (default 10), init ("k-means++" or "random").
+Seed 0 is fixed for the DAS call; subsequent starts use consecutive seeds.
+For random single-start initialization use init="random", n_init=1.
+The existing tolerance argument is a centroid-shift tolerance, not a gradient
+learning rate. Summaries record normalization, initialization, starts, seed,
+winning squared-distance sum and winning start (zero-based).
+
+Standalone Machine_Learning/torch_cluster.py accepts --normalize y|n,
+--init k-means++|random and --n-init N. Existing supplied-centroid calls run once;
+their centroids must already use the chosen feature scaling.

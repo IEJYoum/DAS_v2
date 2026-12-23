@@ -144,7 +144,7 @@ class ClusterMajorityTests(unittest.TestCase):
                  "_prompt_normalize_before_clustering"}
         self.ns.update(np=np, ZSC=zscore, recipe_actions=actions, ifprog=progress,
                        KMeans=lambda **kwargs: Engine("kmeans"), GMM=lambda **kwargs: Engine("gmm"),
-                       CLUSTER_PREFIX="", CATN="", PROGRESS_ENABLED=False,
+                       CLUSTER_PREFIX="", CLUSTER_FULL_DF=None, CATN="", PROGRESS_ENABLED=False,
                        _load_scanpy_stack=lambda action: (SimpleNamespace(pp=SimpleNamespace(neighbors=Mock()),
                            tl=SimpleNamespace(leiden=leiden)), SimpleNamespace(AnnData=AnnData)),
                        ifv=SimpleNamespace(_repeat_value_matches=lambda group, keys: True))

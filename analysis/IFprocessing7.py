@@ -61,6 +61,7 @@ from shared_utils import (
 from das_config import load_pixel_size_um
 import recipe_v0 as recipe
 import recipe_actions_v0 as recipe_actions
+import io_adapter as io
 from embedding_utils import load_scanpy_stack
 _IF_ANALYSIS_DIR = Path(__file__).resolve().parents[1]
 if str(_IF_ANALYSIS_DIR) not in sys.path:
@@ -76,6 +77,7 @@ CATN = ''
 PXSIZE = load_pixel_size_um()
 PROGRESS_ENABLED = False
 CLUSTER_PREFIX = ''
+CLUSTER_FULL_DF = None
 
 MANUALtHRESHOLDS = {
     'CD31':0,
@@ -407,7 +409,7 @@ def scaling(dfs, cat=""):
 
 def clustering(dfs, cat="", subset=None):
     """Select a temporary feature subset, then collect/replay clustering children."""
-    global CLUSTER_PREFIX
+    global CLUSTER_PREFIX, CLUSTER_FULL_DF
     df, obs, dfxy = dfs
     subset = recipe.ask("subset", subset, lambda: _prompt_cluster_feature_subset(df))
     if subset is None:
@@ -416,12 +418,13 @@ def clustering(dfs, cat="", subset=None):
     if selected is None:
         raise ValueError("Clustering selection matched no marker columns")
     cdf, prefix = selected
-    old_prefix = CLUSTER_PREFIX
+    old_prefix, old_df = CLUSTER_PREFIX, CLUSTER_FULL_DF
     CLUSTER_PREFIX = prefix
+    CLUSTER_FULL_DF = df
     try:
         out, rows = menu([cdf, obs, dfxy], "ifp.clustering", recipe.child_rows(), cat)
     finally:
-        CLUSTER_PREFIX = old_prefix
+        CLUSTER_PREFIX, CLUSTER_FULL_DF = old_prefix, old_df
     return [df, out[1] if len(out) else obs, dfxy], rows
 
 
@@ -2361,24 +2364,30 @@ def _zscore_for_clustering(df,raw_normalize_flag):
 
 
 def torchCluster(dfs, cat="", n_clusters=None, max_iter=None, tolerance=None,
-                 output_column=None, normalize=None):
+                 output_column=None, normalize=None, n_init=None, init=None):
     n_clusters = recipe.ask("n_clusters", n_clusters, lambda: int(input("n clusters:")))
     max_iter = recipe.ask("max_iter", max_iter, lambda: int(input("number of iterations:")))
     tolerance = recipe.ask("tolerance", tolerance,
                            lambda: float(input("convergence tolerance (blank not allowed, 1e-4 is a reasonable start):")))
     output_column = recipe.ask("output_column", output_column, "output name (blank for TorchCluster_<n>): ")
     normalize = recipe.ask("normalize", normalize, _prompt_normalize_before_clustering)
+    # Older headless recipes have neither of these optional answers.
+    n_init = recipe.ask("n_init", 10 if n_init is None and io.is_headless() else n_init,
+                        lambda: int(logInput("number of starts [10]: ", default="10") or 10))
+    init = recipe.ask("init", "k-means++" if init is None else init)
     if recipe.collecting():
         return [], []
     df, obs, dfxy = dfs
     ncl, nit, lra = int(n_clusters), int(max_iter), float(tolerance)
     output_col = str(output_column).strip()
-    cdf = _zscore_for_clustering(df, normalize)
     labels,centroids,meta = ml_tc.cluster_dataframe(
-        cdf,
+        df,
         n_clusters=ncl,
         max_iter=nit,
         learning_rate=lra,
+        normalize=_normalize_flag_true(normalize),
+        n_init=int(n_init),
+        init=init,
     )
     if output_col == "":
         output_col = "TorchCluster_"+str(ncl)
@@ -2397,6 +2406,53 @@ def torchCluster(dfs, cat="", n_clusters=None, max_iter=None, tolerance=None,
     print("cluster counts:", meta.get("cluster_counts"))
     print("Torch clustering summary saved:", str(summary_path))
     return([df,obs,dfxy],[])
+
+
+def _prompt_assignment_markers(df):
+    full = CLUSTER_FULL_DF if CLUSTER_FULL_DF is not None else df
+    if not full.columns.equals(df.columns):
+        print("Current clustering markers:", list(df.columns))
+        if not _normalize_flag_true(logInput("reuse clustering marker subset? (y/n) [y]: ", default="y")):
+            return ifv.getCats(full, title="markers for nearest ED assignment")
+    return list(df.columns)
+
+
+def assignClassNearestED(dfs, cat="", reference_column=None, target_values=None,
+                         markers=None, normalize=None, output_column=None):
+    """Assign selected annotation values to fixed class centroids within this repeat group."""
+    df, obs, dfxy = dfs
+    reference_column = recipe.ask("reference_column", reference_column,
+                                  lambda: _prompt_recipe_column(obs, "known class column: "))
+    recipe.resolve_columns(obs, [reference_column])
+    target_values = recipe.ask("target_values", target_values, lambda: _prompt_recipe_values(
+        obs[reference_column], "value to assign (blank when done): "))
+    markers = recipe.ask("markers", markers, lambda: _prompt_assignment_markers(df))
+    normalize = recipe.ask("normalize", normalize, _prompt_normalize_before_clustering)
+    output_column = recipe.ask("output_column", output_column,
+                              "new output column (blank for <class column>__nearest_ED): ")
+    if recipe.collecting():
+        return [], []
+    if not target_values or not markers:
+        raise ValueError("Choose at least one target value and one marker.")
+    full = CLUSTER_FULL_DF if CLUSTER_FULL_DF is not None else df
+    recipe.resolve_columns(full, markers)
+    features = full.loc[df.index, markers]
+    cn = _scoped_cluster_output_name(str(output_column).strip() or str(reference_column) + "__nearest_ED", cat)
+    if cn in obs.columns:
+        raise ValueError("Output column already exists: " + cn)
+    labels = obs[reference_column]
+    target = labels.astype(str).isin([str(value) for value in target_values])
+    reference = ~target & labels.notna() & labels.astype(str).str.strip().ne("")
+    assigned = labels.astype(object).copy()
+    if target.any():
+        predicted = ml_tc.assign_nearest_centroid(features.loc[reference], labels.loc[reference],
+                                                 features.loc[target], normalize=_normalize_flag_true(normalize))
+        assigned.loc[target] = predicted
+    result = obs.copy()
+    result[cn] = assigned
+    print("Nearest ED assignment:", cat or "all data", "| references:", int(reference.sum()),
+          "| assigned:", int(target.sum()), "| markers:", list(markers), "| output:", cn)
+    return [df, result, dfxy], []
 
 
 def _collect_multi_int(prompt):
