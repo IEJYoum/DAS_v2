@@ -82,6 +82,14 @@ the original operation successful. Verify with:
 For a managed transcript, this writes its replay report into results/ and
 updates the index/notes. It does not modify annotations, mail or threshold CSVs.
 Ordinary execution does NOT rerun the whole history automatically on each call.
+Pilot results and stdout include timings (seconds): store read, snapshot restore,
+Python materialization, browser, publication, captures, snapshot/transcript writes.
+Browser time includes engine setup/commands/export as nested work, not additional
+time to add to it. wall_seconds in stdout includes managed-session evidence work
+and CLI/config handling, but excludes interpreter/import startup and stdout
+printing; execute_seconds measures the pilot execution only.
+These are observations, not a guaranteed throughput improvement. Each invocation
+still starts a fresh browser; persistent execution is a separate follow-up.
 notes.md contains generated counts/capture links; human text outside its
 DASV GENERATED markers is preserved on continuation.
 

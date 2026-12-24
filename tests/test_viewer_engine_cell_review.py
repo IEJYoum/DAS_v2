@@ -132,6 +132,92 @@ class CellReviewTests(unittest.TestCase):
         self.assertEqual(hidden['snapshot']['review']['issued'][case['presentation_id']]['hidden_markers'],[])
         result=self.call([self.cmd('review.next',{},'changed-mask')]);self.assertFalse(result['ok']);self.assertIn('mapping changed',result['commands'][0]['error'])
 
+    def test_worker_end_to_end_local_grid_and_durable_save_receipt(self):
+        self.start();request=self.root/'worker.json';local=self.root/'local';out=self.root/'worker-result.json'
+        def worker(commands):
+            request.write_text(json.dumps({'contract':'dasv.pilot','version':1,'commands':commands}))
+            output=io.StringIO()
+            with patch('sys.stdout',output):
+                code=main(['--bundle',str(self.out),'--store',str(self.store),'--session',str(self.root/'session.json'),
+                    '--transcript',str(self.root/'transcript.json'),'--request',str(request),'--out',str(out),
+                    '--review-agent','--local-capture-dir',str(local)])
+            self.assertEqual(code,0,output.getvalue());self.assertNotIn('Source',output.getvalue())
+            return json.loads(output.getvalue())
+        public=worker([self.cmd('review.next',{'count':2},'worker-next')])
+        cases=public['commands'][0]['result']['cases'];self.assertEqual(len(cases),2)
+        image=Path(public['captures']['worker-next']);self.assertEqual(image.parent,local);self.assertTrue(image.is_file())
+        self.assertNotIn('path',public['commands'][0]['result'])
+        private=json.loads(out.read_text());self.assertEqual(image.read_bytes(),Path(private['captures']['worker-next']).read_bytes())
+        public=worker([self.cmd('review.submit',{'decisions':[{'presentation_id':c['presentation_id'],'choice':'no_call'} for c in cases]},'worker-submit'),
+                       self.cmd('store.save',{},'worker-save'),self.cmd('review.next',{'count':2},'worker-following')])
+        self.assertEqual([c['name'] for c in public['commands']],['review.submit','store.save','review.next'])
+        self.assertEqual(public['commands'][1]['result'],{'status':'written','requested':3,'written':3,'failed':0})
+        self.assertEqual(public['commands'][2]['result']['cases'],[])
+        self.assertGreaterEqual(public['timings']['store_read_seconds'],0)
+        checked=replay(self.root/'transcript.json',bundle=self.out,browser=browsers.BROWSER)
+        self.assertEqual(checked['status'],'CLEAN',checked)
+
+    def test_appearance_profile_first_capture_resume_and_replay(self):
+        for marker in ('Extra','Shared'):
+            self.index['scenes']['A']['channels'][marker]=self.index['scenes']['A']['channels']['Red']
+        (self.out/'index.json').write_text(json.dumps(self.index))
+        s=settings();s['presets'][0]['markers']=['Shared','Red'];s['presets'][1]['markers']=['Shared','Green']
+        self.start(s)
+        profile={'base_layers':{'nuclear':False,'target':True,'neighbors':False},'show_shared':True,
+                 'extra_markers':['Nuclear','Shared','Red','Green','Extra']}
+        first=self.call([self.cmd('review.next',{'count':1,'appearance':profile},'profile')])
+        self.assertTrue(first['ok'],first);case=first['commands'][0]['result']['cases'][0]
+        self.assertTrue(case['ready'],case);self.assertEqual(case['extra_markers'],['Extra'])
+        self.assertTrue(case['show_shared']);self.assertEqual(case['base_layers'],profile['base_layers'])
+        self.assertIn('profile',first['captures'])
+        decision=self.call([self.cmd('review.submit',{'decisions':[{'presentation_id':case['presentation_id'],'choice':'no_call'}]},'choose'),self.cmd('store.save',{},'save')])
+        self.assertTrue(decision['ok'],decision)
+        following=self.call([self.cmd('review.next',{'count':1},'following')])
+        second=following['commands'][0]['result']['cases'][0]
+        self.assertTrue(second['ready'],second);self.assertNotEqual(second['presentation_id'],case['presentation_id'])
+        self.assertEqual(second['extra_markers'],['Extra']);self.assertEqual(second['base_layers'],profile['base_layers'])
+        preview=self.call([self.cmd('review.preview',{'presentation_id':second['presentation_id'],'extra_markers':[]},'isolate'),self.cmd('review.next',{'count':1},'recapture')])
+        self.assertEqual(preview['commands'][1]['result']['cases'][0]['extra_markers'],[])
+        checked=replay(self.root/'transcript.json',bundle=self.out,browser=browsers.BROWSER)
+        self.assertEqual(checked['status'],'CLEAN',checked)
+
+    def test_appearance_validation_is_atomic_and_missing_requested_scene_channel_blocks(self):
+        index=json.loads(json.dumps(self.index));index['scenes']['A']['channels']['Extra']=index['scenes']['A']['channels']['Red']
+        index['context']['scenes']['Other']=['Other_1']
+        index['scenes']['Other']={**index['scenes']['A'],'labels':[1],'channels':{'AbsentHere':index['scenes']['A']['channels']['Red']}}
+        data={'index':index,'records':self.sources,'settings':settings(),'base':self.out.as_uri()+'/'}
+        result=browsers.BrowserCoreTests().probe(data,r"""
+const index=INPUT.index,engine=DASV.createSession(index.context,{records:INPUT.records,scenes:index.scenes,columnRoot:INPUT.base});
+check((await engine.do('review.start',{settings:INPUT.settings},{operation:'start'})).ok,'start');
+const profile={base_layers:{nuclear:false,target:true,neighbors:false},show_shared:true,extra_markers:['Extra']};
+let serial=0;
+for(const bad of [{...profile,extra_markers:['Extra','Extra']},{...profile,extra_markers:['typo']},
+ {...profile,extra_markers:null},{...profile,show_shared:'true'},{...profile,base_layers:{nuclear:false}},
+ {...profile,unknown:1}]){
+ const result=await engine.do('review.next',{count:1,appearance:bad},{operation:'bad-'+serial++});
+ check(!result.ok,'Invalid appearance accepted');const t=engine.snapshot().review;
+ check(t.cursor===0&&!Object.keys(t.issued).length&&!t.appearance&&t.base_layers.nuclear,'Invalid appearance mutated task');
+}
+const mixed=await engine.do('review.next',{appearance:profile,show_shared:true},{operation:'mixed'});check(!mixed.ok,'Conflicting toggles accepted');
+const dry=await engine.do('review.next',{appearance:profile},{operation:'dry',dryRun:true});check(dry.ok&&!engine.snapshot().review.appearance,'Dry run changed appearance');
+const blocked=await engine.do('review.next',{count:1,capture:false,appearance:{...profile,extra_markers:['AbsentHere']}},{operation:'blocked'});
+check(blocked.ok,'Missing scene channel must be a visible blocked case');const c=blocked.result.cases[0];
+check(!c.ready&&c.missing_evidence.includes('AbsentHere')&&JSON.stringify(c.actions)==='["skip"]','Missing requested evidence silently dropped');
+const refused=await engine.do('review.submit',{decisions:[{presentation_id:c.presentation_id,choice:'no_call'}]},{operation:'refused'});
+check(refused.result.receipts[0].status==='refused','Blocked evidence allowed judgment');
+const recovered=await engine.do('review.next',{count:1,capture:false,appearance:profile},{operation:'recover'});
+check(recovered.result.cases[0].ready&&recovered.result.cases[0].presentation_id===c.presentation_id,'Profile recovery lost presentation');
+await engine.do('review.next',{count:1},{operation:'profile-shot'});
+const manual=DASV.createSession(index.context,{records:INPUT.records,scenes:index.scenes,columnRoot:INPUT.base});
+await manual.do('review.start',{settings:INPUT.settings},{operation:'start'});
+const issued=await manual.do('review.next',{count:1,capture:false,base_layers:profile.base_layers,show_shared:true},{operation:'manual-next'});
+await manual.do('review.preview',{presentation_id:issued.result.cases[0].presentation_id,extra_markers:['Extra']},{operation:'manual-preview'});
+await manual.do('review.next',{count:1},{operation:'manual-shot'});
+check(engine.captures()['profile-shot']===manual.captures()['manual-shot'],'Profile pixels differ from existing preview path');
+output.textContent=JSON.stringify({ok:true});
+""")
+        self.assertTrue(result['ok'])
+
     def test_gain_only_styles_and_nuclear_exclusion_are_enforced_by_engine(self):
         for label,mutate,expected in [
             ('color',lambda s:s['styles'].update(Red={'gain':1,'color':'#ffffff'}),'channel style'),

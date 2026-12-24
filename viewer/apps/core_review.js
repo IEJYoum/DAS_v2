@@ -21,7 +21,7 @@
         fingerprint: replay.fingerprint, recorded_fingerprint: replay.header.fingerprint, entries: results});
       return;
     }
-    const publications = [];
+    const started = performance.now(), publications = [];
     const engine = DASV.createSession(request.context, {
       records: request.records || [], snapshot: request.snapshot || null, errors: request.errors || [],
       columns:request.columns || [], columnRoot:request.column_root || document.baseURI,
@@ -31,6 +31,7 @@
         return {status: 'publication_requested', ids: records.map(r => r.id)};
       }
     });
+    const initialized = performance.now();
     window.DASV_SESSION = engine;
     const commands = [];
     for (const command of request.commands) {
@@ -41,8 +42,11 @@
       if (!result.ok) break;
     }
     await engine.ready();
+    const executed = performance.now();
     const result = {ok: commands.every(c => c.ok), commands, publications,captures:engine.captures(),
       snapshot: engine.snapshot(), read: engine.read(), inspect: engine.inspect(), transcript: await engine.transcript()};
+    result.runtime_timings = {engine_setup_seconds: (initialized-started)/1000,
+      engine_commands_seconds: (executed-initialized)/1000, engine_export_seconds: (performance.now()-executed)/1000};
     status.textContent = JSON.stringify(result.read, null, 2);
     finish(result);
   } catch (err) {

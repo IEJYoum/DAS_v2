@@ -9,6 +9,45 @@ from viewer import pilot
 
 
 class PilotCliTests(unittest.TestCase):
+    def test_worker_save_receipts_are_counts_only_and_keep_command_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);request=root/'request.json'
+            request.write_text(json.dumps({'contract':'dasv.pilot','version':1,'commands':[]}))
+            for status,ok,receipts in [('written',True,[{'status':'written'},{'status':'already_written'}]),
+                                       ('unchanged',True,[]),('partial_failure',False,[{'status':'written'},{'status':'failed'}])]:
+                with self.subTest(status=status):
+                    result={'ok':ok,'commands':[
+                        {'name':'review.submit','operation':'submit','ok':True,'result':{'receipts':[]}},
+                        {'name':'store.save','operation':'save','ok':ok,'result':{'status':status,'ids':['private-id']*len(receipts),
+                         'receipts':[{**r,'id':'private-id','path':'private-path','error':'private-source'} for r in receipts]}},
+                        {'name':'review.next','operation':'next','ok':True,'result':{'cases':[],'path':'private-network-path'}}],
+                        'captures':{'next':'private-network-path'},'local_captures':{'next':'local.png','not-review':'secret.png'},
+                        'snapshot':{'Source':'secret'},'errors':['private-source']}
+                    output=io.StringIO()
+                    with patch.object(pilot,'execute',return_value=result),patch('sys.stdout',output):
+                        code=pilot.main(['--bundle',str(root),'--store',str(root/'store'),'--request',str(request),
+                            '--out',str(root/'result.json'),'--review-agent','--local-capture-dir',str(root/'local')])
+                    public=json.loads(output.getvalue());self.assertEqual(code,0 if ok else 1)
+                    self.assertEqual([c['name'] for c in public['commands']],['review.submit','store.save','review.next'])
+                    self.assertEqual(public['commands'][1]['result'],{'status':status,'requested':len(receipts),
+                        'written':sum(r['status']!='failed' for r in receipts),'failed':sum(r['status']=='failed' for r in receipts)})
+                    self.assertEqual(public['captures'],{'next':'local.png'})
+                    for private in ('private-id','private-path','private-source','snapshot','Source','private-network-path','secret.png'):
+                        self.assertNotIn(private,output.getvalue())
+                    self.assertGreaterEqual(public['timings']['wall_seconds'],0)
+
+    def test_worker_failed_save_does_not_expose_private_error_or_claim_success(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);request=root/'request.json';request.write_text(json.dumps({'contract':'dasv.pilot','version':1,'commands':[]}))
+            result={'ok':False,'commands':[{'name':'store.save','operation':'save','ok':False,'error':'private-source-path'}]}
+            output=io.StringIO()
+            with patch.object(pilot,'execute',return_value=result),patch('sys.stdout',output):
+                code=pilot.main(['--bundle',str(root),'--store',str(root/'store'),'--request',str(request),
+                    '--out',str(root/'out.json'),'--review-agent','--local-capture-dir',str(root/'local')])
+            public=json.loads(output.getvalue());self.assertEqual(code,1)
+            self.assertFalse(public['commands'][0]['ok']);self.assertEqual(public['commands'][0]['result']['status'],'failed')
+            self.assertNotIn('private-source-path',output.getvalue())
+
     def test_review_worker_malformed_requests_fail_without_private_traceback(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);request=root/'request.json'

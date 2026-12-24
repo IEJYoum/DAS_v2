@@ -111,6 +111,18 @@ function install(api,env,initial){
   if(!Array.isArray(value)||new Set(value).size!==value.length||value.some(m=>typeof m!=='string'||!allowed.has(m)))throw new Error('extra_markers must be distinct prepared channels outside the candidate fingerprints (not the nuclear channel)');
   return value.slice().sort(C.compare);
  }
+ function appearance(value){
+  if(value===undefined)return null;
+  C.fields(value,['base_layers','show_shared','extra_markers'],'review appearance');
+  const base_layers=layers(value.base_layers),show_shared=sharedFlag(value.show_shared),markers=value.extra_markers;
+  const known=new Set(Object.values(scenes).flatMap(s=>Object.keys(s.channels||{})));
+  if(!base_layers||typeof show_shared!=='boolean'||!Array.isArray(markers)||new Set(markers).size!==markers.length||markers.some(m=>typeof m!=='string'||!known.has(m)))throw new Error('Appearance needs explicit base layers, shared flag and distinct prepared extra channel names');
+  return {base_layers,show_shared,extra_markers:markers.slice().sort(C.compare)};
+ }
+ function profileMarkers(c){
+  const {sets,shared}=evidence(c),used=new Set([...sets.flat(),...shared,task.settings.nuclear_channel]);
+  return (task.appearance?.extra_markers||[]).filter(m=>!used.has(m));
+ }
  function layers(value){if(value===undefined)return null;C.fields(value,['nuclear','target','neighbors'],'base layers');if(Object.values(value).some(v=>typeof v!=='boolean'))throw new Error('Base layer toggles must be boolean');return copy(value);}
  function sharedFlag(value){if(value!==undefined&&typeof value!=='boolean')throw new Error('show_shared must be boolean');return value;}
  function applyLayers(value,showShared){const changed=(value&&JSON.stringify(ordered(value))!==JSON.stringify(ordered(task.base_layers)))||(showShared!==undefined&&showShared!==Boolean(task.show_shared));
@@ -123,7 +135,7 @@ function install(api,env,initial){
    ...optionalMarkers(c).map(channel=>({channel,color:'#22c55e',gain:task.settings.styles[channel]?.gain??1,visible:(p.extra_markers||[]).includes(channel),role:'extra'}))],
   previews:visibleSlots(p),base_layers:copy(task.base_layers),nuclear_channel:task.settings.nuclear_channel,region:frames.get(p.id)?.region||null,size:[task.settings.pixels,task.settings.pixels],target:task.base_layers.target?'white outline':'off',
   previous_choice:p.previous??null,actions:p.ready?[...c.options,NO_CALL,'skip']:['skip']};}
- function issue(index){const c=task.queue[index],id='p'+task.id+'_'+index+'_'+task.serial++;const p={id,index,ready:false,selected:NO_CALL,error:null,hidden_markers:[],extra_markers:[]};task.issued[id]=p;return p;}
+ function issue(index){const c=task.queue[index],id='p'+task.id+'_'+index+'_'+task.serial++;const p={id,index,ready:false,selected:NO_CALL,error:null,hidden_markers:[],extra_markers:profileMarkers(c)};task.issued[id]=p;return p;}
  async function renderCase(p){
   if(frames.has(p.id))return frames.get(p.id);
   const c=task.queue[p.index],s=task.settings,configured=slots(c),previews=visibleSlots(p,configured),base=task.base_layers;
@@ -131,7 +143,7 @@ function install(api,env,initial){
    const problem=evidence(c).problem;if(problem)throw new Error(problem);
    const total=configured[0].length+Number(base.nuclear);if(total>16)throw new Error('Review preview exceeds 16 total channel slots ('+total+'); '+(task.show_shared?'disable show_shared or use a smaller fingerprint':'use a smaller configured fingerprint'));
    const visible=previews[0].length+Number(base.nuclear);if(visible>16)throw new Error('Review preview exceeds 16 visible channel slots ('+visible+'); turn off extra or candidate markers');
-   const markers=configured[0].map(slot=>slot.channel);if(base.nuclear)markers.push(s.nuclear_channel);const missing=markers.filter(m=>!C.own(scenes[c.scene]?.channels||{},m));
+   const markers=[...configured[0].map(slot=>slot.channel),...(p.extra_markers||[])];if(base.nuclear)markers.push(s.nuclear_channel);const missing=markers.filter(m=>!C.own(scenes[c.scene]?.channels||{},m));
    if(missing.length)throw new Error('Unavailable channels: '+missing.join(', '));
    const geometry=await renderer.geometry(c.scene),b=V.geometry.cell(geometry,c.label).bounds;
    const [W,H]=scenes[c.scene].size,pad=s.padding,x=Math.max(0,b[0]-pad),y=Math.max(0,b[1]-pad),x1=Math.min(W,b[2]+pad),y1=Math.min(H,b[3]+pad),region=[x,y,x1-x,y1-y];
@@ -160,9 +172,13 @@ function install(api,env,initial){
  register('review.start',['settings'],['settings'],'Prepare seeded two-way curation and initialize two new outputs; source details are operator-only.',
   (a,op)=>prepare(a.settings,op),r=>{if(!r.existing){(r.edits||[]).forEach(stage);task=r.task;}return {task_id:task.id,counts:copy(task.counts),warnings:copy(task.warnings),blocked_pairs:copy(task.blocked_pairs),missing_value:MISSING,no_call:NO_CALL};},
   {settings:{}});
- register('review.next',['count','capture','base_layers','show_shared'],[],'Return issued cases first, filling up to eight source-blind presentations; show_shared is a task-wide boolean, initially settings.show_shared or false. Hidden absent shared markers do not block.',
-  async a=>{await sources();const count=a.count??1,capture=a.capture??true;if(typeof capture!=='boolean'||!Number.isInteger(count)||count<1||count>8||count*(task.settings.pixels+CAPTION)>4096)throw new Error('Batch count must fit 1..8 cases and capture bounds');return {count,capture,base_layers:layers(a.base_layers),show_shared:sharedFlag(a.show_shared)};},
-  async({count,capture,base_layers,show_shared},operation)=>{applyLayers(base_layers,show_shared);const cols=await sources(),output=V.query.resolve(cols,task.settings.output_column),list=Object.values(task.issued).slice(0,count);
+ register('review.next',['count','capture','base_layers','show_shared','appearance'],[],'Return issued cases first, filling up to eight source-blind presentations. Optional appearance sets base_layers/show_shared and a reusable extra-marker panel before capture; candidate/shared/nuclear channels keep their existing roles. Missing requested evidence blocks the case.',
+  async a=>{await sources();const count=a.count??1,capture=a.capture??true;if(typeof capture!=='boolean'||!Number.isInteger(count)||count<1||count>8||count*(task.settings.pixels+CAPTION)>4096)throw new Error('Batch count must fit 1..8 cases and capture bounds');if(C.own(a,'appearance')&&(C.own(a,'base_layers')||C.own(a,'show_shared')))throw new Error('Use appearance or top-level display toggles, not both');return {count,capture,base_layers:layers(a.base_layers),show_shared:sharedFlag(a.show_shared),profile:appearance(a.appearance)};},
+  async({count,capture,base_layers,show_shared,profile},operation)=>{
+   if(profile){task.appearance=profile;applyLayers(profile.base_layers,profile.show_shared);for(const p of Object.values(task.issued)){
+    const markers=profileMarkers(task.queue[p.index]);if(JSON.stringify(markers)!==JSON.stringify(p.extra_markers||[])){p.extra_markers=markers;frames.delete(p.id);p.ready=false;}
+   }}else applyLayers(base_layers,show_shared);
+   const cols=await sources(),output=V.query.resolve(cols,task.settings.output_column),list=Object.values(task.issued).slice(0,count);
    while(list.length<count&&(task.deferred.length||task.cursor<task.queue.length)){const index=task.deferred.length?task.deferred.shift():task.cursor++,c=task.queue[index];if(!blank(built.value(output,c.obs).value))continue;list.push(issue(index));}
    for(const p of list)await renderCase(p);return {cases:list.map(publicCase),remaining:task.queue.length-task.cursor,...(list.length&&capture?grid(list,operation):{})};},{});
  register('review.preview',['presentation_id','choice','base_layers','show_shared','hidden_markers','extra_markers'],['presentation_id'],'Select a preview, toggle task-wide base_layers/show_shared, or set presentation-only hidden_markers/extra_markers without labelling. Extras are prepared non-candidate channels, green in all previews and off by default.',

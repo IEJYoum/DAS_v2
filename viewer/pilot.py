@@ -15,6 +15,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -61,7 +62,11 @@ def load_bundle(bundle):
     return index,path
 
 
-def _execute_session(request, store, *, bundle=None, session_path=None, browser=None, strict=False,capture_dir=None,transcript_path=None,freeze_store=False):
+def _execute_session(request, store, *, bundle=None, session_path=None, browser=None, strict=False,capture_dir=None,transcript_path=None,freeze_store=False,local_capture_dir=None):
+    started=checkpoint=time.perf_counter();timings={}
+    def mark(name):
+        nonlocal checkpoint
+        now=time.perf_counter();timings[name]=round(now-checkpoint,6);checkpoint=now
     required = {"contract", "version", "commands"}
     if not isinstance(request, dict) or set(request) != required or request["contract"] != "dasv.pilot" or type(request["version"]) is not int or request["version"] != 1:
         raise ValueError("invalid pilot request contract")
@@ -69,6 +74,7 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
     context=index["context"]
     columns=index.get("columns",[])
     base_refs=bases(columns)
+    mark('bundle_seconds')
     if not isinstance(request["commands"], list):
         raise ValueError("pilot commands must be an array")
     for command in request["commands"]:
@@ -87,7 +93,9 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
                 raise ValueError('image evidence requires matching pixels in capture_dir')
     if capture_dir is None and any((c["name"]=='view.capture' or (c['name'] in ('review.next','review.previous') and c.get('args',{}).get('capture',True))) and not c.get('dryRun') for c in request["commands"]):
         raise ValueError("view.capture requires capture_dir")
+    mark('validation_seconds')
     disk = load_store(store, context)
+    mark('store_read_seconds')
     diagnostics = list(disk["errors"])
     current = disk["records"]
     snapshot = None
@@ -108,15 +116,20 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
             snapshot["pending"].extend(missing)
         snapshot["committed"] = current
         current = snapshot["committed"] + snapshot["pending"]
+    mark('restore_seconds')
     materialize(current, context, strict=strict,bases=base_refs)
     if strict and diagnostics:
         raise ValueError("store errors: " + str(diagnostics))
     # Do not deduplicate conflicting IDs before the browser can quarantine them.
+    mark('materialize_seconds')
     result = browser_request({**request, "context": context, "records": current,
                               "snapshot": snapshot, "errors": diagnostics,"columns":columns,
                               "scenes":index["scenes"],
                               "column_root":index_path.as_uri()}, browser=browser)
+    mark('browser_seconds')
+    timings.update(result.pop('runtime_timings',{}));result['timings']=timings
     if "snapshot" not in result:
+        timings['execute_seconds']=round(time.perf_counter()-started,6)
         return result
     receipts, written = [], {}
     for publication in result["publications"]:
@@ -150,6 +163,7 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
         updated = next((e for e in state["history"] if e["n"] == entry["n"]), None)
         if updated is not None:
             entry.update(updated)
+    mark('publication_seconds')
     result["read"]["pending"] = len(state["pending"])
     result["read"]["history"] = state["history"][-100:]
     result["receipts"] = receipts
@@ -158,7 +172,9 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
     result["errors"] = diagnostics + result["saved_state"]["errors"]
     result["error_count"] = len(result["errors"])
     result["degraded"] = bool(result["errors"])
-    captures={}
+    mark('projection_seconds')
+    captures={};capture_pixels={}
+    local_captures={}
     for key,data in result.get("captures",{}).items():
         try:
             text(key,"capture",opaque=True)
@@ -167,6 +183,7 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
             raw=base64.b64decode(data.split(',',1)[1],validate=True)
             target=evidence.save_image(raw,capture_dir)
             captures[key]=str(target)
+            if local_capture_dir is not None:capture_pixels[key]=raw
             for entry in state['history']:
                 if entry.get('result',{}).get('capture')==key:
                     entry['result']['path']=str(target)
@@ -176,16 +193,28 @@ def _execute_session(request, store, *, bundle=None, session_path=None, browser=
             for entry in state['history']+result['commands']:
                 if entry.get('result',{}).get('capture')==key:
                     entry.update(ok=False,error='Capture delivery failed: '+str(exc))
+    mark('capture_seconds')
+    if local_capture_dir is not None:
+        for key,raw in capture_pixels.items():
+            try:
+                local_captures[key]=str(evidence.save_image(raw,local_capture_dir))
+            except (ValueError,OSError) as exc:
+                result['ok']=False;result['errors'].append({'local_capture':key,'error':str(exc)})
+        result['local_captures']=local_captures
+    mark('local_capture_seconds')
     result["captures"]=captures
     transcript=result.pop("transcript",None)
     # Evidence export must not strand edits/receipts that the engine already produced.
     if session_path:atomic_write_json(session_path,state)
+    mark('snapshot_seconds')
     if transcript_path and transcript is not None:
         try:
             write_transcript(transcript_path,transcript,state,disk["records"],capture_dir=capture_dir)
             result["transcript"]=str(Path(transcript_path).resolve())
         except (ValueError,OSError) as exc:
             result['ok']=False;result['errors'].append({'transcript':str(transcript_path),'error':str(exc)})
+    mark('transcript_seconds')
+    timings['execute_seconds']=round(time.perf_counter()-started,6)
     result['error_count']=len(result['errors']);result['degraded']=bool(result['errors'])
     return result
 
@@ -229,20 +258,21 @@ def replay(transcript_path, *, bundle, browser=None, timeout=300):
     return browser_request(request,browser=browser,timeout=timeout)
 
 
-def execute(request, store, *, bundle=None, session_path=None, browser=None, strict=False,capture_dir=None,transcript_path=None):
+def execute(request, store, *, bundle=None, session_path=None, browser=None, strict=False,capture_dir=None,transcript_path=None,local_capture_dir=None):
     """One owner per mutable pilot snapshot; shared records remain lock-free.
 
     Refuse a competing process rather than overwrite its unsaved session state.
     Crash-left reservations require explicit recovery, never automatic stealing.
     """
     if session_path is None:
-        return _execute_session(request, store, bundle=bundle, browser=browser, strict=strict,capture_dir=capture_dir,transcript_path=transcript_path)
+        return _execute_session(request, store, bundle=bundle, browser=browser, strict=strict,capture_dir=capture_dir,transcript_path=transcript_path,local_capture_dir=local_capture_dir)
     path = Path(session_path).resolve()
     with evidence.reservation(path):
-        return _execute_session(request, store, bundle=bundle, session_path=path, browser=browser, strict=strict,capture_dir=capture_dir,transcript_path=transcript_path)
+        return _execute_session(request, store, bundle=bundle, session_path=path, browser=browser, strict=strict,capture_dir=capture_dir,transcript_path=transcript_path,local_capture_dir=local_capture_dir)
 
 
 def main(argv=None,*,report=None):
+    started=time.perf_counter()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--request")
     parser.add_argument('--image',help='Attach a PNG to the session timeline (no scientific edit)')
@@ -258,6 +288,7 @@ def main(argv=None,*,report=None):
     parser.add_argument('--label',help='Label for a fresh automatic project session')
     parser.add_argument("--browser")
     parser.add_argument("--capture-dir")
+    parser.add_argument('--local-capture-dir',help='Disposable local PNG copies; defaults to the system temp cache for --review-agent. Canonical evidence stays in the session.')
     parser.add_argument("--strict", action="store_true", help="Fail on any store/lineage error instead of operating on healthy columns")
     parser.add_argument('--summary', action='store_true', help='Print command results, not state/arguments. Full evidence is still written to --out.')
     parser.add_argument('--review-agent',action='store_true',help='Print only source-blind review observations/receipts and capture paths; private evidence stays in the session')
@@ -266,6 +297,11 @@ def main(argv=None,*,report=None):
     try:
         if sum(bool(v) for v in (args.request,args.replay,args.image))!=1:raise ValueError('provide exactly one of --request, --replay or --image')
         if args.note and not args.image:raise ValueError('--note requires --image')
+        local_capture_dir=None
+        if args.local_capture_dir or args.review_agent:
+            local_capture_dir=Path(args.local_capture_dir or Path(tempfile.gettempdir())/'dasv_review_captures').resolve()
+            if local_capture_dir.drive.startswith('\\\\'):raise ValueError('choose a local capture cache, not a network share')
+            local_capture_dir.mkdir(parents=True,exist_ok=True)
         manual=any((args.out,args.store,args.session,args.transcript,args.capture_dir))
         managed=bool(args.project and (args.request or args.image) and (args.session_dir or not manual))
         if args.session_dir and (not managed or manual):raise ValueError('--session-dir requires --project with --request/--image and cannot mix with explicit output/store/session paths')
@@ -314,7 +350,7 @@ def main(argv=None,*,report=None):
                     try:
                         if raw is not None:image_path=evidence.save_image(raw,folder/'captures')
                         result=_execute_session(request,args.store,bundle=args.bundle,session_path=folder/'session.json',browser=args.browser,
-                            strict=args.strict,capture_dir=folder/'captures',transcript_path=folder/'transcript.json',freeze_store=True)
+                            strict=args.strict,capture_dir=folder/'captures',transcript_path=folder/'transcript.json',freeze_store=True,local_capture_dir=local_capture_dir)
                     except (ValueError,OSError,RuntimeError,subprocess.TimeoutExpired) as exc:result={'ok':False,'error':str(exc)}
                     except KeyboardInterrupt:
                         result={'ok':False,'error':'Interrupted; inspect session evidence before continuing'}
@@ -326,12 +362,14 @@ def main(argv=None,*,report=None):
                 args.capture_dir=args.capture_dir or str(Path(args.out).resolve().parent/'captures')
                 if raw is not None:image_path=evidence.save_image(raw,args.capture_dir)
                 result = execute(request,args.store,bundle=args.bundle,session_path=args.session,browser=args.browser,strict=args.strict,
-                    capture_dir=args.capture_dir or str(Path(args.out).resolve().parent/'captures'),transcript_path=args.transcript)
+                    capture_dir=args.capture_dir or str(Path(args.out).resolve().parent/'captures'),transcript_path=args.transcript,local_capture_dir=local_capture_dir)
     except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
         if result is None:result={'ok':False,'error':str(exc)}
         else:result.update(ok=False,evidence_error=str(exc))
     if args.out and not written:atomic_write_json(args.out, result)
     summary={"ok": result["ok"]}
+    timings={**result.get('timings',{}),'wall_seconds':round(time.perf_counter()-started,6)}
+    summary['timings']=timings
     if args.out:summary['out']=str(Path(args.out).resolve())
     if image_path:summary['image']=str(image_path)
     if folder:summary.update(session_dir=str(folder),watch=str(folder/'watch.html'),transcript=str(folder/'transcript.json'),notes_file=str(folder/'notes.md'))
@@ -348,8 +386,21 @@ def main(argv=None,*,report=None):
     if args.review_agent:
         allowed=('review.next','review.preview','review.submit','review.previous')
         capture_ops={c['operation'] for c in result.get('commands',[]) if c['name'] in ('review.next','review.previous')}
-        summary={'ok':result['ok'],'commands':[{k:c[k] for k in ('name','ok','result') if k in c} for c in result.get('commands',[]) if c['name'] in allowed],
-                 'captures':{op:path for op,path in result.get('captures',{}).items() if op in capture_ops}}
+        summary={'ok':result['ok'],'commands':[],
+                 'captures':{op:path for op,path in result.get('local_captures',{}).items() if op in capture_ops},'timings':timings}
+        for command in result.get('commands',[]):
+            if command['name'] in allowed:
+                public={k:command[k] for k in ('name','ok','result') if k in command}
+                if command['name'] in ('review.next','review.previous') and isinstance(public.get('result'),dict):
+                    public['result']={k:v for k,v in public['result'].items() if k!='path'}
+                summary['commands'].append(public)
+            if command['name']!='store.save':continue
+            outcome=command.get('result') or {};receipts=outcome.get('receipts',[])
+            summary['commands'].append({'name':'store.save','ok':command['ok'],'result':{
+                'status':outcome.get('status','failed') if not command.get('dryRun') else 'validated_only',
+                'requested':len(outcome.get('ids',[])),
+                'written':sum(r.get('status') in ('written','already_written') for r in receipts),
+                'failed':sum(r.get('status')=='failed' for r in receipts)}})
         if not result['ok']:summary['error']='Review request refused; ask the operator to inspect private session evidence.'
     if report is None:print(json.dumps(summary))
     else:report(summary)

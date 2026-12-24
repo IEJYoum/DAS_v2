@@ -34,6 +34,48 @@ class ManagedSessionTests(unittest.TestCase):
     def rows(self):
         return [json.loads(line) for line in (self.project/'viewer_sessions/index.jsonl').read_text().splitlines()]
 
+    def test_local_captures_leave_canonical_evidence_and_replay_unchanged(self):
+        local=self.root/'local'
+        commands=[{'name':'view.set','args':{'panels':[panel()],'columns':1},'operation':'show'},
+                  {'name':'view.capture','args':{'panel':'all'},'operation':'capture'}]
+        status,out=self.call(commands,'--label','local-captures','--local-capture-dir',str(local))
+        self.assertEqual(status,0,out);folder=Path(out['session_dir'])
+        result=json.loads((folder/'results/0001.json').read_text())
+        source=Path(result['captures']['capture']);copy=Path(result['local_captures']['capture'])
+        self.assertEqual(source.parent,folder/'captures');self.assertEqual(copy.parent,local)
+        self.assertEqual(source.read_bytes(),copy.read_bytes());self.assertEqual(source.name,copy.name)
+        transcript=json.loads((folder/'transcript.json').read_text())
+        self.assertEqual(transcript['entries'][-1]['summary']['sha256'],source.stem)
+        self.assertNotIn(str(local),json.dumps(transcript));self.assertTrue((folder/'watch.html').is_file())
+        for phase in ('store_read_seconds','restore_seconds','browser_seconds','engine_setup_seconds',
+                      'engine_commands_seconds','engine_export_seconds','publication_seconds','capture_seconds',
+                      'local_capture_seconds','snapshot_seconds','transcript_seconds','execute_seconds'):
+            self.assertGreaterEqual(result['timings'][phase],0,phase)
+        shutil.rmtree(local)
+        checked=pilot.replay(folder/'transcript.json',bundle=self.bundle,browser=browsers.BROWSER)
+        self.assertEqual(checked['status'],'CLEAN',checked)
+
+    def test_failed_local_delivery_keeps_saved_records_and_canonical_capture(self):
+        local=self.root/'local'
+        commands=[{'name':'cells.label','args':{'column':'Saved','changes':{'A_1':'kept'},'value_type':'text'},'operation':'edit'},
+                  {'name':'store.save','args':{},'operation':'save'},
+                  {'name':'view.set','args':{'panels':[panel()],'columns':1},'operation':'show'},
+                  {'name':'view.capture','args':{'panel':'all'},'operation':'capture'}]
+        original=sessions.save_image
+        def save(raw,directory):
+            if Path(directory)==local:raise OSError('local scratch full')
+            return original(raw,directory)
+        with patch.object(sessions,'save_image',side_effect=save):
+            status,out=self.call(commands,'--local-capture-dir',str(local))
+        self.assertEqual(status,1,out);folder=Path(out['session_dir'])
+        result=json.loads((folder/'results/0001.json').read_text())
+        self.assertEqual(result['commands'][1]['result']['status'],'written')
+        self.assertFalse(result['snapshot']['pending']);self.assertEqual(result['local_captures'],{})
+        self.assertTrue(Path(result['captures']['capture']).is_file())
+        self.assertTrue(result['commands'][-1]['ok'],'Local delivery must not change the recorded capture outcome')
+        checked=pilot.replay(folder/'transcript.json',bundle=self.bundle,browser=browsers.BROWSER)
+        self.assertEqual(checked['status'],'CLEAN',checked)
+
     def test_default_session_resume_and_portable_preloaded_watch(self):
         # watch.html carries its own player; it needs neither the viewer's player nor its engine.
         for path in (self.bundle/'player.html',self.bundle/'player.js',self.bundle/'engine/replay.js'):path.unlink()
