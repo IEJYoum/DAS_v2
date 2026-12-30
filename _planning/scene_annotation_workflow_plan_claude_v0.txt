@@ -1,0 +1,143 @@
+ONE-ROI ANNOTATION WORKFLOW (MARKER + CLASS) ON THE CELL REVIEW APP: PLAN v0
+2026-12-29, Claude. For Codex. Status: proposal; no app code changed by this file.
+
+Division of labour. Claude owns the workflow: what the user does, sees and saves, and
+which lessons from the demo must carry over. Codex owns integration: modules, commands,
+storage, rendering, recipes and tests. Everything under "integration" is a suggestion.
+Please review the working demo first, then write your own plan v1, then build.
+
+1. GOAL
+
+The user tried a standalone one-crop labeller (below) and found it a much better
+workflow than one cell at a time. Bring that workflow into the existing cell review app
+(viewer/cell_review.py, engine/cell_review.js, apps/cell_review.js):
+- Pivot from one cell per screen to ONE slide_scene at a time. The user sees the
+  tissue, paints calls onto many cells, and moves through a review list.
+- Two modes on the same scene view:
+  A. Marker annotation: per marker, is this cell positive / negative / uncertain?
+  B. Class annotation: which label is the correct call for this cell?
+- This is a workflow wrapper and a pivot, NOT a rework. Nothing the current
+  one-cell annotator does may regress (section 5).
+
+2. THE WORKING PRODUCT TO REVIEW
+
+Folder: Z:\Multiplex_IHC_studies\Isaac_Youm\CLASSIFIER_PROJECT\runs\
+        bcc_018268ROI12_gating_20261216\tls_marker_check\
+- tls_marker_check.html: standalone page. Open it and try it before planning.
+- build_tls_check.py + template.html: how the page is built (das-v2 env, share mounted).
+- tls_marker_calls_018268ROI03_edge_excluded.csv: the user's real calls (1,121).
+- report_calls.py: the report the user asked for afterwards (section 3).
+Data: 018268ROI03 TLS crop, 700 x 700 px, 1,056 whole cells. There are 9 gated immune
+markers; the "manual gate" is <MARKER>_func from bcc_4roi_sam_all data (cutoffs in
+resources/studythresholds.csv, value >= cutoff). The user annotated CD3, CD20 and CD68.
+
+What the page does (each item was used, or asked for, by the user):
+- Marker tabs, plus a labelled Marker dropdown in the sidebar (the user could not find
+  the tabs at first).
+- The marker in white, the nuclear stain in blue, separate gain sliders, nuclear on/off.
+- Brushes: Inspect, Positive, Negative, Uncertain, Erase. Brush size runs from one cell
+  to a 40 px radius, so the user can drag over many cells at once.
+- The user's calls shown as a translucent fill, an outline, or hidden, with opacity.
+- Toggleable outlines: manual-gate positives, the N gate negatives just below the
+  cutoff, and all cells.
+- Review list: gate positives (brightest first), then the 25 negatives closest below
+  the cutoff. Space = next unreviewed; P/N/U = call it and advance.
+- A cell panel showing: cell_id, mean value, cutoff, gate set, the user's call, and an
+  editable note.
+- Progress: gate+ confirmed / rejected / uncertain; just-below cells called positive;
+  other cells labelled.
+- One CSV for all markers: cell_id, slide, roi, marker, call, note, manual_gate, value,
+  cutoff, set, mask_label. Also browser autosave and Load CSV to resume.
+- Cells cut by the crop edge are excluded: shown, but not labellable or exported
+  (user decision, applied retrospectively too).
+
+3. WHAT THE DEMO TAUGHT (workflow requirements)
+
+Results (unannotated = negative):
+- CD20: the gate (0.08) is too low. The user's positives start near 0.28; the
+  best-fitting cutoff is 0.23. 121 of 478 gate+ cells were uncertain, 50 rejected.
+- CD3: close (best fit 0.17 vs 0.15). CD68: agrees, but many uncertain.
+- The gate calls 249 cells CD3+CD20+; the user confirmed 94. Most of the gate's double
+  positivity in the follicle is bleed. This is the spill-over case the binarizer plan
+  (CLASSIFIER/marker_binarizer_plan_v0.md) names as its key property.
+
+Requirements this implies:
+R1. Context matters. Membrane vs nucleus and bleed from a neighbour are judged from the
+    surrounding tissue, so the scene view is the primary view, not a crop per cell.
+R2. Painting is the throughput feature. Most calls were bulk calls; keyboard review
+    (P/N/U) handles the borderline cells. Both are needed.
+R3. "Unannotated = negative" was the user's rule, and it is only valid where the user
+    actually looked. At scene scale, record the reviewed area explicitly (a region
+    the user marks as done, or similar). Keep explicit calls distinct from
+    defaulted ones in the output; never write a default as if it were a call.
+R4. Uncertain notes need an explicit choice. The demo's note dropdown defaulted to
+    "dim", and all 257 uncertain calls carry "dim", so the notes say nothing. Default
+    to no note, or require a pick.
+R5. Exclude cells cut by the edge of whatever region is rendered or reviewed.
+R6. The report (coverage, gate x call crosstab, best-fitting cutoff, value
+    quantiles, marker combinations, edge exclusions) is part of the workflow. It
+    should be a command/recipe output: text for agents, PNG for humans.
+R7. Make controls findable. A labelled control beats an unlabelled tab row.
+
+4. THE TWO MODES
+
+A. Marker annotation (the demo, at scene scale).
+   - Choose a slide_scene and a marker. The calls are pos / neg / uncertain(+note)
+     per cell per marker.
+   - The review list comes from the current gate (a *_func column or a cutoff): gate
+     positives, then the N closest below. N is configurable.
+   - Output: per-marker calls as native annotation records. Name and shape are
+     Codex's choice, e.g. one column per marker. The CSV layout above is the
+     export the user already analysed.
+   - These are human per-marker labels with an explicit "can't tell". For the
+     binarizer, uncertain maps to excluded.
+
+B. Class annotation (the user's "pick which is the correct call", one ROI at a time).
+   - Reuse the existing two-way queue, presets, seeded order and blinding, restricted
+     to one slide_scene. The review list is that scene's two-way cases.
+   - The focused cell keeps the current choice: left label / Neither (no_call) /
+     right label, with the current side colours.
+   - Claude's suggestion for painting: a label brush applies only to cells where that
+     label is one of the two candidates; other cells are left untouched and counted.
+     This keeps the "choose between the two candidates" meaning intact. Painting
+     no_call is allowed. Whether to allow other labels is a user decision; ask before
+     widening.
+   - Consensus, multiway and incomplete cells keep their current meaning.
+
+Shared by both modes:
+- Channel toggles stay independent, as now.
+- The brushes, fill/outline/hidden toggle, opacity, review list keys, cell panel,
+  progress and edge exclusion all work as in the demo.
+
+5. MUST NOT REGRESS (current one-cell annotator)
+
+- Independent channel toggles: hidden_markers / extra_markers, base layers, nuclear
+  white base, show_shared, appearance profiles.
+- Presets (including context presets), the seed, the seeded queue and sides, and
+  no_call / skip / Previous-Edit.
+- The current saving path: staged native records, store.save receipts, save failure
+  pausing progress, mail export, transcript export, and the per-case receipts with
+  stale/duplicate protection.
+- The agent path: --review-agent worker boundary, batch next/submit, captures, and
+  replay CLEAN.
+- The one-cell view itself stays available. The scene view is added.
+
+6. LEFT TO CODEX (integration)
+
+- New modes inside the cell review app or a sibling role; command names and shapes.
+- How the scene view reuses the tiled renderer, panels and highlight layers. The demo
+  redraws the whole crop on the CPU; a full 4k x 4k scene needs the engine's
+  renderer.
+- Storage of marker calls, notes and the reviewed area in the native store.
+- Recipe actions, setup, project config keys and tests.
+- How agents paint (e.g. a cell-list submit) and see scene captures.
+Please flag anything in sections 3-5 that fights the architecture, rather than
+working around it silently.
+
+7. ASK
+
+1. Review the demo and this plan. Reply with accept / modify / reject per section,
+   with reasons.
+2. Write your plan v1. Include the passes and acceptance checks you'd hold yourself to.
+3. Build. First user test: marker mode on 018268ROI03, CD3/CD20/CD68, compared with
+   the demo CSV. Commit and push when ready; Claude will review.
