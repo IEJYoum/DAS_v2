@@ -1,0 +1,7 @@
+{
+  "name": "01_viewer_roi03_human_labels",
+  "description": "Viewer for 018268ROI03 from bcc_018268ROI03_human_labels (current project triplet + human TLS-crop marker labels and lenient/strict gating classes). Full configured panel; image pyramids reused from the shared cache. Child project of bcc_018268ROI12_gating_20261216; run setup_project.py first.",
+  "steps": [
+    {"do": "home.viewer", "with": {"scenes": ["018268ROI03"], "markers": [], "dataset": "", "output_folder": "viewer_roi03_human_labels_20261229", "preview_only": "n"}}
+  ]
+}
