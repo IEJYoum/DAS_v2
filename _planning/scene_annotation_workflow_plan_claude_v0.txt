@@ -1,5 +1,6 @@
 ONE-ROI ANNOTATION WORKFLOW (MARKER + CLASS) ON THE CELL REVIEW APP: PLAN v0
 2026-12-29, Claude. For Codex. Status: proposal; no app code changed by this file.
+Superseded by scene_annotation_workflow_plan_claude_v1.txt.
 
 Division of labour. Claude owns the workflow: what the user does, sees and saves, and
 which lessons from the demo must carry over. Codex owns integration: modules, commands,

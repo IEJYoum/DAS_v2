@@ -1,0 +1,154 @@
+ONE-ROI BLINDED CURATION (CELL TYPES AND MARKERS): PLAN v1
+2026-12-29, Claude. For Codex. Status: proposal; no app code changed by this file.
+Supersedes plan v0 (kept for reference). The main changes: one curation model
+for both cell types and markers, pure human labels, and configurable method hints.
+
+Division of labour. Claude owns the workflow: what the user does, sees and saves, and
+which lessons from the demo must carry over. Codex owns integration: modules, commands,
+storage, rendering, recipes and tests. Everything under "integration" is a suggestion.
+Please review the working demo first, then write your own plan, then build.
+
+1. GOAL
+
+Build blinded, pure-human curation of single cells, one slide_scene at a time:
+- The reviewer sees the tissue and paints labels onto cells. A review list handles
+  cells one by one.
+- Labels are a task-defined set of cell types, plus "negative" and "ambiguous".
+- What other methods called is hidden by default. It can be shown only if the
+  operator enables it, and showing it is recorded.
+- Agents must be able to set up a curation task in one call, and to curate through
+  the same commands as humans.
+This sits next to the existing two-way cell review app; it does not replace it. Share
+as much machinery as makes sense (section 7). Nothing the current app does may
+regress (section 8).
+
+2. ONE MODEL FOR CELL TYPES AND MARKERS
+
+A curation task is: a slide_scene (or a region of it), an output column, and an
+ordered label set. Every task also offers two reserved labels:
+- negative: none of the task's labels applies.
+- ambiguous: the reviewer looked but cannot call it (equivalent to no_call; usable
+  for neither validation nor test).
+Unlabelled cells mean "not reviewed". They are never negative.
+
+- Cell-type task: labels such as [B, T, MACROPHAGE, ...]. One label per cell.
+- Marker task: labels = [<MARKER>+]. "negative" = marker negative. Several markers
+  are several tasks (one tab or column each), so calls stay independent per marker,
+  as in the demo.
+Labels are literal, as in the existing presets. Each label may carry a preset: the
+default channels, colours and display settings shown when that label's brush or
+tab is active.
+
+3. THE WORKING PRODUCT TO REVIEW (marker-task prototype)
+
+Folder: Z:\Multiplex_IHC_studies\Isaac_Youm\CLASSIFIER_PROJECT\runs\
+        bcc_018268ROI12_gating_20261216\tls_marker_check\
+- tls_marker_check.html: a standalone page. Open it and try it before planning.
+- build_tls_check.py + template.html: how the page is built (das-v2 env, share mounted).
+- tls_marker_calls_018268ROI03_edge_excluded.csv: the user's real calls (1,121).
+- report_calls.py: the report the user asked for afterwards.
+Data: 018268ROI03 TLS crop, 700 x 700 px, 1,056 whole cells. There are 9 gated immune
+markers; gate = <MARKER>_func in bcc_4roi_sam_all data. The user did CD3, CD20, CD68.
+
+Kept from the prototype:
+- Brushes (one per label, plus negative / ambiguous / erase / inspect); brush size from
+  one cell to a radius, painted by dragging.
+- Calls shown as a translucent fill, an outline, or hidden, with opacity.
+- Review list: Space = next; number/letter keys = call it and advance.
+- A cell panel (id, values, current call, editable note) and progress counts.
+- One combined export, autosave, resume.
+- Cells cut by the edge of the rendered or reviewed region are excluded: shown,
+  but not labellable or exported (user decision).
+
+What the demo taught:
+- Context matters. Membrane vs nucleus and bleed from a neighbour are judged from the
+  surrounding tissue. The CD3+CD20+ gate cells were mostly bleed: the gate had 249,
+  the user confirmed 94.
+- Painting is the throughput feature; keyboard review handles the borderline cells.
+- Notes need an explicit choice. The default "dim" ended up on all 257 uncertain calls.
+- Controls must be labelled and findable (the marker tabs were missed at first).
+- The report (coverage, method x call crosstabs, best-fitting cutoff, combinations,
+  exclusions) is part of the workflow. It should be a command output: text for
+  agents, PNG for humans.
+
+4. DISPLAY (reviewer controls)
+
+- Per channel: on/off, colour, min/max and gamma. A toggle-all control. Defaults
+  come from the label presets; the reviewer can change them freely.
+- Nuclear stain and segmentation outlines are separate toggles, as now.
+- Overlays, each with its own toggle: the reviewer's calls (fill / outline /
+  hidden), cell outlines, the reviewed-region outline, and the focus cell.
+- Zoom, pan, wheel, zoom-to-fit, zoom-level readout and pan clamping, as in the main
+  viewer. No new zoom model.
+
+5. METHOD HINTS (optional, configurable, off by default)
+
+Pure human curation means the reviewer sees no method calls by default. The operator
+can enable hints per task:
+- Loaded annotations, chosen as in the main viewer (category and value), drawn as
+  outline layers.
+- Thresholds, loaded or set as in the threshold app, drawn as outlines.
+Requirements:
+- Each hint is a reviewer toggle, available only if the operator enabled it.
+- Record with every call whether any hint was visible, and which ones. A downstream
+  filter must be able to keep strictly blind calls only.
+- The review list can be built from a hint without showing it. For example: gate
+  positives first, then the N just below the cutoff. A list built this way is
+  itself a hint, so record that too. Claude's suggestion: also offer a list in
+  seeded random order, so a strictly blind list exists.
+- Balanced sampling across rare classes was raised earlier and parked. Leave room for
+  it in the review-list design; do not build it now.
+
+6. REVIEWED AREA AND COVERAGE
+
+- The reviewer can mark a region as done (rectangle, polygon or brush; Codex's choice).
+- "Fill unlabelled in this region as negative" is an explicit, recorded bulk action.
+  It must never be implied.
+- The export and report state coverage per task: labelled, negative by fill, ambiguous,
+  unreviewed.
+
+7. AGENT OPERABILITY (imperative)
+
+- Setup in one call. A recipe action or CLI takes a small spec: project, scene(s),
+  optional region, tasks (output column + labels + presets), hints enabled, and
+  seed. It returns the human page path and a ready agent session. It must take
+  about as little as building the demo page did.
+- Curation through the same commands as humans. Agents get captures of a region with
+  numbered or ID-drawn cells, and submit calls as {cell_id, label, note} lists with
+  per-cell receipts. They also get the review list and coverage.
+- Blinded worker boundary as in the existing --review-agent mode. Hints follow the
+  same operator settings and are recorded the same way.
+- Recorded sessions replay CLEAN; captures go in the session.
+- The report is a command output (section 3).
+
+8. MUST NOT REGRESS (existing two-way cell review app)
+
+- Independent channel toggles (hidden_markers / extra_markers), base layers, nuclear
+  white base, show_shared, appearance profiles.
+- Presets (including context presets), the seed, the seeded queue and sides, and
+  no_call / skip / Previous-Edit.
+- The saving path: staged native records, store.save receipts, save failure pausing
+  progress, mail export, transcript export, and per-case receipts with
+  stale/duplicate protection.
+- The agent path: --review-agent, batch next/submit, captures, replay CLEAN.
+Shared machinery Claude expects to work for both apps: presets, display controls,
+the saving path, receipts, the agent boundary, sessions and replay. Codex decides how.
+
+9. LEFT TO CODEX (integration)
+
+- A new role or a mode of the cell review app; module and command names and shapes.
+- Rendering a full scene with the engine's tiled renderer and highlight layers. The
+  demo redraws the whole crop on the CPU, which will not scale to 4k x 4k.
+- Storage of calls, notes, hint provenance and reviewed regions in the native store.
+- Recipe actions, setup, project config keys and tests.
+Please flag anything in sections 2-7 that fights the architecture, rather than
+working around it silently.
+
+10. ASK
+
+1. Review the demo and this plan. Reply with accept / modify / reject per section,
+   with reasons.
+2. Write your plan. Include the passes and acceptance checks you'd hold yourself to.
+3. Build. First user test: a marker task on 018268ROI03 for CD3/CD20/CD68, compared
+   with the demo CSV. Then a cell-type task on the same scene with hints off.
+   Commit and push when ready; Claude will review.
