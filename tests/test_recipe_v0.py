@@ -227,6 +227,20 @@ class RecipeTests(unittest.TestCase):
             with self.assertRaises(recipe.RecipeError):
                 recipe.save_recipe(payload, root)
 
+    def test_subset_inherits_last_run_until_it_saves_its_own(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = recipe.save_recipe({"name": "_last_home.visualization", "steps": [{"do": "a"}]}, root)
+            child = root / "subset_001"
+            (child / "deeper").mkdir(parents=True)
+            self.assertEqual(recipe.find_recipe("_last_home.visualization", child), parent)
+            self.assertEqual(recipe.find_recipe("_last_home.visualization", child / "deeper"), parent)
+            own = recipe.save_recipe({"name": "_last_home.visualization", "steps": [{"do": "b"}]}, child)
+            self.assertEqual(recipe.find_recipe("_last_home.visualization", child), own)
+            self.assertEqual(recipe.load_recipe(parent)["steps"], [{"do": "a"}])
+            with self.assertRaises(FileNotFoundError):
+                recipe.find_recipe("_last_home.analysis", child)
+
     def test_nonfinite_json_numbers_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "invalid.json"

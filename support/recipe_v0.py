@@ -284,7 +284,16 @@ def find_recipe(name_or_path, project=None):
     try:
         return recipe_files(project)[name].resolve()
     except KeyError:
-        raise FileNotFoundError(f"Recipe not found: {name_or_path}") from None
+        pass
+    # A subset folder inherits its source's last-run recipe until it saves its own
+    # (save_last writes only the current folder), like project_config.txt inheritance.
+    if name.startswith("_last_") and project is not None:
+        root = resolve_native_path(project, must_exist=True, kind="directory")
+        for directory in root.parents:
+            path = directory / "recipes" / (name + ".json")
+            if path.is_file():
+                return path.resolve()
+    raise FileNotFoundError(f"Recipe not found: {name_or_path}")
 
 
 def _write_json(path, value):

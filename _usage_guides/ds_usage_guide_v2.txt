@@ -213,6 +213,9 @@ Known Live IFV Prompt Behavior
   - `repeat last run? (y)`
   - visualization menu
 - This save-folder confirmation appears even when a figure folder was already passed at launch.
+- `repeat last run` reads `recipes/_last_<action>.json` from the current data folder, or else
+  from the nearest parent folder (a subset inherits its source's last run). Each run saves its
+  own copy in the current folder only, so the parent's last run is never overwritten.
 - `volcano plot` build-time prompts capture only the mode, not the target labels.
 - Target labels are resolved later at execution time from the current category and repeat context.
 
