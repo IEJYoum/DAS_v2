@@ -1,0 +1,7 @@
+{
+  "name": "02_viewer_roi03_study_gating",
+  "description": "Viewer for 018268ROI03 from bcc_018268ROI03_human_labels after its human_class_* columns were switched to the study gating strategy (LiverLung_allROI_GatingConfig.csv) and study_class was added. Full configured panel; image pyramids reused from the shared cache. Run make_triplet.py first. Supersedes 01 (demo-strategy classes).",
+  "steps": [
+    {"do": "home.viewer", "with": {"scenes": ["018268ROI03"], "markers": [], "dataset": "", "output_folder": "viewer_roi03_study_gating_20261230", "preview_only": "n"}}
+  ]
+}

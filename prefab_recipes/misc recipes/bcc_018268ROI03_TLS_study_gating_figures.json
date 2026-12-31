@@ -1,0 +1,122 @@
+{
+  "name": "02_figures_study_gating",
+  "description": "Figures for TLS_human_study: the 1,056 whole TLS-crop cells of 018268ROI03 with human marker calls and their classes under the study gating strategy (LiverLung_allROI_GatingConfig.csv). Steps copied from the subset_001 last run; new save folder and the noCCR2/study_class columns added. Run make_study_triplet.py first.",
+  "steps": [
+    {
+      "do": "home.load_prepared_data",
+      "with": {
+        "folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\tls_marker_check\\roi03_human_labels\\tls_study_gating",
+        "stem": "TLS_human_study"
+      }
+    },
+    {
+      "do": "home.visualization",
+      "with": {
+        "save_folder": "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\Isaac_Youm\\CLASSIFIER_PROJECT\\runs\\bcc_018268ROI12_gating_20261216\\tls_marker_check\\roi03_human_labels\\tls_study_gating\\figs",
+        "repeat_column": "all data",
+        "key_strings": [],
+        "categories": [
+          "predicted_class",
+          "truth_population",
+          "Celltype: Gating",
+          "CD3_human",
+          "CD20_human",
+          "CD68_human",
+          "CD163_human",
+          "CD66B_human",
+          "CD11C_human",
+          "HLAII_human",
+          "CCR2_human",
+          "human_class_lenient",
+          "human_class_strict",
+          "Subtype: Gating",
+          "CD45_func",
+          "CD3_func",
+          "CD20_func",
+          "PANCK_func",
+          "SMA_func",
+          "CD68_func",
+          "CD163_func",
+          "CD66B_func",
+          "CD11C_func",
+          "HLAII_func",
+          "CCR2_func",
+          "human_class_lenient_noCCR2",
+          "human_class_strict_noCCR2",
+          "study_class"
+        ],
+        "autoclean": "y"
+      },
+      "steps": [
+        {
+          "do": "ifv.spatial",
+          "with": {
+            "size_multiplier": 1.0,
+            "colors": [],
+            "outlines": "y",
+            "segmentation_roots": [
+              "\\\\rdsdcw.ohsu.edu\\Coussens-secure\\Multiplex_IHC_studies\\BCC\\BCC_matched_TMAs_and_resections\\Slides\\Analyzing\\Lung_Liver\\018268\\Processed\\ROI03"
+            ]
+          }
+        },
+        {
+          "do": "ifv.embedding",
+          "with": {
+            "method": "umap",
+            "normalize": "y"
+          }
+        },
+        {
+          "do": "ifv.embedding",
+          "with": {
+            "method": "tsne",
+            "normalize": "y"
+          }
+        },
+        {
+          "do": "ifv.barplot",
+          "with": {
+            "bin_columns": [
+              "predicted_class",
+              "truth_population",
+              "human_class_strict",
+              "human_class_lenient"
+            ],
+            "dendrogram": "n"
+          }
+        },
+        {
+          "do": "ifv.boxplot",
+          "with": {
+            "violin": "y",
+            "outliers": "n",
+            "relevant_only": "n",
+            "color_columns": [
+              "all data"
+            ],
+            "per_row": 1
+          }
+        },
+        {
+          "do": "ifv.annotation_sorted",
+          "with": {
+            "layers": [],
+            "normalize": "y",
+            "manual_order": "n"
+          }
+        },
+        {
+          "do": "ifv.scatter",
+          "with": {
+            "x_columns": [
+              "CD3_Cell_Intensity_Average"
+            ],
+            "y_columns": [
+              "CD20_Cell_Intensity_Average"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
